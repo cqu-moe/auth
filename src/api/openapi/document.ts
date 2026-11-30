@@ -1,3 +1,4 @@
+import { AuthEntryBody, AuthEntryData } from "../../services/auth-entry";
 import type { HttpOperation } from "../operations";
 import { buildAuthPolicy, securityForPolicy } from "../auth-policy";
 import { z } from "@hono/zod-openapi";
@@ -41,6 +42,10 @@ function successSchemaFor(operation: HttpOperation): Record<string, unknown> {
   const data = (schema: Record<string, unknown>) => ({
     type: "object", required: ["data"], properties: { data: schema },
   });
+  if (operation.path === "/api/v1/auth/entry") {
+    const { $schema: _draft, ...shape } = z.toJSONSchema(AuthEntryData);
+    return data(shape);
+  }
   if (operation.method === "DELETE" || operation.method === "OPTIONS" ||
       operation.path.endsWith("/cqu/binding/events") ||
       operation.path.includes("/quicklogin")) return {};
@@ -175,6 +180,7 @@ function requestSchemaFor(operation: HttpOperation): Record<string, unknown> | u
     return result;
   };
   const path = operation.path.replace(/^\/api\/(?:v1\/)?admin/, "/admin");
+  if (operation.path === "/api/v1/auth/entry") return schema(AuthEntryBody);
   if (operation.path === "/api/v1/cqu/service-tickets" && operation.method === "POST") {
     return schema(TicketTargetSchema);
   }

@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { ThemeProvider } from "@cqu-moe/ui";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanupUi, renderUi, setInputValue, click, settleUi } from "../lib/api/quicklogin.testbots";
+import Login from "./Login";
+
+const authClient = vi.hoisted(() => ({
+  signIn: { email: vi.fn(), passkey: vi.fn() },
+}));
+const getAuthEntry = vi.hoisted(() => vi.fn());
+vi.mock("../lib/auth-client", () => ({ authClient }));
+vi.mock("../lib/api/auth-entry", () => ({ getAuthEntry }));
+vi.mock("../lib/refresh-login-session", () => ({
+  refreshLoginSession: async () => ({ user: { emailVerified: true } }),
+}));
+
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  getAuthEntry.mockResolvedValue({ next: "login", methods: ["password"] });
+});
+
+afterEach(async () => {
+  await cleanupUi();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function renderLogin(entry = "/login") {
+  return renderUi(createElement(ThemeProvider, null,
+    createElement(MemoryRouter, { initialEntries: [entry] }, createElement(Login))));
+}
+
+describe("login email routing", () => {
+  it("shows the email step first and only calls passkey sign-in after a click", async () => {
+    const ui = await renderLogin();
+    expect(ui.textContent).toContain("继续");
+    expect(ui.querySelector("#password")).toBeNull();
+    expect(authClient.signIn.passkey).not.toHaveBeenCalled();
+    await click(Array.from(ui.querySelectorAll("button")).find(button => button.textContent?.includes("使用 Passkey 登录"))!);
+    expect(authClient.signIn.passkey).toHaveBeenCalledTimes(1);
+    expect(getAuthEntry).not.toHaveBeenCalled();
+  });
+
+  it("routes an existing password account to the password form without signing in", async () => {
+    const ui = await renderLogin();
+    await setInputValue(ui.querySelector<HTMLInputElement>("#email")!, "user@example.com");
+    await act(async () => { ui.querySelector("form")!.requestSubmit(); });
+    await settleUi();
+    expect(getAuthEntry).toHaveBeenCalledWith("user@example.com");
+    expect(ui.querySelector("#password")).not.toBeNull();
+    expect(authClient.signIn.email).not.toHaveBeenCalled();
+  });
+});

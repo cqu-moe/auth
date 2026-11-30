@@ -165,6 +165,11 @@ export function mergeBetterAuthOpenApi(
   for (const [suffix, pathItem] of Object.entries(authDocument.paths ?? {})) {
     const rewritten = rewriteRefs(pathItem) as Record<string, any>;
     if (suffix === "/get-session") delete rewritten.post;
+    if (suffix === "/passkey/generate-authenticate-options" && rewritten.get) {
+      rewritten.get.parameters = [...(rewritten.get.parameters ?? []), {
+        name: "email", in: "query", required: false, schema: { type: "string", format: "email" },
+      }];
+    }
     addPathParameters(suffix, rewritten);
     addTurnstileContract(suffix, rewritten);
     for (const [method, operation] of Object.entries(rewritten)) {

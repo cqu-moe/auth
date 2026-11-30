@@ -1,3 +1,4 @@
+import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { authWebEngine } from '../e2e.config';
@@ -120,7 +121,7 @@ test('password recovery rejects invalid, expired and reused links and revokes ol
 
   await context.clearCookies();
   await app.open('/login');
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
+  await selectEmail(screen, account.username);
   await browser.locator('#password').fill(account.password);
   await screen.getByRole('button', '登录', { exact: true }).click();
   await expect(browser.locator('#login-error')).toBeVisible();
@@ -146,7 +147,7 @@ test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected a
   await app.open('/');
   const entryDocument = await browser.evaluate(() => performance.timeOrigin);
   await screen.getByRole('link', '登录', { exact: true }).click();
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
+  await selectEmail(screen, account.username);
   await browser.locator('#password').fill(account.password);
   await screen.getByRole('button', '登录', { exact: true }).click();
   await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
@@ -161,7 +162,7 @@ test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected a
 
   await screen.getByRole('button', '退出登录', { exact: true }).click();
   await signIn({ app, screen, browser }, account);
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   await screen.getByRole('tab', '备用恢复码', { exact: true }).click();
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaBackupCode'));
   await screen.getByRole('button', '完成验证').click();
@@ -172,7 +173,7 @@ test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected a
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaBackupCode'));
   await screen.getByRole('button', '完成验证').click();
   await expect(screen.getByText('备用恢复码无效或已使用')).toBeVisible();
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   expect(await sessionState(browser)).toEqual({ status: 200, email: null });
 });
 

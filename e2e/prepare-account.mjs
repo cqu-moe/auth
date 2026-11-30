@@ -24,9 +24,12 @@ export async function prepareAccount(runtime, { email, password, name = 'Synthet
   });
   if (!verification.ok) throw new Error(`Synthetic verification failed (${verification.status})`);
   await verification.arrayBuffer();
-  const response = await fetch(`${runtime.origin}/api/v1/auth/get-session`, { signal: AbortSignal.timeout(10000), headers: { cookie } });
-  const session = await response.json();
-  if (session?.user?.email !== email || session?.user?.emailVerified !== true) throw new Error('Verified identity readback failed');
+  const login = await fetch(`${runtime.origin}/api/v1/auth/sign-in/email`, {
+    method: 'POST', headers: { origin: runtime.origin, 'content-type': 'application/json', ...turnstileHeaders('/auth/sign-in/email', runtime.origin) },
+    body: JSON.stringify({ email, password }),
+  });
+  const session = await login.json();
+  if (!login.ok || session?.user?.email !== email || !session.user.emailVerified) throw new Error('Verified identity readback failed');
   // Deliberately do not hand out the preparation session: callers must exercise their real login flow.
   return { email, password, userId: session.user.id };
 }

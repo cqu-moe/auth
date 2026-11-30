@@ -4,7 +4,7 @@ import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { AlertCircle, Mail } from "lucide-react";
 import { ActionButton, Button, Label } from "@cqu-moe/ui";
 import PassportStep from "../components/PassportStep";
@@ -40,7 +40,8 @@ export default function VerifyEmail() {
   const signingOutRef = useRef(false);
   const resendHttpRef = useRef(false);
   const resendRunRef = useRef(0);
-  const user = session?.user as { email?: string } | undefined;
+  const pendingEmail = useLocation().state?.registrationEmail;
+  const user = session?.user ?? (typeof pendingEmail === "string" ? { email: pendingEmail } : undefined);
 
   const handleVerify = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -72,6 +73,7 @@ export default function VerifyEmail() {
         {
           verifyEmail: (input) => authClient.emailOtp.verifyEmail(input),
           refreshSession: async () => {
+            if (!session) return;
             const latest = await refreshLoginSession();
             if (!latest.user.emailVerified) throw new Error("邮箱验证状态未更新");
           },
@@ -90,7 +92,7 @@ export default function VerifyEmail() {
         return;
       }
 
-      // The gate owns this redirect, including verification completed in another tab.
+      if (!session) handoff.go(withRedirectParam("/login", postLoginRedirect));
       confirmed = true;
     } catch {
       setVerificationError("网络错误，请检查连接后重试");

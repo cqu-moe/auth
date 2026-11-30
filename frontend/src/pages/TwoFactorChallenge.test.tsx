@@ -40,7 +40,7 @@ describe("two-factor login challenge", () => {
     expect(html).toContain("身份验证器");
     expect(html).not.toContain("邮箱验证码");
     expect(html).toContain("备用恢复码");
-    expect(html).toContain("在这台设备上保持信任 30 天");
+    expect(html).not.toContain("在这台设备上保持信任 30 天");
     expect(html).not.toContain("Passkey");
     expect(loginChallengeMethods.map((method) => method.value)).toEqual([
       "totp",

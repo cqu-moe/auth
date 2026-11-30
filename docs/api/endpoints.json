@@ -288,6 +288,13 @@
   },
   {
     "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/entry",
+    "operationId": "post_api_v1_auth_entry",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
     "method": "GET",
     "path": "/api/v1/admin/users",
     "operationId": "get_api_v1_admin_users",

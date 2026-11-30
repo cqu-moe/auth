@@ -60,6 +60,16 @@ vi.mock("../lib/auth-client", () => ({
   },
 }));
 
+vi.mock("../lib/api/auth-entry", () => ({
+  getAuthEntry: async () => ({ next: "login", methods: ["password", "passkey"] }),
+}));
+vi.mock("../lib/api/passkey-login", () => ({ signInWithEmailPasskey: authMocks.passkey }));
+
+async function selectEmail() {
+  setInput("#email", "user@example.com");
+  await act(async () => container.querySelector("form")!.requestSubmit());
+}
+
 const service = "https://schedule.cqu.moe/dashboard?setup=1";
 const binding = withRedirectParam("/cqu/bind", service);
 
@@ -118,7 +128,7 @@ describe("authentication continuation links", () => {
     let finish!: () => void;
     authMocks.refetch.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
     await renderPage(createElement(Login), "/login");
-    setInput("#email", "user@example.com");
+    await selectEmail();
     setInput("#password", "password123");
     await act(async () => {
       if (method === "password") container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -141,8 +151,8 @@ describe("authentication continuation links", () => {
     const loginEntry = withRedirectParam("/login", binding);
     await renderPage(createElement(Login), loginEntry);
     expect(container.textContent).toContain("继续使用重庆大学课表");
-    expect(anchor("立即注册")?.getAttribute("href")).toBe(withRedirectParam("/register", binding));
-    expect(container.querySelector("nav a")?.getAttribute("href")).toBe(withRedirectParam("/register", binding));
+    await selectEmail();
+    expect(container.querySelector("nav a")?.getAttribute("href")).toBe("/");
     expect(anchor("忘记密码？")?.getAttribute("href")).toBe(withRedirectParam("/reset-password", binding));
 
     await act(async () => root.unmount());
@@ -156,6 +166,7 @@ describe("authentication continuation links", () => {
   it("does not show the Schedule source on ordinary auth pages", async () => {
     await renderPage(createElement(Login), "/login");
     expect(container.textContent).not.toContain("继续使用重庆大学课表");
+    await selectEmail();
     expect(anchor("忘记密码？")?.getAttribute("href")).toBe("/reset-password");
   });
 

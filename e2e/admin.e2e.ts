@@ -1,3 +1,4 @@
+import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { administrator, newMember, restore, request, setRole, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
@@ -132,8 +133,8 @@ test('managed invitations apply saved presets at real registration and revoked i
   expect(revokedRead.body.data.find((item: { code: string }) => item.code === revoked.code).status).toBe('revoked');
   await surface().context().clearCookies();
   await app.open('/register');
+  await selectEmail(screen, credentials.user('invitee').username);
   await screen.getByLabel('昵称').fill('Synthetic invitee');
-  await screen.getByLabel('邮箱', { exact: true }).fill(credentials.user('invitee').username);
   await browser.locator('#password').fill(credentials.user('invitee').password);
   await browser.locator('#confirmPassword').fill(credentials.user('invitee').password);
   await screen.getByLabel('邀请码').fill(secrets.get('managedInvitation'));
@@ -188,7 +189,7 @@ test('administrator ban and unban change real access while self ban is rejected'
   await restore(fixture, member.cookies, '/settings');
   await expect(browser).toHaveURL(/login/);
   expect((await request('/api/v1/auth/get-session')).body).toBeNull();
-  await screen.getByLabel('邮箱', { exact: true }).fill(member.account.username);
+  await selectEmail(screen, member.account.username);
   await browser.locator('#password').fill(member.account.password);
   const blockedLogin = browser.waitForResponse(/\/api\/v1\/auth\/sign-in\/email$/);
   await screen.getByRole('button', '登录', { exact: true }).click();
@@ -413,8 +414,8 @@ test('saved registration policy and default entitlements govern a real signup wi
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, memberCookies)).body.caps.feed.access).toBe(true);
   await surface().context().clearCookies();
   await app.open('/register');
+  await selectEmail(screen, credentials.user('invitee').username);
   await screen.getByLabel('昵称').fill('Synthetic invitee');
-  await screen.getByLabel('邮箱', { exact: true }).fill(credentials.user('invitee').username);
   await browser.locator('#password').fill(credentials.user('invitee').password);
   await browser.locator('#confirmPassword').fill(credentials.user('invitee').password);
   await screen.getByRole('button', '注册', { exact: true }).click();

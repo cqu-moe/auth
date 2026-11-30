@@ -156,16 +156,17 @@ export async function createApiFixture() {
       body: { email, password: "local-test-password", name: `Fixture ${role}` },
       returnHeaders: true,
     }));
+    await env.DATABASE.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").bind(signup.response.user.id).run();
+    const signedIn = await auth.api.signInEmail({
+      body: { email, password: "local-test-password" },
+      returnHeaders: true,
+    });
     if (role !== "user") {
       const ctx = await auth.$context;
       await ctx.adapter.update({
         model: "user",
         where: [{ field: "id", value: signup.response.user.id }],
         update: { role },
-      });
-      const signedIn = await auth.api.signInEmail({
-        body: { email, password: "local-test-password" },
-        returnHeaders: true,
       });
       const headers = new Headers({ cookie: cookieHeader(signedIn.headers), "cf-connecting-ip": `198.51.100.${id % 250 + 1}` });
       if (!strong) return headers;
@@ -174,7 +175,7 @@ export async function createApiFixture() {
       await reauthenticateAdmin(verified);
       return verified;
     }
-    return new Headers({ cookie: cookieHeader(signup.headers) });
+    return new Headers({ cookie: cookieHeader(signedIn.headers) });
   }
 
   async function issueToken(input: {

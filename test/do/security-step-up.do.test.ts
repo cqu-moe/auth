@@ -98,9 +98,10 @@ it("does not treat remembered-device password login as strong authentication", a
   const trusted = cookie(verified.headers).split("; ").filter(c => c.includes("trust_device")).join("; ");
   expect(trusted).not.toBe("");
   const remembered = await auth.api.signInEmail({ headers: new Headers({ cookie: trusted }), body: { email: current!.user.email, password: "local-test-password" }, returnHeaders: true });
-  expect(remembered.response).not.toMatchObject({ twoFactorRedirect: true });
+  expect(remembered.response).toMatchObject({ twoFactorRedirect: true });
   const headers = new Headers({ cookie: cookie(remembered.headers) });
-  expect((await api.request("/api/v1/auth/admin/list-users", { headers })).status).toBe(403);
+  expect(await auth.api.getSession({ headers })).toBeNull();
+  expect((await api.request("/api/v1/auth/admin/list-users", { headers })).status).toBe(401);
 });
 
 it("keeps the administrator's current session after the UI password change and real TOTP step-up", async () => {

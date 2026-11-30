@@ -57,7 +57,7 @@ describe("admin ban role hierarchy", () => {
     await signUp(auth, "super@example.com");
     await signUp(auth, "user@example.com");
     const setRole = (email: string, role: string) =>
-      database.prepare('UPDATE "user" SET role = ? WHERE email = ?').run(role, email);
+      database.prepare('UPDATE "user" SET role = ?, emailVerified = 1 WHERE email = ?').run(role, email);
     setRole("admin@example.com", "admin");
     setRole("super@example.com", "superAdmin");
     const adminHeaders = await signIn(auth, "admin@example.com");

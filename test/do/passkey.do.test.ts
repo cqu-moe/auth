@@ -90,15 +90,15 @@ it("rejects expired, replayed and cross-session registration, login and step-up 
   const { createAuth } = await import("../../src/auth"); const { env } = await import("cloudflare:test");
   const { api, headers, get, post } = await passkeyFixture();
   const auth = createAuth(env, new Request(env.BETTER_AUTH_URL)); const context = await auth.$context;
+  const current = await auth.api.getSession({ headers });
+  const secondLogin = await auth.api.signInEmail({ body: { email: current!.user.email, password: "local-test-password" }, returnHeaders: true });
+  const secondCookie = (secondLogin.headers as Headers & { getSetCookie(): string[] }).getSetCookie().map(c => c.split(";")[0]).filter(c => !c.endsWith("=")).join("; ");
   const device = await authenticator();
   await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
   const options = await (await get("/passkey/generate-register-options")).json<{ challenge: string }>();
   const registration = { response: await device.register(options.challenge) };
   expect((await post("/passkey/verify-registration", registration)).status).toBe(200);
   expect((await post("/passkey/verify-registration", registration)).ok).toBe(false);
-  const current = await auth.api.getSession({ headers });
-  const secondLogin = await auth.api.signInEmail({ body: { email: current!.user.email, password: "local-test-password" }, returnHeaders: true });
-  const secondCookie = (secondLogin.headers as Headers & { getSetCookie(): string[] }).getSetCookie().map(c => c.split(";")[0]).filter(c => !c.endsWith("=")).join("; ");
   const next = await (await post("/security/passkey/options", { purpose: "mfa" })).json<{ challengeId: string; options: { challenge: string } }>();
   const crossed = await api.request("/api/v1/auth/security/passkey/complete", { method: "POST", headers: { cookie: secondCookie, origin: env.BETTER_AUTH_URL, "content-type": "application/json" }, body: JSON.stringify({ challengeId: next.challengeId, response: await device.authenticate(next.options.challenge) }) });
   expect(crossed.status).toBe(401);

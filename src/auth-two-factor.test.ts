@@ -38,7 +38,7 @@ function otpFromEmail(): string {
   return otp;
 }
 
-async function signUp(auth: ReturnType<typeof createAuth>) {
+async function signUp(auth: ReturnType<typeof createAuth>, unverified = false) {
   const signup = await auth.api.signUpEmail({
     body: {
       email: "user@example.com",
@@ -47,9 +47,11 @@ async function signUp(auth: ReturnType<typeof createAuth>) {
     },
     returnHeaders: true,
   });
-  const cookie = cookieFromHeaders(signup.headers);
-  expect(cookie).toBeTruthy();
-  return new Headers({ cookie });
+  expect(cookieFromHeaders(signup.headers)).toBe("");
+  if (unverified) return new Headers();
+  await auth.api.verifyEmailOTP({ body: { email: "user@example.com", otp: otpFromEmail() } });
+  const login = await auth.api.signInEmail({ body: { email: "user@example.com", password: "password123" }, returnHeaders: true });
+  return new Headers({ cookie: cookieFromHeaders(login.headers) });
 }
 
 async function post(
@@ -166,7 +168,7 @@ describe("native two-factor authentication", () => {
     const { runMigrations } = await getMigrations(auth.options);
     await runMigrations();
 
-    await signUp(auth);
+    await signUp(auth, true);
 
     const html = sendEmail.mock.calls.at(-1)?.[0]?.html as string | undefined;
     const text = sendEmail.mock.calls.at(-1)?.[0]?.text as string | undefined;
@@ -181,14 +183,7 @@ describe("native two-factor authentication", () => {
     const { auth, database } = authForTest();
     const { runMigrations } = await getMigrations(auth.options);
     await runMigrations();
-    const headers = await signUp(auth);
-    sendEmail.mockClear();
-
-    const sent = await post(auth, "/email-otp/send-verification-otp", headers, {
-      email: "user@example.com",
-      type: "email-verification",
-    });
-    expect(sent.status).toBe(200);
+    const headers = await signUp(auth, true);
     const otp = otpFromEmail();
 
     const verified = await post(auth, "/email-otp/verify-email", headers, {

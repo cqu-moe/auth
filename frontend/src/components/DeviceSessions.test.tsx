@@ -103,6 +103,8 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+vi.mock("../lib/api/auth-entry", () => ({ getAuthEntry: async () => ({ next: "login", methods: ["password"] }) }));
+
 it.each(["password", "passkey"])("returns from %s login and opens devices when the existing session is not fresh", async (method) => {
   auth.listSessions.mockResolvedValueOnce(staleSession);
   const container = await renderFlow();
@@ -117,6 +119,7 @@ it.each(["password", "passkey"])("returns from %s login and opens devices when t
 
   if (method === "password") {
     await setInputValue(container.querySelector<HTMLInputElement>("#email")!, "user@example.com");
+    await submit(container.querySelector("form")!);
     await setInputValue(container.querySelector<HTMLInputElement>("#password")!, "fixture-password");
     await submit(container.querySelector("form")!);
   } else {

@@ -7,6 +7,11 @@ import { authSecuritySecrets } from './secret-holder';
 
 export type Fixture = { app: App; screen: Screen; browser: Browser };
 
+export async function selectEmail(screen: Screen, email: string) {
+  await screen.getByLabel('邮箱', { exact: true }).fill(email);
+  await screen.getByRole('button', '继续', { exact: true }).click();
+}
+
 export async function createVerifiedAccount({ app, screen, browser }: Fixture, name: string, otpSecret: string, managedInvitation?: Secret | false) {
   const account = credentials.user(name);
   let code: string | Secret | undefined;
@@ -19,8 +24,8 @@ export async function createVerifiedAccount({ app, screen, browser }: Fixture, n
   }
 
   await app.open('/register?redirect=%2Fsettings%2Fsecurity');
+  await selectEmail(screen, account.username);
   await screen.getByLabel('昵称').fill(`Synthetic ${name}`);
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
   await browser.locator('#password').fill(account.password);
   await browser.locator('#confirmPassword').fill(account.password);
   if (code) await screen.getByLabel('邀请码').fill(code);
@@ -30,16 +35,37 @@ export async function createVerifiedAccount({ app, screen, browser }: Fixture, n
   // Firefox may resolve the native fill before React renders the controlled code.
   await expect(browser.locator('.verification-code-display')).toHaveText(/^\d(?:\s+\d){5}$/);
   await screen.getByRole('button', '验证并继续').click();
+  await expect(browser).toHaveURL(/login/);
+  await selectEmail(screen, account.username);
+  await browser.locator('#password').fill(account.password);
+  await screen.getByRole('button', '登录', { exact: true }).click();
   await expect(browser).toHaveURL(/\/settings\/security$/);
   return account;
 }
 
 export async function signIn({ app, screen, browser }: Fixture, account: ReturnType<typeof credentials.user>) {
   await app.open('/login');
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
+  await selectEmail(screen, account.username);
   await browser.locator('#password').fill(account.password);
-  await screen.getByRole('button', '登录', { exact: true }).click();
-  await expect(browser).toHaveURL(/\/(settings|two-factor)/);
+  const submit = async (label: string) => {
+    const completion = browser.waitForResponse(/\/api\/v1\/auth\/sign-in\/email$/);
+    await screen.getByRole('button', label, { exact: true }).click();
+    return completion;
+  };
+  let result = await submit('登录');
+  if (result.status === 429) {
+    const delay = Number(result.headers['retry-after'] ?? result.headers['x-retry-after']);
+    expect(delay).toBeGreaterThan(0);
+    expect(delay).toBeLessThanOrEqual(60);
+    await new Promise(resolve => setTimeout(resolve, delay * 1000));
+    result = await submit('重试登录');
+  }
+  expect(result.status).toBe(200);
+  if ((await result.json<{ twoFactorRedirect?: boolean }>()).twoFactorRedirect) {
+    await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
+  } else {
+    await expect(browser).toHaveURL(/\/settings/);
+  }
 }
 
 export async function sessionState(browser: Browser) {

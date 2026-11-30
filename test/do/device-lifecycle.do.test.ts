@@ -149,9 +149,9 @@ describe("interactive device lifetime", () => {
       method: "POST", headers: { origin: env.BETTER_AUTH_URL, "content-type": "application/json", cookie }, body: JSON.stringify(body),
     }));
     const user = await ctx.internalAdapter.findUserById(userId);
-    const trusted = await json("/sign-in/email", { email: user!.email, password: "old-test-password" }, `${cookieName}=${trustValue}.${await makeSignature(trustValue, env.BETTER_AUTH_SECRET)}`);
-    expect(await trusted.clone().json()).toMatchObject({ user: { id: userId } });
-    const rotatedTrust = (trusted.headers as Headers & { getSetCookie(): string[] }).getSetCookie().find(value => value.startsWith(`${cookieName}=`))!.split(";")[0];
+    const rememberedCookie = `${cookieName}=${trustValue}.${await makeSignature(trustValue, env.BETTER_AUTH_SECRET)}`;
+    const trusted = await json("/sign-in/email", { email: user!.email, password: "old-test-password" }, rememberedCookie);
+    expect(await trusted.clone().json()).toMatchObject({ twoFactorRedirect: true });
     const install = await authorizeWithOverrides(fixture, { websiteSession: fixture.websiteSession, clientId: OTHER_CLIENT_ID, redirectUri: OTHER_REDIRECT_URI, scopes: ["openid", "offline_access"] });
     await ctx.adapter.create({ model: "oauthClient", data: { clientId: "background-test", clientSecret: await hashOAuthClientSecret("background-secret"), disabled: false, redirectUris: [], metadata: { subsystem: "calendar", rpcMethods: ["getCaps"] } } });
     await env.DATABASE.prepare("INSERT INTO user_entitlement (user_id,subsystem,capability,value) VALUES (?, 'calendar','sync','1')").bind(userId).run();
@@ -162,7 +162,7 @@ describe("interactive device lifetime", () => {
     expect((await json("/reset-password", { token: "recover-test", newPassword: "new-test-password" })).status).toBe(200);
     await expect(install.refresh()).rejects.toMatchObject({ status: 400 });
     expect(await rpc.getCaps(args)).toMatchObject({ calendar: { sync: true } });
-    const login = await json("/sign-in/email", { email: user!.email, password: "new-test-password" }, rotatedTrust);
+    const login = await json("/sign-in/email", { email: user!.email, password: "new-test-password" }, rememberedCookie);
     expect(await login.json()).toMatchObject({ twoFactorRedirect: true, twoFactorMethods: expect.arrayContaining(["totp"]) });
   });
 

@@ -8,7 +8,7 @@ import "../entry.css";
 
 function entryAction(pathname: string, hasSession: boolean) {
   if (pathname === "/" && hasSession) return { to: "/settings", label: "账号设置" };
-  if (pathname === "/login") return { to: "/register", label: "创建账号" };
+  if (pathname === "/login") return { to: "/", label: "返回首页" };
   if (pathname === "/verify-email") return { to: "/", label: "返回首页" };
   return { to: "/login", label: pathname === "/two-factor" ? "重新登录" : "登录" };
 }

@@ -33,7 +33,10 @@ async function signUp(auth: ReturnType<typeof createAuth>, email: string) {
     body: { email, password: "password123", name: "Test User" },
     returnHeaders: true,
   });
-  const headers = new Headers({ cookie: cookieFromHeaders(signup.headers) });
+  expect(cookieFromHeaders(signup.headers)).toBe("");
+  await auth.api.verifyEmailOTP({ body: { email, otp: otpFromEmail(sendEmail.mock.calls.at(-1)![0].html) } });
+  const login = await auth.api.signInEmail({ body: { email, password: "password123" }, returnHeaders: true });
+  const headers = new Headers({ cookie: cookieFromHeaders(login.headers) });
   await provePassword(auth, headers, "password123", "email");
   return headers;
 }

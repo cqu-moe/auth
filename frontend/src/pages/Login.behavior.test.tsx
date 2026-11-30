@@ -13,6 +13,11 @@ const authClient = vi.hoisted(() => ({
 }));
 vi.mock("../lib/auth-client", () => ({ authClient }));
 
+vi.mock("../lib/api/auth-entry", () => ({
+  getAuthEntry: async () => ({ next: "login", methods: ["password", "passkey"] }),
+}));
+vi.mock("../lib/api/passkey-login", () => ({ signInWithEmailPasskey: authClient.signIn.passkey }));
+
 let widgets: TurnstileOptions[];
 let remove: ReturnType<typeof vi.fn>;
 
@@ -39,6 +44,7 @@ async function renderLogin() {
   const ui = await renderUi(createElement(ThemeProvider, null,
     createElement(MemoryRouter, { initialEntries: ["/login"] }, createElement(Login))));
   await setInputValue(ui.querySelector<HTMLInputElement>("#email")!, "user@example.com");
+  await submit(ui);
   await setInputValue(ui.querySelector<HTMLInputElement>("#password")!, "password-for-test");
   return ui;
 }
@@ -131,7 +137,7 @@ describe("password login safety verification", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     expect(authClient.signIn.email).not.toHaveBeenCalled();
     expect(ui.textContent).toContain("请重试后再次提交");
-    expect(ui.querySelector<HTMLInputElement>("#email")!.readOnly).toBe(false);
+    expect(ui.querySelector<HTMLInputElement>("#password")!.readOnly).toBe(false);
     vi.useRealTimers();
   });
 

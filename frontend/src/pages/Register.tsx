@@ -1,14 +1,12 @@
-import { refreshLoginSession } from "../lib/refresh-login-session";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { useState, useEffect, FormEvent, useRef, type FocusEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ActionButton, Alert, AlertDescription, Input, Label } from "@cqu-moe/ui";
 import PassportStep from "../components/PassportStep";
 import { authClient } from "../lib/auth-client";
-import { getPostAuthNavigationDestination } from "../lib/login-routing";
 import {
   sanitizePostLoginRedirect,
   withRedirectParam,
@@ -38,9 +36,10 @@ function getPasswordStrength(password: string): { level: number; label: string; 
   return { level: 4, label: "强", bar: "bg-success" };
 }
 
-export default function Register() {
+export default function Register({ initialEmail = "", onRestart }: { initialEmail?: string; onRestart?: () => void } = {}) {
   const verification = useTurnstile("signup");
   const handoff = useAuthHandoff();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
   const scheduleSource = isScheduleBindingContinuation(postLoginRedirect, window.location.origin);
@@ -48,7 +47,7 @@ export default function Register() {
     (searchParams.get("code") ?? "").trim().toUpperCase().slice(0, 8)
   );
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -135,12 +134,7 @@ export default function Register() {
       if (error) {
         setError(error.message ?? "注册失败，请稍后重试");
       } else {
-        const session = await refreshLoginSession();
-        const destination = getPostAuthNavigationDestination(
-          session.user.emailVerified,
-          postLoginRedirect
-        );
-        handoff.go(destination);
+        navigate(withRedirectParam("/verify-email", postLoginRedirect), { replace: true, state: { registrationEmail: email } });
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -158,6 +152,7 @@ export default function Register() {
       title="创建账号"
       description={scheduleSource ? "继续使用重庆大学课表" : "一个账号，连接你的校园服务。"}
     >
+      {onRestart && <button type="button" onClick={onRestart} className="mb-3 text-sm text-link">更换邮箱</button>}
       <form onSubmit={handleSubmit} className="space-y-4" aria-busy={loading} noValidate>
         {error && (
           <Alert variant="destructive">
@@ -202,6 +197,7 @@ export default function Register() {
             id="email"
             ref={emailRef}
             type="email"
+            readOnly={Boolean(initialEmail) || loading}
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
@@ -215,7 +211,7 @@ export default function Register() {
                 setFieldErrors((errors) => ({ ...errors, email: "请输入有效的邮箱地址" }));
               }
             }}
-            readOnly={loading}
+
             required
             autoComplete="username"
             autoCapitalize="none"

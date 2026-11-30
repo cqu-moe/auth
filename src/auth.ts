@@ -2,7 +2,14 @@ import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
 import { authDatabase } from "./services/auth-reset-revision";
 import { passkeyAccountOperations } from "./services/passkey-account-operations";
-import { verifiedPasskey, passkeyStepUp, enforcePasskeyRegistration } from "./services/passkey";
+import {
+  bindPasskeyLogin,
+  enforcePasskeyRegistration,
+  passkeyLogin,
+  passkeyStepUp,
+  requirePasskeySecondFactor,
+  verifiedPasskey,
+} from "./services/passkey";
 import { authenticationStrength, enforceAuthenticationStrength, recordAuthenticationProof } from "./services/auth-strength";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
@@ -137,6 +144,7 @@ export function createAuth(env: Env, request: Request) {
         session: { cookieCache: { enabled: false } },
         emailAndPassword: {
           enabled: true,
+          requireEmailVerification: true,
           revokeSessionsOnPasswordReset: true,
           onPasswordReset: async ({ user }) => {
             const { adapter } = await createAuth(env, request).$context;
@@ -156,7 +164,10 @@ export function createAuth(env: Env, request: Request) {
           verification: {
             create: { before: async (verification, context) => {
               const owner = context?.context.session?.user.id ?? context?.context.newSession?.user.id;
-              return { data: { ...verification, ...(owner ? { authUserId: owner } : {}) } };
+              const value = context?.path === "/passkey/generate-authenticate-options"
+                ? await bindPasskeyLogin(context, verification.value)
+                : verification.value;
+              return { data: { ...verification, value, ...(owner ? { authUserId: owner } : {}) } };
             } },
           },
           session: {
@@ -188,7 +199,8 @@ export function createAuth(env: Env, request: Request) {
         },
         hooks: {
           after: createAuthMiddleware(async (ctx) => {
-            if (ctx.path === "/passkey/generate-authenticate-options" && !(ctx.context.returned instanceof APIError)) return ctx.json({ ...(ctx.context.returned as Record<string, unknown>), userVerification: "required" });
+            const passkeyChallenge = await requirePasskeySecondFactor(ctx);
+            if (passkeyChallenge) return passkeyChallenge;
             if (["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) && ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
               await recordAuthenticationProof(ctx.context, ctx.context.newSession, "mfa", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
             }
@@ -316,6 +328,7 @@ export function createAuth(env: Env, request: Request) {
         emailVerification: {
           sendOnSignUp: true,
           autoSignInAfterVerification: false,
+          sendOnSignIn: false,
         },
         disabledPaths: [
           "/two-factor/send-otp",
@@ -331,6 +344,7 @@ export function createAuth(env: Env, request: Request) {
           deviceRevocation,
           administratorRecovery(env.DATABASE, request, revokeDeviceGrants),
           verifiedPasskey(env.BETTER_AUTH_URL),
+          passkeyLogin(),
           passkeyStepUp(env.BETTER_AUTH_URL),
           passkeyAccountOperations(),
           authenticationStrength((headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),

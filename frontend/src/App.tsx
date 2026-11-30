@@ -21,12 +21,12 @@ import {
 } from "./lib/posthog";
 
 const Settings = lazy(() => import("./pages/Settings"));
-const Register = lazy(() => import("./pages/Register"));
+
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const ResetPasswordConfirm = lazy(() => import("./pages/ResetPasswordConfirm"));
 const OAuthAuthorize = lazy(() => import("./pages/OAuthAuthorize"));
 const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
-const TwoFactorChallenge = lazy(() => import("./pages/TwoFactorChallenge"));
+
 const SettingsCqu = lazy(() => import("./pages/Settings").then(module => ({ default: module.SettingsCqu })));
 const SettingsSecurity = lazy(() => import("./pages/Settings").then(module => ({ default: module.SettingsSecurity })));
 const ChangeEmail = lazy(() => import("./pages/ChangeEmail"));
@@ -59,6 +59,11 @@ const pageTitles = {
   "/oauth/authorize": "授权请求",
   "/cqu/bind": "绑定 CQU 账号",
 };
+
+function LoginAlias() {
+  const location = useLocation();
+  return <Navigate replace to={{ pathname: "/login", search: location.search }} state={location.pathname === "/two-factor" ? { ...location.state, legacyChallenge: true } : location.state} />;
+}
 
 function DocumentTitle() {
   const { pathname } = useLocation();
@@ -107,11 +112,11 @@ export default function App() {
             <Route element={<PassportAuthLayout />}>
               <Route element={<EmailVerificationGate><Outlet /></EmailVerificationGate>}>
                 <Route path="/login" element={<Login />} />
-                <Route path="/register" element={<Register />} />
+                <Route path="/register" element={<LoginAlias />} />
                 <Route path="/reset-password" element={<ResetPassword />} />
                 <Route path="/reset-password/confirm" element={<ResetPasswordConfirm />} />
                 <Route path="/verify-email" element={<VerifyEmail />} />
-                <Route path="/two-factor" element={<TwoFactorChallenge />} />
+                <Route path="/two-factor" element={<LoginAlias />} />
               </Route>
             </Route>
           </Route>

@@ -1,3 +1,4 @@
+import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { base32 } from '@better-auth/utils/base32';
@@ -51,14 +52,14 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await screen.getByRole('button', '退出登录', { exact: true }).click();
   await expect(browser).toHaveURL(/login/);
   await signIn(fixture, member.account);
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
-  await screen.getByRole('checkbox', '在这台设备上保持信任 30 天').check();
+  await expect(screen.getByRole('checkbox', '在这台设备上保持信任 30 天')).toHaveCount(0);
   await screen.getByRole('button', '完成验证').click();
   await expect(browser).toHaveURL(/\/settings$/);
   const oldCookies = await saveCookies();
   const trustCookies = oldCookies.filter(cookie => /trust_device/.test(cookie.name));
-  expect(trustCookies.length).toBe(1);
+  expect(trustCookies.length).toBe(0);
   const oldGrant = await issueTokens(client);
   expect((await userinfo(oldGrant.access_token)).status).toBe(200);
   const pendingAuthorization = await authorization(client.clientId, client.redirectUri);
@@ -74,7 +75,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
 
   await surface().context().clearCookies();
   await signIn(fixture, member.account);
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   const pendingMfaCookies = await saveCookies();
   await restore(fixture, admin.cookies);
   await concealCredentials();
@@ -156,7 +157,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await expect(screen.getByText('Passkey 登录未完成，请重试或使用密码登录')).toBeVisible();
   expect((await sessionAfterRateLimit()).body).toBeNull();
   await app.open('/login');
-  await screen.getByLabel('邮箱', { exact: true }).fill(member.account.username);
+  await selectEmail(screen, member.account.username);
   await browser.locator('#password').fill(member.account.password);
   const oldPassword = responseFor(/\/api\/v1\/auth\/sign-in\/email$/, 'POST');
   await screen.getByRole('button', '登录', { exact: true }).click();
@@ -165,7 +166,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
 
   await app.open('/login');
   const account = credentials.user('recovered');
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
+  await selectEmail(screen, account.username);
   await browser.locator('#password').fill(account.password);
   await screen.getByRole('button', '登录', { exact: true }).click();
   await expect(browser).toHaveURL(/\/settings$/);
@@ -179,9 +180,8 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await screen.getByRole('button', '退出登录', { exact: true }).click();
   await expect(browser).toHaveURL(/login/);
   await surface().context().clearCookies();
-  await surface().context().addCookies(trustCookies);
   await signIn(fixture, account);
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   expect((await sessionAfterRateLimit()).body).toBeNull();
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
   await screen.getByRole('button', '完成验证').click();

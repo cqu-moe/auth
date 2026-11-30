@@ -82,7 +82,7 @@ export async function administrator(fixture: Fixture, checkWeak = false) {
   authSecuritySecrets.adminRawSecret = authSecuritySecrets.mfaRawSecret;
   await fixture.screen.getByRole('button', '退出登录', { exact: true }).click();
   await signIn(fixture, account);
-  await expect(fixture.browser).toHaveURL(/two-factor/);
+  await expect(fixture.screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   await fixture.browser.locator('#twoFactorCode').fill(secrets.get('adminTotp'));
   await fixture.screen.getByRole('button', '完成验证').click();
   await expect(fixture.browser).toHaveURL(/\/settings$/);
