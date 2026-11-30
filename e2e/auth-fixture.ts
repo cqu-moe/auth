@@ -180,14 +180,14 @@ export async function unlockPersonalSudo(
 export async function enrollTotp(
   fixture: Fixture,
   account: ReturnType<typeof credentials.user>,
-  { rejectWrong = true, firstFactor = true, verifyRelock = true }:
-    { rejectWrong?: boolean; firstFactor?: boolean; verifyRelock?: boolean } = {},
+  { rejectWrong = true, firstFactor = true, verifyRelock = true, replacing = false }:
+    { rejectWrong?: boolean; firstFactor?: boolean; verifyRelock?: boolean; replacing?: boolean } = {},
 ) {
   const { app, screen, browser } = fixture;
   await unlockPersonalSudo(fixture, account, '/settings/security/two-factor');
   await hideRevealedCodes();
   const responsePromise = browser.waitForResponse(/\/api\/v1\/auth\/two-factor\/enable($|\?)/);
-  await screen.getByRole('button', '绑定身份验证器', { exact: true }).click();
+  await screen.getByRole('button', replacing ? '更换身份验证器' : '绑定身份验证器', { exact: true }).click();
   const enabledResponse = await responsePromise;
   expect(enabledResponse.status).toBe(200);
   const enrollment = await enabledResponse.json<{ totpURI: string; enrollmentId?: string }>();
@@ -215,11 +215,10 @@ export async function enrollTotp(
   const verified = await verifiedResponse;
   expect(verified.status).toBe(200);
   const result = await verified.json<{ backupCodes?: string[]; sessionRotated?: boolean }>();
-  // `firstFactor` only states the caller's setup. The server derives the real
-  // branch from the account, so a mismatch fails here instead of downstream.
+  const rotates = firstFactor || replacing;
   expect({ rotated: result.sessionRotated ?? null, delivered: result.backupCodes?.length ?? 0 })
-    .toEqual(firstFactor ? { rotated: true, delivered: 10 } : { rotated: null, delivered: 0 });
-  if (!firstFactor) {
+    .toEqual(rotates ? { rotated: true, delivered: 10 } : { rotated: null, delivered: 0 });
+  if (!rotates) {
     // The scan closes, the page stays on its task and keeps the active sudo.
     await expect(screen.getByRole('heading', '扫描二维码', { exact: true })).toBeHidden();
     await expect(screen.getByRole('button', '更换身份验证器', { exact: true })).toBeVisible();

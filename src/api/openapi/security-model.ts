@@ -23,7 +23,7 @@ export interface SecurityModelOperation {
   /** Response headers set on success. */
   headers?: Record<string, Record<string, unknown>>;
   /** Vendor extension: the runtime gate in front of this operation. */
-  auth: "public" | "browser-flow-proof" | "session" | "session+sudo" | "session+passkey-sudo";
+  auth: "public" | "browser-flow-proof" | "passkey-enrollment" | "session-or-challenge" | "session" | "session+sudo" | "session+passkey-sudo";
   /** Better Auth native endpoint (not a custom plugin route). */
   native?: boolean;
 }
@@ -66,7 +66,7 @@ export function securityModelProblemSchema(codes: string[]) {
     type: { type: "string", const: "about:blank" },
     title: { type: "string" }, status: { type: "integer" }, detail: { type: "string" },
     code: { type: "string", enum: [...new Set(codes)] }, message: { type: "string" },
-  });
+  }, ["type", "title", "status", "detail", "code"]);
 }
 
 function dataOperation(
@@ -75,6 +75,12 @@ function dataOperation(
   const { data, ...rest } = input;
   return { ...rest, success: envelope(data) };
 }
+
+const deviceSummary = object({
+  id: nonEmptyString, current: { type: "boolean" }, createdAt: isoDateTime,
+  updatedAt: isoDateTime, lastActiveAt: isoDateTime,
+  browserName: { type: "string" }, ip: { type: ["string", "null"] },
+});
 
 const flowStages = [
   "awaiting_email", "awaiting_old_email", "awaiting_new_email", "email_verified",
@@ -264,7 +270,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   dataOperation({
     method: "POST", path: "/api/v1/auth/passkey-recovery/authorize", auth: "browser-flow-proof",
     summary: "Spend one recovery code to authorize a replacement Passkey enrollment",
-    request: object({ flowId: nonEmptyString, code: { type: "string", minLength: 1, maxLength: 128 } }),
+    request: object({ flowId: nonEmptyString, recoveryCode: { type: "string", writeOnly: true, minLength: 1, maxLength: 128 } }),
     data: flowState,
     errors: {
       "400": ["FLOW_EXPIRED"],
@@ -330,7 +336,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   // Better Auth native operations adjusted by the specification
   // ---------------------------------------------------------------------
   {
-    method: "POST", path: "/api/v1/auth/sign-up/email", auth: "public", native: true,
+    method: "POST", path: "/api/v1/auth/sign-up/email", auth: "browser-flow-proof", native: true,
     summary: "Create the account from a verified registration flow and sign in",
     request: object({
       name: nonEmptyString,
@@ -402,7 +408,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     },
   },
   {
-    method: "GET", path: "/api/v1/auth/passkey/generate-register-options", auth: "session", native: true,
+    method: "GET", path: "/api/v1/auth/passkey/generate-register-options", auth: "passkey-enrollment", native: true,
     summary: "Start a Passkey enrollment in the session, registration, or recovery context",
     parameters: [
       { name: "flowId", in: "query", required: false, schema: nonEmptyString },
@@ -415,7 +421,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     },
   },
   {
-    method: "POST", path: "/api/v1/auth/passkey/verify-registration", auth: "session", native: true,
+    method: "POST", path: "/api/v1/auth/passkey/verify-registration", auth: "passkey-enrollment", native: true,
     summary: "Finish a Passkey enrollment bound to the session, registration, or recovery context",
     request: object({
       response: webAuthnAssertion,
@@ -430,7 +436,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
           backupCodes: writeOnlyCodes, sessionRotated: { type: "boolean" },
         }, ["id", "name", "userId", "credentialID"]),
         object({ verified: { type: "boolean" }, user: { $ref: "#/components/schemas/AuthUser" }, backupCodes: writeOnlyCodes }),
-        object({ status: { type: "boolean" }, next: { type: "string", enum: ["login"] } }),
+        object({ status: { type: "boolean" }, next: { type: "string", enum: ["sign_in_with_new_passkey"] } }),
       ],
     },
     errors: {
@@ -591,14 +597,14 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/passkey/delete-passkey", auth: "session+sudo", native: true,
     summary: "Remove a Passkey after re-checking the remaining login methods",
-    request: object({ id: nonEmptyString, confirm: { type: "boolean" } }),
+    request: object({ id: nonEmptyString, confirm: { type: "boolean" } }, ["id"]),
     success: object({ status: { type: "boolean" }, sessionRotated: { type: "boolean" } }),
     errors: { ...sudoErrors, "404": ["FACTOR_NOT_FOUND"] },
   },
   {
     method: "POST", path: "/api/v1/auth/two-factor/enable", auth: "session+sudo", native: true,
     summary: "Create a pending TOTP enrollment inside sudo",
-    request: object({ method: { type: "string", const: "totp" }, password: writeOnlyPassword }),
+    request: object({ method: { type: "string", const: "totp" }, password: writeOnlyPassword }, []),
     success: object({
       method: { type: "string", const: "totp" },
       enrollmentId: nonEmptyString,
@@ -607,7 +613,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     errors: sudoErrors,
   },
   {
-    method: "POST", path: "/api/v1/auth/two-factor/verify-totp", auth: "session", native: true,
+    method: "POST", path: "/api/v1/auth/two-factor/verify-totp", auth: "session-or-challenge", native: true,
     summary: "Verify a TOTP code as the login second step or to finish an enrollment",
     request: object({
       code: { type: "string", writeOnly: true, minLength: 6, maxLength: 6 },
@@ -629,12 +635,12 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/two-factor/disable", auth: "session+sudo", native: true,
     summary: "Disable TOTP after re-checking the remaining login methods",
-    request: object({ confirm: { type: "boolean" }, password: writeOnlyPassword }),
+    request: object({ confirm: { type: "boolean" }, password: writeOnlyPassword }, []),
     success: object({ status: { type: "boolean" }, sessionRotated: { type: "boolean" } }),
     errors: sudoErrors,
   },
   {
-    method: "POST", path: "/api/v1/auth/two-factor/verify-backup-code", auth: "session", native: true,
+    method: "POST", path: "/api/v1/auth/two-factor/verify-backup-code", auth: "session-or-challenge", native: true,
     summary: "Sign in or step up with a one-time recovery code",
     request: object({
       code: { type: "string", writeOnly: true, minLength: 1, maxLength: 128 },
@@ -657,7 +663,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/two-factor/generate-backup-codes", auth: "session+sudo", native: true,
     summary: "Regenerate the whole recovery-code group; codes appear only in this response",
-    request: object({ password: writeOnlyPassword }),
+    request: object({ password: writeOnlyPassword }, []),
     success: object({ status: { type: "boolean" }, backupCodes: writeOnlyCodes }),
     errors: { ...sudoErrors, "409": ["STRONG_FACTOR_REQUIRED"] },
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
@@ -667,12 +673,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     summary: "List the caller's devices for management",
     success: {
       type: "array",
-      items: {
-        allOf: [
-          { $ref: "#/components/schemas/AuthSession" },
-          { type: "object", properties: { isCurrent: { type: "boolean" } } },
-        ],
-      },
+      items: deviceSummary,
     },
     errors: sudoErrors,
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
@@ -680,9 +681,9 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/revoke-session", auth: "session+sudo", native: true,
     summary: "Revoke one device by its management reference",
-    request: object({ token: nonEmptyString }),
+    request: object({ sessionId: { type: "string", minLength: 1, maxLength: 128 } }),
     success: object({ status: { type: "boolean" } }),
-    errors: sudoErrors,
+    errors: { ...sudoErrors, "404": ["SESSION_NOT_FOUND"] },
   },
   {
     method: "POST", path: "/api/v1/auth/revoke-other-sessions", auth: "session+sudo", native: true,
@@ -709,6 +710,8 @@ export function securityModelOperation(method: string, path: string) {
 const AUTH_GATE_DESCRIPTION: Record<SecurityModelOperation["auth"], string> = {
   "public": "Public. Origin checks, Turnstile and rate limits still apply where documented.",
   "browser-flow-proof": "Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.",
+  "passkey-enrollment": "Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.",
+  "session-or-challenge": "Requires a pending password login challenge or an authenticated session. TOTP enrollment additionally requires its sudo-bound enrollment identifier.",
   "session": "Requires an ordinary session cookie.",
   "session+sudo": "Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.",
   "session+passkey-sudo": "Requires an ordinary session cookie and a personal sudo proof obtained with a user-verified Passkey. Returns 403 SUDO_REQUIRED otherwise.",

@@ -71,8 +71,8 @@ export async function checkSchoolControl(name,{dir,meta}) {
   assert.equal(attempt.error?.phase,'body');
   assert.match(attempt.error.message,/故意错误的学校绑定入口/);
   assert.deepEqual(attempt.error.details,{
-    locator:'getByRole("heading", name: "欢迎回来")',
-    expected:'text "故意错误的学校绑定入口"',observed:'text "欢迎回来"',matches:1,
+    locator:'getByRole("heading", name: "注册或登录")',
+    expected:'text "故意错误的学校绑定入口"',observed:'text "注册或登录"',matches:1,
   },'School control failed for an unrelated reason');
   for(const result of run.results) {
     if(!result.selected) assert.equal(result.attempts?.length ?? 0,0,'Unselected test executed');

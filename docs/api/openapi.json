@@ -3335,8 +3335,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -3378,8 +3377,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -11682,8 +11680,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -11725,8 +11722,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -11777,8 +11773,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -11819,8 +11814,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -11863,8 +11857,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -11905,8 +11898,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -11948,8 +11940,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12098,8 +12089,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12140,8 +12130,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12183,8 +12172,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12226,8 +12214,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12270,8 +12257,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12312,8 +12298,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12355,8 +12340,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12537,8 +12521,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12589,8 +12572,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12640,8 +12622,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12683,8 +12664,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12726,8 +12706,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12769,8 +12748,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12902,8 +12880,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -12954,8 +12931,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13005,8 +12981,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13048,8 +13023,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13091,8 +13065,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13134,8 +13107,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13295,8 +13267,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13347,8 +13318,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13398,8 +13368,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13443,8 +13412,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13486,8 +13454,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13529,8 +13496,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -13573,8 +13539,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -14589,19 +14554,47 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "allOf": [
-                      {
-                        "$ref": "#/components/schemas/AuthSession"
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "current",
+                      "createdAt",
+                      "updatedAt",
+                      "lastActiveAt",
+                      "browserName",
+                      "ip"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "isCurrent": {
-                            "type": "boolean"
-                          }
-                        }
+                      "current": {
+                        "type": "boolean"
+                      },
+                      "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "lastActiveAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "browserName": {
+                        "type": "string"
+                      },
+                      "ip": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
                       }
-                    ]
+                    }
                   }
                 }
               }
@@ -19696,15 +19689,16 @@
                 "additionalProperties": false,
                 "required": [
                   "flowId",
-                  "code"
+                  "recoveryCode"
                 ],
                 "properties": {
                   "flowId": {
                     "type": "string",
                     "minLength": 1
                   },
-                  "code": {
+                  "recoveryCode": {
                     "type": "string",
+                    "writeOnly": true,
                     "minLength": 1,
                     "maxLength": 128
                   }
@@ -19807,8 +19801,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -19858,8 +19851,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -19909,8 +19901,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -19951,8 +19942,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -19995,8 +19985,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20037,8 +20026,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20080,8 +20068,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20243,8 +20230,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20286,8 +20272,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20338,8 +20323,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20382,8 +20366,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20426,8 +20409,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20468,8 +20450,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20511,8 +20492,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20563,8 +20543,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -20621,8 +20600,7 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "id",
-                  "confirm"
+                  "id"
                 ],
                 "properties": {
                   "id": {
@@ -21059,7 +21037,7 @@
         "tags": [
           "Passkey"
         ],
-        "description": "Requires an ordinary session cookie.",
+        "description": "Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.",
         "operationId": "get_api_v1_auth_passkey_generate_register_options",
         "security": [
           {
@@ -21312,7 +21290,7 @@
           }
         },
         "summary": "Start a Passkey enrollment in the session, registration, or recovery context",
-        "x-auth-gate": "session"
+        "x-auth-gate": "passkey-enrollment"
       }
     },
     "/api/v1/auth/passkey/list-user-passkeys": {
@@ -22226,7 +22204,7 @@
         "tags": [
           "Passkey"
         ],
-        "description": "Requires an ordinary session cookie.",
+        "description": "Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.",
         "operationId": "post_api_v1_auth_passkey_verify_registration",
         "security": [
           {
@@ -22368,7 +22346,7 @@
                         "next": {
                           "type": "string",
                           "enum": [
-                            "login"
+                            "sign_in_with_new_passkey"
                           ]
                         }
                       }
@@ -22596,7 +22574,7 @@
           }
         },
         "summary": "Finish a Passkey enrollment bound to the session, registration, or recovery context",
-        "x-auth-gate": "session"
+        "x-auth-gate": "passkey-enrollment"
       }
     },
     "/api/v1/auth/password-reset/open": {
@@ -22681,8 +22659,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -22733,8 +22710,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -22775,8 +22751,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -22818,8 +22793,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -22862,8 +22836,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -22904,8 +22877,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -22947,8 +22919,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23295,8 +23266,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23339,8 +23309,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23391,8 +23360,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23435,8 +23403,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23479,8 +23446,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23530,8 +23496,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23572,8 +23537,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -23616,8 +23580,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -24635,12 +24598,13 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
-                  "token"
+                  "sessionId"
                 ],
                 "properties": {
-                  "token": {
+                  "sessionId": {
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "maxLength": 128
                   }
                 }
               }
@@ -24781,19 +24745,39 @@
             }
           },
           "404": {
-            "content": {
-              "application/json": {
+            "description": "Policy error: SESSION_NOT_FOUND",
+            "headers": {
+              "Cache-Control": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    }
-                  }
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             },
-            "description": "Not Found. The requested resource was not found."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "SESSION_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "409": {
             "description": "Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY",
@@ -25835,8 +25819,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -25887,8 +25870,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -25939,8 +25921,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -25981,8 +25962,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26033,8 +26013,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26076,8 +26055,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26118,8 +26096,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26161,8 +26138,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26262,8 +26238,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26314,8 +26289,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26366,8 +26340,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26408,8 +26381,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26460,8 +26432,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26503,8 +26474,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26546,8 +26516,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26746,8 +26715,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26797,8 +26765,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26849,8 +26816,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26891,8 +26857,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26943,8 +26908,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -26986,8 +26950,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27029,8 +26992,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27176,8 +27138,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27228,8 +27189,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27280,8 +27240,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27322,8 +27281,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27374,8 +27332,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27417,8 +27374,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -27460,8 +27416,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -28736,8 +28691,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -28788,8 +28742,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -28840,8 +28793,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -28883,8 +28835,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -28935,8 +28886,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -28978,8 +28928,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -29020,8 +28969,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -29063,8 +29011,7 @@
                     "title",
                     "status",
                     "detail",
-                    "code",
-                    "message"
+                    "code"
                   ],
                   "properties": {
                     "type": {
@@ -30459,7 +30406,7 @@
         "tags": [
           "Default"
         ],
-        "description": "Public. Origin checks, Turnstile and rate limits still apply where documented.",
+        "description": "Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.",
         "operationId": "post_api_v1_auth_sign_up_email",
         "security": [],
         "parameters": [
@@ -30900,7 +30847,7 @@
           }
         },
         "summary": "Create the account from a verified registration flow and sign in",
-        "x-auth-gate": "public"
+        "x-auth-gate": "browser-flow-proof"
       }
     },
     "/api/v1/auth/two-factor/disable": {
@@ -30923,10 +30870,7 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "confirm",
-                  "password"
-                ],
+                "required": [],
                 "properties": {
                   "confirm": {
                     "type": "boolean"
@@ -31208,10 +31152,7 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "method",
-                  "password"
-                ],
+                "required": [],
                 "properties": {
                   "method": {
                     "type": "string",
@@ -31502,9 +31443,7 @@
               "schema": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "password"
-                ],
+                "required": [],
                 "properties": {
                   "password": {
                     "type": "string",
@@ -31912,7 +31851,7 @@
         "tags": [
           "Two-factor"
         ],
-        "description": "Requires an ordinary session cookie.",
+        "description": "Requires a pending password login challenge or an authenticated session. TOTP enrollment additionally requires its sudo-bound enrollment identifier.",
         "operationId": "post_api_v1_auth_two_factor_verify_backup_code",
         "security": [
           {
@@ -32210,7 +32149,7 @@
           }
         },
         "summary": "Sign in or step up with a one-time recovery code",
-        "x-auth-gate": "session"
+        "x-auth-gate": "session-or-challenge"
       }
     },
     "/api/v1/auth/two-factor/verify-totp": {
@@ -32218,7 +32157,7 @@
         "tags": [
           "Two-factor"
         ],
-        "description": "Requires an ordinary session cookie.",
+        "description": "Requires a pending password login challenge or an authenticated session. TOTP enrollment additionally requires its sudo-bound enrollment identifier.",
         "operationId": "post_api_v1_auth_two_factor_verify_totp",
         "security": [
           {
@@ -32578,7 +32517,7 @@
           }
         },
         "summary": "Verify a TOTP code as the login second step or to finish an enrollment",
-        "x-auth-gate": "session"
+        "x-auth-gate": "session-or-challenge"
       }
     },
     "/api/v1/auth/unlink-account": {

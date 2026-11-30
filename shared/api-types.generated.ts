@@ -2213,7 +2213,7 @@ export interface paths {
         };
         /**
          * Start a Passkey enrollment in the session, registration, or recovery context
-         * @description Requires an ordinary session cookie.
+         * @description Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.
          */
         get: operations["get_api_v1_auth_passkey_generate_register_options"];
         put?: never;
@@ -2295,7 +2295,7 @@ export interface paths {
         put?: never;
         /**
          * Finish a Passkey enrollment bound to the session, registration, or recovery context
-         * @description Requires an ordinary session cookie.
+         * @description Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.
          */
         post: operations["post_api_v1_auth_passkey_verify_registration"];
         delete?: never;
@@ -2846,7 +2846,7 @@ export interface paths {
         put?: never;
         /**
          * Create the account from a verified registration flow and sign in
-         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
          */
         post: operations["post_api_v1_auth_sign_up_email"];
         delete?: never;
@@ -2946,7 +2946,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in or step up with a one-time recovery code
-         * @description Requires an ordinary session cookie.
+         * @description Requires a pending password login challenge or an authenticated session. TOTP enrollment additionally requires its sudo-bound enrollment identifier.
          */
         post: operations["post_api_v1_auth_two_factor_verify_backup_code"];
         delete?: never;
@@ -2966,7 +2966,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a TOTP code as the login second step or to finish an enrollment
-         * @description Requires an ordinary session cookie.
+         * @description Requires a pending password login challenge or an authenticated session. TOTP enrollment additionally requires its sudo-bound enrollment identifier.
          */
         post: operations["post_api_v1_auth_two_factor_verify_totp"];
         delete?: never;
@@ -6191,7 +6191,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_EMAIL";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -6209,7 +6209,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10777,7 +10777,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "FLOW_EXPIRED" | "INVALID_CODE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10795,7 +10795,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10814,7 +10814,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "ORIGINAL_BROWSER_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10832,7 +10832,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10850,7 +10850,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10868,7 +10868,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10886,7 +10886,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10942,7 +10942,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "FLOW_EXPIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10960,7 +10960,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10978,7 +10978,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -10996,7 +10996,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11014,7 +11014,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11032,7 +11032,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11050,7 +11050,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11128,7 +11128,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "FLOW_EXPIRED" | "INVALID_CODE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11147,7 +11147,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_TWO_FACTOR_COOKIE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11166,7 +11166,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "ORIGINAL_BROWSER_REQUIRED" | "PASSKEY_RECOVERY_UNAVAILABLE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11184,7 +11184,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11202,7 +11202,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11220,7 +11220,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11271,7 +11271,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "FLOW_EXPIRED" | "INVALID_CODE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11290,7 +11290,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_TWO_FACTOR_COOKIE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11309,7 +11309,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "ORIGINAL_BROWSER_REQUIRED" | "PASSKEY_RECOVERY_UNAVAILABLE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11327,7 +11327,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11345,7 +11345,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11363,7 +11363,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11424,7 +11424,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "FLOW_EXPIRED" | "INVALID_CODE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11443,7 +11443,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_TWO_FACTOR_COOKIE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11462,7 +11462,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "ORIGINAL_BROWSER_REQUIRED" | "PASSKEY_RECOVERY_UNAVAILABLE" | "TURNSTILE_REQUIRED" | "TURNSTILE_FAILED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11480,7 +11480,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11498,7 +11498,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11516,7 +11516,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -11534,7 +11534,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "TURNSTILE_UNAVAILABLE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -12087,9 +12087,18 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": (components["schemas"]["AuthSession"] & {
-                        isCurrent?: boolean;
-                    })[];
+                    "application/json": {
+                        id: string;
+                        current: boolean;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
+                        /** Format: date-time */
+                        lastActiveAt: string;
+                        browserName: string;
+                        ip: string | null;
+                    }[];
                 };
             };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
@@ -14967,7 +14976,7 @@ export interface operations {
             content: {
                 "application/json": {
                     flowId: string;
-                    code: string;
+                    recoveryCode: string;
                 };
             };
         };
@@ -15013,7 +15022,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "FLOW_EXPIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15032,7 +15041,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BACKUP_CODE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15051,7 +15060,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "PASSKEY_RECOVERY_UNAVAILABLE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15069,7 +15078,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15087,7 +15096,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15105,7 +15114,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15123,7 +15132,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15188,7 +15197,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15206,7 +15215,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15225,7 +15234,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "PASSKEY_RECOVERY_UNAVAILABLE" | "TURNSTILE_REQUIRED" | "TURNSTILE_FAILED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15243,7 +15252,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15261,7 +15270,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15279,7 +15288,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15297,7 +15306,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15316,7 +15325,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "EMAIL_DELIVERY_FAILED" | "TURNSTILE_UNAVAILABLE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -15333,7 +15342,7 @@ export interface operations {
             content: {
                 "application/json": {
                     id: string;
-                    confirm: boolean;
+                    confirm?: boolean;
                 };
             };
         };
@@ -16118,7 +16127,7 @@ export interface operations {
                     } | {
                         status: boolean;
                         /** @enum {string} */
-                        next: "login";
+                        next: "sign_in_with_new_passkey";
                     };
                 };
             };
@@ -16266,7 +16275,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "EMAIL_NOT_VERIFIED" | "PASSWORD_NOT_SET";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16285,7 +16294,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_TOKEN";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16303,7 +16312,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16321,7 +16330,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16339,7 +16348,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16357,7 +16366,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16375,7 +16384,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16550,7 +16559,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVITATION_REQUIRED" | "INVALID_INVITATION" | "FLOW_EXPIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16568,7 +16577,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16587,7 +16596,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "ORIGINAL_BROWSER_REQUIRED" | "TURNSTILE_REQUIRED" | "TURNSTILE_FAILED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16605,7 +16614,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16623,7 +16632,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16642,7 +16651,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "EMAIL_RATE_LIMITED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16660,7 +16669,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -16678,7 +16687,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "TURNSTILE_UNAVAILABLE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17181,7 +17190,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    token: string;
+                    sessionId: string;
                 };
             };
         };
@@ -17242,14 +17251,17 @@ export interface operations {
                     };
                 };
             };
-            /** @description Not Found. The requested resource was not found. */
+            /** @description Policy error: SESSION_NOT_FOUND */
             404: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "SESSION_NOT_FOUND";
+                        message: string;
                     };
                 };
             };
@@ -17748,7 +17760,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17767,7 +17779,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "UNAUTHORIZED" | "SESSION_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17786,7 +17798,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "SUDO_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17804,7 +17816,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17823,7 +17835,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "EMAIL_UNAVAILABLE";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17841,7 +17853,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17859,7 +17871,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17877,7 +17889,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17921,7 +17933,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17940,7 +17952,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "UNAUTHORIZED" | "SESSION_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17959,7 +17971,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "SUDO_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17977,7 +17989,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -17996,7 +18008,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "EMAIL_PROOF_REQUIRED" | "AUTH_STATE_CHANGED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18014,7 +18026,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18032,7 +18044,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18090,7 +18102,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_CURSOR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18109,7 +18121,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "UNAUTHORIZED" | "SESSION_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18128,7 +18140,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "SUDO_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18146,7 +18158,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18165,7 +18177,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "LAST_STRONG_FACTOR" | "CONFIRM_PASSWORD_ONLY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18183,7 +18195,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18201,7 +18213,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18252,7 +18264,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18271,7 +18283,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "UNAUTHORIZED" | "SESSION_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18290,7 +18302,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "SUDO_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18308,7 +18320,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18327,7 +18339,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "LAST_STRONG_FACTOR" | "CONFIRM_PASSWORD_ONLY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18345,7 +18357,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -18363,7 +18375,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19043,7 +19055,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19062,7 +19074,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "UNAUTHORIZED" | "SESSION_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19081,7 +19093,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "SUDO_REQUIRED" | "PASSKEY_AUTH_REQUIRED";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19099,7 +19111,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19118,7 +19130,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "PASSWORD_REMOVAL_FORBIDDEN";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19136,7 +19148,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19154,7 +19166,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -19172,7 +19184,7 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INTERNAL_ERROR";
-                        message: string;
+                        message?: string;
                     };
                 };
             };
@@ -20022,8 +20034,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    confirm: boolean;
-                    password: string;
+                    confirm?: boolean;
+                    password?: string;
                 };
             };
         };
@@ -20158,8 +20170,8 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @constant */
-                    method: "totp";
-                    password: string;
+                    method?: "totp";
+                    password?: string;
                 };
             };
         };
@@ -20296,7 +20308,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    password: string;
+                    password?: string;
                 };
             };
         };

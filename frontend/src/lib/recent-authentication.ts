@@ -6,7 +6,7 @@ export async function requestAuthentication(purpose: SecurityPurpose, password?:
     const response = await fetch(`/api/v1/auth/security/status?purpose=${purpose}`, { cache: "no-store" });
     if (response.ok) {
       const status = await response.json();
-      if (status.verified === true) return true;
+      if (status.verified === true && (purpose !== "admin" || status.strong === true)) return true;
       methods = status.methods;
     }
   } catch { /* The verification dialog handles retryable network failures. */ }

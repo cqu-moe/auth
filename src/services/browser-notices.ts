@@ -15,7 +15,10 @@ export const BROWSER_NOTICE_COOKIE = "browser_notice";
 const noticeLifetime = 90 * 24 * 60 * 60 * 1000;
 const markerLimit = 8;
 const markerPattern = /^[a-f0-9]{64}$/;
-export type NoticeContext = Pick<GenericEndpointContext, "context" | "setSignedCookie" | "getSignedCookie" | "setHeader">;
+export type NoticeContext = Pick<
+  GenericEndpointContext,
+  "context" | "setSignedCookie" | "getSignedCookie" | "setHeader"
+>;
 
 export function browserName(userAgent: string | null | undefined): string {
   if (!userAgent) return "未知浏览器";
@@ -32,7 +35,10 @@ export async function markerDigest(secret: string, userId: string, marker: strin
 
 export function noticeCookie(ctx: NoticeContext) {
   const createCookie = createCookieGetter(ctx.context.options);
-  return createCookie(BROWSER_NOTICE_COOKIE, { ...createCookie("session_token").attributes, maxAge: noticeLifetime / 1000 });
+  return createCookie(BROWSER_NOTICE_COOKIE, {
+    ...createCookie("session_token").attributes,
+    maxAge: noticeLifetime / 1000,
+  });
 }
 
 export async function readBrowserNoticeMarkers(ctx: NoticeContext): Promise<string[]> {
@@ -40,9 +46,15 @@ export async function readBrowserNoticeMarkers(ctx: NoticeContext): Promise<stri
   const raw = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
   if (typeof raw !== "string") return [];
   let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { return []; }
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
   if (!Array.isArray(parsed)) return [];
-  return parsed.filter((entry): entry is string => typeof entry === "string" && markerPattern.test(entry)).slice(0, markerLimit);
+  return parsed
+    .filter((entry): entry is string => typeof entry === "string" && markerPattern.test(entry))
+    .slice(0, markerLimit);
 }
 
 /**
@@ -50,7 +62,7 @@ export async function readBrowserNoticeMarkers(ctx: NoticeContext): Promise<stri
  * signed in regularly never falls off the end of the bounded list.
  */
 function orderedMarkers(existing: string[], active: string) {
-  return [active, ...existing.filter(marker => marker !== active)].slice(0, markerLimit);
+  return [active, ...existing.filter((marker) => marker !== active)].slice(0, markerLimit);
 }
 
 async function writeBrowserNoticeMarkers(ctx: NoticeContext, markers: string[]) {
@@ -60,8 +72,12 @@ async function writeBrowserNoticeMarkers(ctx: NoticeContext, markers: string[]) 
 
 /** Omitting the digest means "every browser of this account" and is only for all-device logout. */
 export function browserNoticeRevocationStatement(env: Env, userId: string, markerDigest?: string | null) {
-  if (!markerDigest) return env.DATABASE.prepare("DELETE FROM browser_notice_marker WHERE userId=?").bind(userId);
-  return env.DATABASE.prepare("DELETE FROM browser_notice_marker WHERE userId=? AND markerHash=?").bind(userId, markerDigest);
+  if (!markerDigest)
+    return env.DATABASE.prepare("DELETE FROM browser_notice_marker WHERE userId=?").bind(userId);
+  return env.DATABASE.prepare("DELETE FROM browser_notice_marker WHERE userId=? AND markerHash=?").bind(
+    userId,
+    markerDigest,
+  );
 }
 
 /**
@@ -70,9 +86,17 @@ export function browserNoticeRevocationStatement(env: Env, userId: string, marke
  * this browser. A new or expired marker writes one audit event and sends one
  * mail; two requests racing on the same marker still produce one event.
  */
-export async function recordNewBrowserLogin(env: Env, ctx: NoticeContext, input: {
-  userId: string; email: string; sessionId: string; userAgent: string | null | undefined; ip: string | null | undefined;
-}): Promise<string> {
+export async function recordNewBrowserLogin(
+  env: Env,
+  ctx: NoticeContext,
+  input: {
+    userId: string;
+    email: string;
+    sessionId: string;
+    userAgent: string | null | undefined;
+    ip: string | null | undefined;
+  },
+): Promise<string> {
   const db = env.DATABASE;
   const now = Date.now();
   const expiresAt = now + noticeLifetime;
@@ -80,10 +104,16 @@ export async function recordNewBrowserLogin(env: Env, ctx: NoticeContext, input:
   for (const marker of existing) {
     const digest = await markerDigest(env.BETTER_AUTH_SECRET, input.userId, marker);
     const [renewed] = await db.batch([
-      db.prepare("UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>?")
+      db
+        .prepare(
+          "UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>?",
+        )
         .bind(expiresAt, input.userId, digest, now),
-      db.prepare(`UPDATE session SET browserNoticeMarker=? WHERE id=? AND userId=? AND EXISTS
-        (SELECT 1 FROM browser_notice_marker WHERE userId=? AND markerHash=? AND expiresAt>?)`)
+      db
+        .prepare(
+          `UPDATE session SET browserNoticeMarker=? WHERE id=? AND userId=? AND EXISTS
+        (SELECT 1 FROM browser_notice_marker WHERE userId=? AND markerHash=? AND expiresAt>?)`,
+        )
         .bind(digest, input.sessionId, input.userId, input.userId, digest, now),
     ]);
     if (!renewed.meta.changes) continue;
@@ -92,12 +122,20 @@ export async function recordNewBrowserLogin(env: Env, ctx: NoticeContext, input:
   }
   const marker = randomMarker();
   const digest = await markerDigest(env.BETTER_AUTH_SECRET, input.userId, marker);
-  const event = securityEvent(env, { userId: input.userId, email: input.email, type: "new_browser",
-    browserName: browserName(input.userAgent), ip: input.ip ?? undefined });
+  const event = securityEvent(env, {
+    userId: input.userId,
+    email: input.email,
+    type: "new_browser",
+    browserName: browserName(input.userAgent),
+    ip: input.ip ?? undefined,
+  });
   await db.batch([
-    db.prepare("INSERT INTO browser_notice_marker(userId,markerHash,expiresAt,notifiedAt) VALUES(?,?,?,?)")
+    db
+      .prepare("INSERT INTO browser_notice_marker(userId,markerHash,expiresAt,notifiedAt) VALUES(?,?,?,?)")
       .bind(input.userId, digest, expiresAt, now),
-    db.prepare("UPDATE session SET browserNoticeMarker=? WHERE id=? AND userId=?").bind(digest, input.sessionId, input.userId),
+    db
+      .prepare("UPDATE session SET browserNoticeMarker=? WHERE id=? AND userId=?")
+      .bind(digest, input.sessionId, input.userId),
     event.statement,
   ]);
   await event.notify();
@@ -115,16 +153,26 @@ export async function renewBrowserNoticeMarker(env: Env, ctx: NoticeContext, use
   const markers = await readBrowserNoticeMarkers(ctx);
   if (!markers.length) return;
   const now = Date.now();
-  const digests = await Promise.all(markers.map(marker => markerDigest(env.BETTER_AUTH_SECRET, userId, marker)));
-  const rows = await db.prepare(`SELECT markerHash FROM browser_notice_marker
-    WHERE userId=? AND markerHash IN (${digests.map(() => "?").join(",")}) AND expiresAt>?`)
-    .bind(userId, ...digests, now).all<{ markerHash: string }>();
-  const live = new Set(rows.results.map(row => row.markerHash));
+  const digests = await Promise.all(
+    markers.map((marker) => markerDigest(env.BETTER_AUTH_SECRET, userId, marker)),
+  );
+  const rows = await db
+    .prepare(
+      `SELECT markerHash FROM browser_notice_marker
+    WHERE userId=? AND markerHash IN (${digests.map(() => "?").join(",")}) AND expiresAt>?`,
+    )
+    .bind(userId, ...digests, now)
+    .all<{ markerHash: string }>();
+  const live = new Set(rows.results.map((row) => row.markerHash));
   if (!live.size) return;
-  const active = digests.findIndex(digest => live.has(digest));
+  const active = digests.findIndex((digest) => live.has(digest));
   // At most one write per day keeps every authenticated read from turning into a D1 mutation.
-  const changed = await db.prepare("UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>? AND expiresAt<?")
-    .bind(now + noticeLifetime, userId, digests[active], now, now + noticeLifetime - 86_400_000).run();
+  const changed = await db
+    .prepare(
+      "UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>? AND expiresAt<?",
+    )
+    .bind(now + noticeLifetime, userId, digests[active], now, now + noticeLifetime - 86_400_000)
+    .run();
   if (changed.meta.changes) await writeBrowserNoticeMarkers(ctx, orderedMarkers(markers, markers[active]));
 }
 
@@ -134,5 +182,5 @@ export async function maintainBrowserNoticeMarkers(env: Env, now = Date.now()) {
 
 function randomMarker() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

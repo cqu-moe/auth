@@ -46,7 +46,7 @@ export default function Register({ initialEmail = "", invitationRequired = true,
   const turnstile = useTurnstile(stage === "request" || stage === "email_verified" ? "signup" : null);
 
   useEffect(() => {
-    if (!flowId || stage === "completed") return;
+    if (!flowId) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -80,7 +80,7 @@ export default function Register({ initialEmail = "", invitationRequired = true,
     }
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [flowId, stage, navigate, redirect]);
+  }, [flowId, navigate, redirect]);
 
   function restart() {
     navigate(withRedirectParam("/login", redirect), { replace: true, state: null });

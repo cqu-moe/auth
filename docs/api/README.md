@@ -67,6 +67,11 @@ projection also drops `pattern` constraints; the application still enforces them
   export protocol DTOs. Internal grant records, DO account state, stored browser
   state, and pending operation state are not public schemas.
 
+Personal device management returns an opaque session `id` and the boolean `current`.
+Pass that ID as `sessionId` to `POST /api/v1/auth/revoke-session` within personal sudo.
+The privileged Better Auth admin list retains its historical `token` field as a
+revocation reference. Pass it verbatim as `sessionToken` to the admin revoke endpoint.
+
 The old OAuth authorize/token paths, reset callback, and QuickLogin device paths are
 retired. D01-D05 discovery paths remain because they publish metadata for the stable
 issuer `https://auth.cqu.moe/api/auth`; they are not legacy business API operations.

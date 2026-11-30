@@ -44,8 +44,8 @@ export async function request(path: string, method = 'GET', body?: unknown, cook
 }
 
 export async function identity() {
-  const result = await request('/api/v1/auth/get-session');
-  if (result.status !== 200 || !result.body?.user) throw new Error('Expected a real authenticated identity');
+  const result = await sessionAfterRateLimit();
+  if (result.status !== 200 || !result.body?.user) throw new Error(`Expected authenticated identity, received ${result.status} (user present: ${!!result.body?.user})`);
   await protectArtifacts([result.body.session.token]);
   return result.body as { user: { id: string; email: string; name: string; role: string; twoFactorEnabled: boolean }; session: { id: string; token: string } };
 }

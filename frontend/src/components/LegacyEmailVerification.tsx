@@ -12,7 +12,12 @@ type Completion = {
   backupCodes?: string[];
 };
 
-export default function LegacyEmailVerification({ flow, email, onComplete, onRestart }: {
+export default function LegacyEmailVerification({
+  flow,
+  email,
+  onComplete,
+  onRestart,
+}: {
   flow: LegacyLoginFlow;
   email?: string;
   onComplete: (result: Completion) => Promise<void>;
@@ -42,15 +47,23 @@ export default function LegacyEmailVerification({ flow, email, onComplete, onRes
       }
     }
     void refresh();
-    return () => { active = false; clearTimeout(timer); };
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [flow.flowId]);
   return (
     <PassportStep title="验证登录邮箱">
       <p>请打开{email || "登记邮箱"}，点击邮件中的确认按钮。验证后此页面会继续登录。</p>
-      {confirmed ? <p role="status">邮箱已确认，正在继续登录…</p> :
-        <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />}
+      {confirmed ? (
+        <p role="status">邮箱已确认，正在继续登录…</p>
+      ) : (
+        <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />
+      )}
       {error && <p role="alert">{error}</p>}
-      <Button variant="outline" onClick={onRestart}>返回登录</Button>
+      <Button variant="outline" onClick={onRestart}>
+        返回登录
+      </Button>
     </PassportStep>
   );
 }

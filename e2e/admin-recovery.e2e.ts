@@ -155,6 +155,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await expect(browser).toHaveURL(/login/);
 
   const account = credentials.user('recovered');
+  await screen.getByRole('button', '更换邮箱', { exact: true }).click();
   await signIn(fixture, account);
   await expect(browser).toHaveURL(/\/settings$/);
   const fresh = await identity();

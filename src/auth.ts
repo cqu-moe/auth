@@ -8,7 +8,7 @@ import { accountFactors, finishTotpEnrollment } from "./services/account-factors
 import { accountPassword } from "./services/account-password";
 import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-codes";
 import { securityActivity } from "./services/security-events";
-import { deviceManagement } from "./services/device-management";
+import { adminDeviceReferencePrefix, deviceManagement } from "./services/device-management";
 import { recordNewBrowserLogin, renewBrowserNoticeMarker } from "./services/browser-notices";
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
@@ -282,6 +282,14 @@ export function createAuth(env: Env, request: Request) {
               await revokeDeviceGrants(userId, ctx.context);
               await revokeUserOAuthTokens(ctx.context.adapter, userId);
             }
+            if (ctx.path === "/admin/list-user-sessions" && !(ctx.context.returned instanceof APIError)) {
+              const result = ctx.context.returned as { sessions: { id: string; token: string }[] };
+              ctx.setHeader("Cache-Control", "no-store");
+              // Existing administrative clients pass this opaque field back when revoking a device.
+              return ctx.json({ sessions: result.sessions.map(session => ({
+                ...session, token: adminDeviceReferencePrefix + session.id,
+              })) });
+            }
             if (ctx.path !== "/oauth2/introspect") return;
             const result = ctx.context.returned as Record<string, unknown> | undefined;
             if (!result || result.active !== true) return;
@@ -323,6 +331,13 @@ export function createAuth(env: Env, request: Request) {
               }
             }
             await enforceAuthenticationStrength(ctx);
+            if (ctx.path === "/admin/revoke-user-session" && typeof ctx.body?.sessionToken === "string"
+                && ctx.body.sessionToken.startsWith(adminDeviceReferencePrefix)) {
+              const id = ctx.body.sessionToken.slice(adminDeviceReferencePrefix.length);
+              const token = await env.DATABASE.prepare("SELECT token FROM session WHERE id=?").bind(id).first<string>("token");
+              if (token) ctx.body.sessionToken = token;
+              // The native endpoint checks session:revoke before acting on either form of reference.
+            }
             if (ctx.path === "/two-factor/verify-totp" && ctx.body?.enrollmentId) return finishTotpEnrollment(env, request, revokeDeviceGrants, ctx);
             if (ctx.path === "/two-factor/get-totp-uri") throw new APIError("FORBIDDEN", {message:"请重新配置身份验证器"});
             await enforcePasskeyRegistration(ctx);

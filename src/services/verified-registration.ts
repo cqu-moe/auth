@@ -131,11 +131,14 @@ async function requireVerifiedRegistration(env: Env, ctx: GenericEndpointContext
  * the account with a mix of old and new items.
  */
 async function resolvePreset(db: D1Database, invitation: RegistrationInvitation | null) {
-  const name = invitation?.preset ?? (
-        await db
-          .prepare("SELECT value FROM entitlement_config WHERE key = 'default_preset'")
-          .first<{ value: string | null }>()
-      )?.value ?? null;
+  const name =
+    invitation?.preset ??
+    (
+      await db
+        .prepare("SELECT value FROM entitlement_config WHERE key = 'default_preset'")
+        .first<{ value: string | null }>()
+    )?.value ??
+    null;
   if (!name) return { name: null, items: null, validated: [] };
   const row = await db
     .prepare("SELECT items FROM entitlement_preset WHERE name = ?")
@@ -179,7 +182,9 @@ function registrationGuard(
         "AND stage = 'email_verified' AND email = ? AND userId IS NULL " +
         "AND expiresAt > unixepoch('subsec') * 1000" +
         ") AND NOT EXISTS (SELECT 1 FROM user WHERE email = ? OR id = ?) " +
-        "AND " + invitationCondition + " " +
+        "AND " +
+        invitationCondition +
+        " " +
         "AND coalesce((SELECT preset FROM registration_invitation WHERE code=?), " +
         "(SELECT value FROM entitlement_config WHERE key='default_preset')) IS ? " +
         "AND (SELECT items FROM entitlement_preset WHERE name=?) IS ? " +
@@ -241,8 +246,7 @@ async function commitRegistration(
   const preset = await resolvePreset(db, input.registration.invitation);
   const now = new Date();
   const nowIso = now.toISOString();
-  const passwordHash =
-    input.password === undefined ? null : await ctx.context.password.hash(input.password);
+  const passwordHash = input.password === undefined ? null : await ctx.context.password.hash(input.password);
   const recovery = input.passkey ? await newRecoveryCodes(db, userId) : null;
   const sessionId = crypto.randomUUID();
   const sessionToken = crypto.randomUUID() + crypto.randomUUID();
@@ -252,9 +256,7 @@ async function commitRegistration(
     userId,
     email: flow.email,
     type: input.passkey ? "passkey_added" : "password_added",
-    detail: input.passkey
-      ? "注册时绑定了首把 Passkey，并生成首组恢复码。"
-      : "注册时设置了登录密码。",
+    detail: input.passkey ? "注册时绑定了首把 Passkey，并生成首组恢复码。" : "注册时设置了登录密码。",
   });
 
   const statements: D1PreparedStatement[] = [
@@ -306,13 +308,13 @@ async function commitRegistration(
       : []),
     ...(recovery?.statements ?? []),
     ...preset.validated.map((item) =>
-          db
-            .prepare(
-              "INSERT INTO user_entitlement(user_id, subsystem, capability, value) " +
-                "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM user WHERE id = ?)",
-            )
-            .bind(userId, item.subsystem, item.capability, item.value, userId),
-        ),
+      db
+        .prepare(
+          "INSERT INTO user_entitlement(user_id, subsystem, capability, value) " +
+            "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM user WHERE id = ?)",
+        )
+        .bind(userId, item.subsystem, item.capability, item.value, userId),
+    ),
     ...(invitationCode
       ? [
           db
@@ -485,11 +487,7 @@ export function verifiedRegistration(env: Env): BetterAuthPlugin {
  * from the shared enrollment hook, so the native session-bound enrollment
  * route keeps its own handler.
  */
-export async function registerPasskeyCeremony(
-  env: Env,
-  ctx: GenericEndpointContext,
-  flowId: string,
-) {
+export async function registerPasskeyCeremony(env: Env, ctx: GenericEndpointContext, flowId: string) {
   if (ctx.path === "/passkey/generate-register-options") {
     const registration = await requireVerifiedRegistration(env, ctx, flowId);
     return ctx.json(await createPasskeyChallenge(env, ctx, registration.flow));

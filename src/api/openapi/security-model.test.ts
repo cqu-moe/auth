@@ -134,6 +134,17 @@ describe("central account security contract", () => {
       .responses["200"])).not.toMatch(/totpURI|secret|backupCodes|token/);
   });
 
+  it("exposes management references consistently in the device list and revoke contract", () => {
+    const doc = builtDocument();
+    const list = operation(doc, "GET", AUTH + "/list-sessions").responses["200"].content["application/json"].schema.items;
+    expect(list.required).toContain("id");
+    expect(list.required).toContain("current");
+    expect(list.properties).not.toHaveProperty("token");
+    const revoke = operation(doc, "POST", AUTH + "/revoke-session").requestBody.content["application/json"].schema;
+    expect(revoke.required).toEqual(["sessionId"]);
+    expect(revoke.additionalProperties).toBe(false);
+  });
+
   it("documents cursors for security events and stable policy errors", () => {
     const document = builtDocument();
     const flow = operation(document, "GET", AUTH + "/flows/{flowId}")

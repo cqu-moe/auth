@@ -74,7 +74,7 @@ test('school binding persists and returns an allowed business directory through 
   const {app,screen,browser}=context;
   await app.open('/login');
   if(process.env.AUTH_SCHOOL_BREAK_ASSERTION==='1') {
-    await expect(screen.getByRole('heading','欢迎回来',{exact:true})).toHaveText('故意错误的学校绑定入口',{timeout:1000});
+    await expect(screen.getByRole('heading','注册或登录',{exact:true})).toHaveText('故意错误的学校绑定入口',{timeout:1000});
   }
   await selectEmail(screen, credentials.user('journey').username);
   await browser.locator('#password').fill(credentials.user('journey').password);

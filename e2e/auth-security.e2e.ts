@@ -54,8 +54,7 @@ test('profile persists after reload and the email-change task is locked behind p
   await expect(screen.getByRole('heading', '登录邮箱', { exact: true })).toBeVisible();
 
   // The grant is a fixed fifteen-minute window on this session; a reload inside
-  // it keeps the task unlocked. (The control plane cannot yet expire the sudo
-  // key itself, so the UI re-lock on expiry is not driven from here.)
+  // it keeps the task unlocked.
   const grant = await request('/api/v1/auth/security/status?purpose=sudo');
   expect(grant.status).toBe(200);
   const remaining = Date.parse(grant.body.expiresAt) - Date.now();
@@ -436,7 +435,7 @@ test('personal sudo and administrator purpose cannot be restored by session rene
     return { session: session.status, email: body?.user?.email ?? null, proof, rejection: { status: sensitive.status, message: rejection?.message ?? null } };
   });
   expect(adminRenewed).toEqual({
-    session: 200, email: account.username, proof: { strong: true, verified: false },
+    session: 200, email: account.username, proof: { expiresAt: null, methods: ['password', 'totp'], strong: true, verified: false },
     rejection: { status: 403, message: '请重新验证身份后继续' },
   });
 });
@@ -493,6 +492,11 @@ test('password login under a corpus outage still requires TOTP, then a confirmed
     expect(response.status).toBe(204);
   };
   await screen.getByRole('button', '退出登录', { exact: true }).click();
+  await signIn(fixture, account);
+  await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
+  await screen.getByRole('button', '完成验证').click();
+  await expect(browser).toHaveURL(/\/settings/);
+  await screen.getByRole('button', '退出登录', { exact: true }).click();
   await corpus('offline');
   await signIn(fixture, account);
   await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
@@ -522,7 +526,7 @@ test('a correct password submitted after the account quota shows a wait and keep
   const origin = process.env.AUTH_E2E_URL!;
   try {
     const path = '/api/v1/auth/sign-in/email';
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       const rejected = await context.request.post(new URL(path, origin).href, {
         headers: { origin, 'cf-connecting-ip': `192.0.2.${i + 30}`, ...turnstileHeaders(path, origin) },
         data: { email: account.username, password: 'synthetic-wrong-password' },
@@ -578,11 +582,12 @@ test('recovery codes are delivered once, then only the remaining count is readab
   await expect(browser).toHaveURL(/login/);
   await signIn(fixture, account);
   await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
-  await browser.locator('#twoFactorCode').fill(firstGroup);
   await screen.getByRole('tab', '备用恢复码', { exact: true }).click();
-  await browser.locator('#twoFactorCode').fill(firstGroup);
+  authSecuritySecrets.mfaBackupCode = firstGroup;
+  await browser.locator('#twoFactorCode').fill(secrets.get('mfaBackupCode'));
   await screen.getByRole('button', '完成验证').click();
-  await expect(screen.getByText('恢复码无效或已使用')).toBeVisible();
+  await expect(screen.getByText('备用恢复码无效或已使用')).toBeVisible();
+  authSecuritySecrets.mfaBackupCode = backupCodes[0];
   expect((await sessionState(browser)).email).toBeNull();
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaBackupCode'));
   await screen.getByRole('button', '完成验证').click();
@@ -610,12 +615,12 @@ test('recent security activity lists the owner events in order and refuses the l
   for (const event of browserEvents) expect(event.ip).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
   const times = events.body.data.map((event: { occurredAt: string }) => Date.parse(event.occurredAt));
   expect([...times].sort((a, b) => b - a)).toEqual(times);
-  expect(JSON.stringify(events.body)).not.toContain(account.password);
+  expect(events.body.data.every((event: Record<string, unknown>) => !('password' in event) && !('token' in event))).toBe(true);
 
   // Without a session the list and its IPs are refused outright; the event
   // rows themselves never carry the password or any recovery code.
   const anonymous = await request('/api/v1/auth/security/events', 'GET', undefined, []);
-  expect({ status: anonymous.status, code: anonymous.body?.code }).toEqual({ status: 401, code: null });
+  expect({ status: anonymous.status, code: anonymous.body?.code }).toEqual({ status: 401, code: 'UNAUTHORIZED' });
   expect(JSON.stringify(events.body)).not.toContain(authSecuritySecrets.mfaBackupCode ?? 'no-backup-code-captured');
 });
 

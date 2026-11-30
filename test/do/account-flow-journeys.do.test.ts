@@ -140,8 +140,8 @@ it("email and one code grant only registration of a replacement key on the reque
     data: { flowId },
   } = await requested.json<{ data: { flowId: string } }>();
   expect((await phone.call("email-proofs/confirm", { token: emailToken(user.email) })).status).toBe(200);
-  expect((await phone.call("passkey-recovery/authorize", { flowId, code: backupCodes[0] })).ok).toBe(false);
-  expect((await owner.call("passkey-recovery/authorize", { flowId, code: backupCodes[0] })).status).toBe(200);
+  expect((await phone.call("passkey-recovery/authorize", { flowId, recoveryCode: backupCodes[0] })).ok).toBe(false);
+  expect((await owner.call("passkey-recovery/authorize", { flowId, recoveryCode: backupCodes[0] })).status).toBe(200);
   expect((await owner.call("security/overview")).status).toBe(401);
   expect(await (await owner.call("get-session")).json()).toBeNull();
   expect(

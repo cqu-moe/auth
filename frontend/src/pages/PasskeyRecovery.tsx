@@ -58,7 +58,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
       } else if (stage === "email_verified") {
         const result = await securityRequest<{ data: { stage: string } }>("passkey-recovery/authorize", {
           flowId: id,
-          code,
+          recoveryCode: code,
         });
         setCode("");
         setStage(result.data.stage);

@@ -138,9 +138,9 @@ export async function finishTotpEnrollment(
   const result = await bindFactor(env, request, revoke, ctx, "totp", [
     db
       .prepare(
-        "UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS (SELECT 1 FROM verification WHERE id=? AND julianday(expiresAt)>julianday(?)) THEN revision ELSE NULL END WHERE id=1",
+        "UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS (SELECT 1 FROM verification WHERE id=? AND julianday(expiresAt)>julianday('now')) THEN revision ELSE NULL END WHERE id=1",
       )
-      .bind(row.id, new Date(Date.now()).toISOString()),
+      .bind(row.id),
     db.prepare("DELETE FROM verification WHERE id=?").bind(row.id),
     db.prepare("DELETE FROM twoFactor WHERE userId=?").bind(state.user.id),
     db

@@ -46,22 +46,22 @@ export function passkeyRecovery(env: Env): BetterAuthPlugin {
       ),
       authorizePasskeyRecovery: createAuthEndpoint(
         "/passkey-recovery/authorize",
-        { method: "POST", body: z.object({ flowId: z.string(), code: z.string().min(1).max(128) }) },
+        { method: "POST", body: z.object({ flowId: z.string(), recoveryCode: z.string().min(1).max(128) }) },
         async (ctx) => {
           const flow = await ownedFlow(env, ctx, ctx.body.flowId, "passkey_recovery");
           if (flow.stage !== "email_verified" || !flow.userId) throw denied();
           const user = await ctx.context.internalAdapter.findUserById(flow.userId);
           if (!user?.emailVerified || user.email !== flow.email) throw denied();
           const expiresAt = Date.now() + 900_000;
-          await spendRecoveryCode(env, ctx, user, ctx.body.code, "用于找回 Passkey", [
+          await spendRecoveryCode(env, ctx, user, ctx.body.recoveryCode, "用于找回 Passkey", [
             db
               .prepare(
                 `UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM account_flow f JOIN user u ON u.id=f.userId
-          WHERE f.id=? AND f.email=u.email AND u.emailVerified=1 AND f.stage='email_verified' AND f.expiresAt>?)
+          WHERE f.id=? AND f.email=u.email AND u.emailVerified=1 AND f.stage='email_verified' AND f.expiresAt>unixepoch('subsec')*1000)
           AND NOT EXISTS (SELECT 1 FROM account WHERE userId=? AND providerId='credential' AND password IS NOT NULL)
           THEN revision ELSE NULL END WHERE id=1`,
               )
-              .bind(flow.id, Date.now(), user.id),
+              .bind(flow.id, user.id),
             db
               .prepare("UPDATE account_flow SET stage='bind_passkey',expiresAt=? WHERE id=?")
               .bind(expiresAt, flow.id),
@@ -172,5 +172,5 @@ export async function recoverPasskeyCeremony(
     throw error;
   }
   await event.notify();
-  return ctx.json({ status: true, next: "login" });
+  return ctx.json({ status: true, next: "sign_in_with_new_passkey" });
 }
