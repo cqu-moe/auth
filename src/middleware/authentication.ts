@@ -49,7 +49,7 @@ async function bearerPrincipal(c: Context<HonoEnv>): Promise<Principal | null> {
   const cache = getCache(c);
   cache.bearer ??= (async () => {
     try {
-      const payload = await verifyAuthAccessTokenRequest(c.req.raw, c.env);
+      const { payload } = await verifyAuthAccessTokenRequest(c.req.raw, c.env);
       const userId = claimString(payload.sub);
       const clientId = claimString(payload.azp ?? payload.client_id);
       const scopes = claimScopes(payload.scope);

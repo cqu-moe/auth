@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createApiFixture } from "./api-fixture";
 
 it("requires recent authentication before binding a Passkey and requests verified-user registration", async () => {
@@ -164,6 +164,12 @@ it("uses UV Passkey alone for password and factor mutations without weakening th
   expect((await change()).status).toBe(403);
   await expect(accounts.assertGrant(owner.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).resolves.toBeDefined();
   await prove("password");
+  const failure = vi.spyOn(QuickloginAccountClient.prototype, "revokeAllGrants").mockRejectedValueOnce(new Error("Synthetic DO outage"));
+  try { expect((await change()).status).toBe(500); } finally { failure.mockRestore(); }
+  const unchanged = await (await import("../../src/auth")).createAuth(env, new Request(env.BETTER_AUTH_URL)).$context;
+  const account = await unchanged.internalAdapter.findCredentialAccount(owner.user.id);
+  expect(await unchanged.password.verify({ hash: account!.password!, password: "local-test-password" })).toBe(true);
+  await expect(accounts.assertGrant(owner.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).resolves.toBeDefined();
   expect((await change()).status).toBe(200);
   await expect(accounts.assertGrant(owner.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
   const { createAuth } = await import("../../src/auth");

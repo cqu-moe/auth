@@ -9,8 +9,16 @@ interface DeviceUser {
 }
 interface DeviceClient { clientId: string; disabled?: boolean | null; skipConsent?: boolean | null; metadata?: Record<string, unknown> | null }
 
+/**
+ * `quicklogin` is returned only after the Account DO confirmed the live grant in this call.
+ * Callers that need the grant must take it from this result instead of asserting again.
+ */
+export type DeviceAuthority =
+  | { kind: "oauth"; user: DeviceUser; client: DeviceClient }
+  | { kind: "quicklogin"; user: DeviceUser; client: DeviceClient; grant: { grantId: string; deviceId: string | null } };
+
 /** Call only after cryptographic/native token validation. JWTs need no access row. */
-export async function currentDeviceAuthority(adapter: OAuthTokenAdapter, payload: Record<string, unknown>, env: Env) {
+export async function currentDeviceAuthority(adapter: OAuthTokenAdapter, payload: Record<string, unknown>, env: Env): Promise<DeviceAuthority | null> {
   const clientId = payload.azp ?? payload.client_id;
   if (typeof payload.sub !== "string" || typeof clientId !== "string") return null;
   const [session, client] = await Promise.all([
@@ -26,6 +34,9 @@ export async function currentDeviceAuthority(adapter: OAuthTokenAdapter, payload
   if (payload.sid !== undefined ? !session || session.userId !== payload.sub || !Number.isFinite(expiresAt) || expiresAt <= Date.now() : !deviceGrant) return null;
   const user = await adapter.findOne<DeviceUser>({ model: "user", where: [{ field: "id", value: payload.sub }] });
   if (!user || isBanned(user)) return null;
-  if (deviceGrant) await new QuickloginAccountClient(env).assertGrant(user.id, deviceGrant, clientId);
-  return { user, client };
+  if (deviceGrant) {
+    const grant = await new QuickloginAccountClient(env).assertGrant(user.id, deviceGrant, clientId);
+    return { kind: "quicklogin", user, client, grant: { grantId: grant.grantId, deviceId: grant.deviceId } };
+  }
+  return { kind: "oauth", user, client };
 }

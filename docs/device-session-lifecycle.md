@@ -85,3 +85,17 @@ introspection is an authenticated server-to-server authority check.
 These operations do not remove private Worker RPC service credentials, school
 bindings, business entitlements or background synchronization configuration.
 The settings security section exposes single-device and all-device revocation.
+
+Device grant revocation runs in Better Auth's native database `before` hooks,
+after the endpoint validates credentials/permissions and before the relevant
+password, ban or session write. Link-based password reset revokes before consuming
+its reset token. Bulk revocation also handles users with no other session rows.
+One endpoint context shares one revocation result, including concurrent session
+deletes; a fresh request always performs a fresh revocation.
+
+D1 and Account DO do not share a transaction. If DO revocation fails, the security
+write does not proceed. If revocation committed but its response was lost, or a
+later D1 write fails, the old devices stay revoked and the security operation can
+be retried; we never restore a revoked grant. Administrator recovery retains its
+atomic D1 batch after grant revocation. Password changes remain unchanged when revocation fails.
+Unused email-OTP password-reset routes remain disabled.

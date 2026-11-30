@@ -1,10 +1,6 @@
 import type { Env } from "../types";
 import { verifyAuthAccessTokenRequest } from "../services/auth-access-token";
-import {
-  QuickloginAccountClient,
-  QuickloginAccountClientError,
-} from "../services/quicklogin/account-client";
-import { DEVICE_SCOPE } from "../services/quicklogin/contracts";
+import { QuickloginAccountClientError } from "../services/quicklogin/account-client";
 
 type DeviceAuthErrorCode = "UNAUTHORIZED" | "FORBIDDEN" | "DEVICE_REVOKED";
 
@@ -25,36 +21,14 @@ export async function verifyQuickloginBearer(request: Request, env: Env): Promis
   grantId: string;
   deviceId: string | null;
 }> {
-  let payload: Record<string, unknown>;
   try {
-    payload = await verifyAuthAccessTokenRequest(request, env) as Record<string, unknown>;
+    const { authority } = await verifyAuthAccessTokenRequest(request, env);
+    // The official client/scope check and the live grant assertion both live in currentDeviceAuthority.
+    if (authority.kind !== "quicklogin") fail("FORBIDDEN");
+    return { userId: authority.user.id, clientId: authority.client.clientId, ...authority.grant };
   } catch (error) {
     if (error instanceof QuickloginAccountClientError && error.code === "DEVICE_REVOKED") fail("DEVICE_REVOKED");
+    if (error instanceof QuickloginDeviceAuthError) throw error;
     fail("UNAUTHORIZED");
-  }
-  const userId = payload.sub;
-  const clientId = payload.azp ?? payload.client_id;
-  const grantId = payload.ql_grant;
-  const scopes = typeof payload.scope === "string"
-    ? new Set(payload.scope.split(/\s+/).filter(Boolean))
-    : new Set<string>();
-  if (
-    typeof userId !== "string" ||
-    typeof clientId !== "string" ||
-    clientId !== env.QUICKLOGIN_CLIENT_ID ||
-    !scopes.has(DEVICE_SCOPE) ||
-    typeof grantId !== "string" ||
-    !grantId
-  ) fail("FORBIDDEN");
-
-  try {
-    const grant = await new QuickloginAccountClient(env)
-      .assertGrant(userId, grantId, clientId);
-    return { userId, clientId, grantId, deviceId: grant.deviceId };
-  } catch (error) {
-    if (error instanceof QuickloginAccountClientError) {
-      fail(error.code === "DEVICE_REVOKED" ? "DEVICE_REVOKED" : "FORBIDDEN");
-    }
-    throw error;
   }
 }
