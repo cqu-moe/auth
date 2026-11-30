@@ -63,4 +63,3 @@ export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete
     </section>
   );
 }
-

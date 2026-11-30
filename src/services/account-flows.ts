@@ -1,3 +1,4 @@
+import { returnTargetHeader, sanitizePostLoginRedirect } from "../../shared/post-login-redirect";
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api";
 import { parseCookies } from "better-auth/cookies";
@@ -20,6 +21,7 @@ export type AccountFlow = {
   sessionId: string | null;
   invitation: string | null;
   loginProof: string | null;
+  returnTo: string | null;
   expiresAt: number;
 };
 const missing = () =>
@@ -73,6 +75,11 @@ export async function createAccountFlow(
   const db = env.DATABASE;
   const id = crypto.randomUUID();
   const token = generateRandomString(40);
+  let returnTo: string | null = null;
+  const header = ctx.headers?.get(returnTargetHeader);
+  if (header && input.purpose !== "change_email" && header.length <= 8192) {
+    try { returnTo = sanitizePostLoginRedirect(decodeURIComponent(header)); } catch { /* Ignore invalid navigation hints. */ }
+  }
   const flow: AccountFlow = {
     id,
     userId: null,
@@ -80,6 +87,7 @@ export async function createAccountFlow(
     targetEmail: null,
     invitation: null,
     loginProof: null,
+    returnTo,
     ...input,
     stage: input.purpose === "change_email" ? "awaiting_old_email" : "awaiting_email",
     browserHash: await hash(token),
@@ -87,7 +95,7 @@ export async function createAccountFlow(
   };
   const insert = db
     .prepare(
-      "INSERT INTO account_flow(id,purpose,stage,browserHash,email,targetEmail,userId,sessionId,invitation,loginProof,expiresAt) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO account_flow(id,purpose,stage,browserHash,email,targetEmail,userId,sessionId,invitation,loginProof,returnTo,expiresAt) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(
       id,
@@ -100,6 +108,7 @@ export async function createAccountFlow(
       flow.sessionId,
       flow.invitation,
       flow.loginProof,
+      flow.returnTo,
       flow.expiresAt,
     );
   await db.batch([
@@ -353,7 +362,7 @@ export function accountFlows(env: Env): BetterAuthPlugin {
             const cookie = ctx.context.createAuthCookie("flow-" + flow.id, { maxAge: 24 * 3600 });
             await ctx.setSignedCookie(cookie.name, owner, ctx.context.secret, cookie.attributes);
           }
-          return ctx.json({ data: { stage: nextStage, continueAt: "original_browser", ...(owner ? { flowId: flow.id } : {}) } });
+          return ctx.json({ data: { stage: nextStage, continueAt: "original_browser", ...(owner ? { flowId: flow.id, ...(flow.returnTo ? { returnTo: flow.returnTo } : {}) } : {}) } });
         },
       ),
     },

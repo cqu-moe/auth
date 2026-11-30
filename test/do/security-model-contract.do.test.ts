@@ -88,4 +88,3 @@ it("returns sudo policy errors as Problem Details and preserves cookies", async 
     data: { email: expect.stringContaining("fixture-user-"), hasPassword: true },
   });
 });
-

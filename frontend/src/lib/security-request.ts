@@ -1,3 +1,4 @@
+import { flowReturnHeaders } from "./post-login-redirect";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 
 export class SecurityRequestError extends Error {
@@ -6,7 +7,7 @@ export class SecurityRequestError extends Error {
 
 export async function securityRequest<T>(path: string, body?: unknown, method = body === undefined ? "GET" : "POST", headers?: Record<string, string>): Promise<T> {
   const response = await fetch("/api/v1/auth/" + path, {
-    method, cache: "no-store", headers: body === undefined ? headers : { "Content-Type":"application/json", ...headers },
+    method, cache: "no-store", headers: body === undefined ? headers : { "Content-Type":"application/json", ...flowReturnHeaders("/api/v1/auth/" + path), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const result = await response.json();

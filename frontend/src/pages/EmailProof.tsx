@@ -1,3 +1,4 @@
+import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { useEffect, useState } from "react";
 import { Button } from "@cqu-moe/ui";
 import { Link, useLocation } from "react-router-dom";
@@ -17,7 +18,7 @@ function ConfirmEmail({ token }: { token: string | null }) {
     targetEmail?: string;
   };
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [done, setDone] = useState<{ flowId?: string } | null>(null);
+  const [done, setDone] = useState<{ flowId?: string; returnTo?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -62,7 +63,7 @@ function ConfirmEmail({ token }: { token: string | null }) {
       {error && <p role="alert">{error}</p>}
       {done ? (
         <><p role="status">邮箱已确认，请回到发起申请的页面继续。</p>
-          {returnPath && <Link className="text-link" to={returnPath} state={preview?.purpose === "legacy_login"
+          {returnPath && <Link className="text-link" to={withRedirectParam(returnPath, sanitizePostLoginRedirect(done.returnTo))} state={preview?.purpose === "legacy_login"
             ? { legacyVerification: { flowId: done.flowId } } : undefined}>返回原任务</Link>}</>
       ) : (
         preview &&
@@ -75,7 +76,7 @@ function ConfirmEmail({ token }: { token: string | null }) {
                 setBusy(true);
                 setError("");
                 try {
-                  const result = await securityRequest<{ data: { flowId?: string } }>("email-proofs/confirm", { token });
+                  const result = await securityRequest<{ data: { flowId?: string; returnTo?: string } }>("email-proofs/confirm", { token });
                   setDone(result.data);
                 } catch (e) {
                   setError(e instanceof Error ? e.message : "确认失败");

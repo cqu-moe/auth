@@ -147,12 +147,15 @@ it("email and one code grant only registration of a replacement key on the reque
   expect((await current.call("security/password", { confirm: true }, "DELETE")).status).toBe(200);
   const owner = browser();
   const phone = browser();
+  owner.headers.set("x-auth-return-to", encodeURIComponent("/settings/cqu"));
   const requested = await owner.call("passkey-recovery/requests", { email: user.email });
   expect(requested.status).toBe(200);
   const {
     data: { flowId },
   } = await requested.json<{ data: { flowId: string } }>();
-  expect((await phone.call("email-proofs/confirm", { token: emailToken(user.email) })).status).toBe(200);
+  const confirmation = await phone.call("email-proofs/confirm", { token: emailToken(user.email) });
+  expect(confirmation.status).toBe(200);
+  expect(await confirmation.json()).toEqual({ data: { stage: "email_verified", continueAt: "original_browser" } });
   expect((await phone.call("passkey-recovery/authorize", { flowId, recoveryCode: backupCodes[0] })).ok).toBe(false);
   expect((await owner.call("passkey-recovery/authorize", { flowId, recoveryCode: backupCodes[0] })).status).toBe(200);
   expect((await owner.call("security/overview")).status).toBe(401);

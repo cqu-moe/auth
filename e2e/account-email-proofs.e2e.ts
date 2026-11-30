@@ -194,7 +194,7 @@ test("virtual WebAuthn replaces lost passkeys after a separate browser confirms 
 test("virtual WebAuthn creates a first passkey after confirming the registration link in the same browser", async (fixture) => {
   const account = credentials.user("passkey");
   const { app, screen } = fixture;
-  await app.open("/login");
+  await app.open("/login?redirect=%2Fsettings%3Ffrom%3Dregistration");
   await virtualAuthenticator();
   await selectEmail(screen, account.username);
   await hideRevealedCodes();
@@ -206,7 +206,10 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
   const confirmation = await surface().context().newPage();
   try {
     await confirmMail(confirmation, account.username, "确认注册邮箱");
-    await confirmation.getByRole("link", { name: "返回原任务" }).click();
+    const back = confirmation.getByRole("link", { name: "返回原任务" });
+    const original = new URL((await back.getAttribute("href"))!, origin());
+    expect(original.searchParams.get("redirect")).toBe("/settings?from=registration");
+    await back.click();
     await confirmation.getByRole("button", { name: "创建 Passkey" }).waitFor();
   } finally {
     await confirmation.close();
@@ -220,7 +223,7 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
   await protectArtifacts(backupCodes);
   await page.getByText("我已保存这些恢复码，知道关闭此页面后将无法再次查看。").click();
   await page.getByRole("button", { name: "完成设置" }).click();
-  await page.waitForURL("**/settings");
+  await page.waitForURL("**/settings?from=registration");
   await page.getByRole("button", { name: "退出登录" }).click();
   await selectEmail(screen, account.username);
   await expect(screen.getByText("无法使用 Passkey？")).toBeVisible();

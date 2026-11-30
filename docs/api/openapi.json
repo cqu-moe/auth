@@ -11657,6 +11657,10 @@
                         "flowId": {
                           "type": "string",
                           "minLength": 1
+                        },
+                        "returnTo": {
+                          "type": "string",
+                          "description": "Validated navigation target returned only to the initiating browser"
                         }
                       }
                     }
@@ -20487,6 +20491,16 @@
         "security": [],
         "parameters": [
           {
+            "name": "x-auth-return-to",
+            "in": "header",
+            "required": false,
+            "description": "Percent-encoded post-login destination for the browser that owns a mailbox verification flow",
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          },
+          {
             "name": "x-turnstile-token",
             "in": "header",
             "required": true,
@@ -22254,7 +22268,18 @@
         "description": "Public. Origin checks, Turnstile and rate limits still apply where documented.",
         "operationId": "post_api_v1_auth_passkey_verify_authentication",
         "security": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "x-auth-return-to",
+            "in": "header",
+            "required": false,
+            "description": "Percent-encoded post-login destination for the browser that owns a mailbox verification flow",
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -23538,6 +23563,16 @@
         "operationId": "post_api_v1_auth_registration_requests",
         "security": [],
         "parameters": [
+          {
+            "name": "x-auth-return-to",
+            "in": "header",
+            "required": false,
+            "description": "Percent-encoded post-login destination for the browser that owns a mailbox verification flow",
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          },
           {
             "name": "x-turnstile-token",
             "in": "header",
@@ -29956,6 +29991,16 @@
         "security": [],
         "parameters": [
           {
+            "name": "x-auth-return-to",
+            "in": "header",
+            "required": false,
+            "description": "Percent-encoded post-login destination for the browser that owns a mailbox verification flow",
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          },
+          {
             "name": "x-turnstile-token",
             "in": "header",
             "required": true,
@@ -32333,7 +32378,18 @@
             "twoFactorCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "x-auth-return-to",
+            "in": "header",
+            "required": false,
+            "description": "Percent-encoded post-login destination for the browser that owns a mailbox verification flow",
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -32639,7 +32695,18 @@
             "twoFactorCookie": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "x-auth-return-to",
+            "in": "header",
+            "required": false,
+            "description": "Percent-encoded post-login destination for the browser that owns a mailbox verification flow",
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {

@@ -156,7 +156,7 @@ export default function App() {
                 <Route path="/recover" element={<Recover />} />
                 <Route path="/reset-password" element={<LegacyResetRedirect />} />
                 <Route path="/reset-password/confirm" element={<LegacyResetRedirect />} />
-                
+
                 <Route path="/two-factor" element={<LoginAlias />} />
               </Route>
             </Route>

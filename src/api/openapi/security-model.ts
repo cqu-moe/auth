@@ -45,6 +45,12 @@ const turnstileParameter: Record<string, unknown> = {
   schema: { type: "string", minLength: 1, maxLength: 2048 },
 };
 
+const returnTargetParameter = {
+  name: "x-auth-return-to", in: "header", required: false,
+  description: "Percent-encoded post-login destination for the browser that owns a mailbox verification flow",
+  schema: { type: "string", maxLength: 8192 },
+};
+
 function object(
   properties: Record<string, Schema>,
   required: string[] = Object.keys(properties)
@@ -183,6 +189,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   dataOperation({
     method: "POST", path: "/api/v1/auth/registration/requests", auth: "public",
     summary: "Create a registration application bound to the requesting browser",
+    parameters: [returnTargetParameter],
     request: object({
       email: { type: "string", format: "email" },
       invitationCode: { type: "string", pattern: "^[A-Z0-9]{8}$" },
@@ -258,6 +265,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       stage: { type: "string", enum: ["awaiting_new_email", "ready_to_commit", "email_verified"] },
       continueAt: { type: "string", enum: ["original_browser"] },
       flowId: nonEmptyString,
+      returnTo: { type: "string", description: "Validated navigation target returned only to the initiating browser" },
     }, ["stage", "continueAt"]),
     errors: { "400": ["FLOW_EXPIRED", "INVALID_CODE"], "403": ["ORIGINAL_BROWSER_REQUIRED"] },
   }),
@@ -275,7 +283,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   dataOperation({
     method: "POST", path: "/api/v1/auth/passkey-recovery/requests", auth: "public",
     summary: "Start Passkey-only account recovery for a verified mailbox",
-    parameters: [turnstileParameter],
+    parameters: [returnTargetParameter, turnstileParameter],
     request: object({ email: { type: "string", format: "email" } }),
     data: flowState,
     errors: { "403": ["PASSKEY_RECOVERY_UNAVAILABLE"], "503": ["EMAIL_DELIVERY_FAILED"] },
@@ -371,6 +379,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/sign-in/email", auth: "public", native: true,
     summary: "Sign in with a password; a second step may be required",
+    parameters: [returnTargetParameter],
     request: object({
       email: { type: "string", format: "email" },
       password: writeOnlyPassword,
@@ -407,6 +416,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/passkey/verify-authentication", auth: "public", native: true,
     summary: "Finish a Passkey sign-in or second step with a WebAuthn assertion",
+    parameters: [returnTargetParameter],
     request: object({ response: webAuthnAssertion }),
     success: {
       anyOf: [
@@ -636,6 +646,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/two-factor/verify-totp", auth: "session-or-challenge", native: true,
     summary: "Verify a TOTP code as the login second step or to finish an enrollment",
+    parameters: [returnTargetParameter],
     request: object({
       code: { type: "string", writeOnly: true, minLength: 6, maxLength: 6 },
       trustDevice: { type: "boolean" },
@@ -663,6 +674,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/two-factor/verify-backup-code", auth: "session-or-challenge", native: true,
     summary: "Sign in or step up with a one-time recovery code",
+    parameters: [returnTargetParameter],
     request: object({
       code: { type: "string", writeOnly: true, minLength: 1, maxLength: 128 },
       disableSession: { type: "boolean" },

@@ -10779,6 +10779,8 @@ export interface operations {
                             /** @enum {string} */
                             continueAt: "original_browser";
                             flowId?: string;
+                            /** @description Validated navigation target returned only to the initiating browser */
+                            returnTo?: string;
                         };
                     };
                 };
@@ -15308,6 +15310,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
                 /** @description Cloudflare Turnstile token for this action */
                 "x-turnstile-token": string;
             };
@@ -16106,7 +16110,10 @@ export interface operations {
     post_api_v1_auth_passkey_verify_authentication: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -16671,6 +16678,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
                 /** @description Cloudflare Turnstile token for this action */
                 "x-turnstile-token": string;
             };
@@ -19608,6 +19617,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
                 /** @description Cloudflare Turnstile token for this action */
                 "x-turnstile-token": string;
             };
@@ -20712,7 +20723,10 @@ export interface operations {
     post_api_v1_auth_two_factor_verify_backup_code: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -20847,7 +20861,10 @@ export interface operations {
     post_api_v1_auth_two_factor_verify_totp: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+            };
             path?: never;
             cookie?: never;
         };
