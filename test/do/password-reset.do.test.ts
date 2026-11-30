@@ -283,13 +283,14 @@ describe("password reset link lifecycle", () => {
     absorbCookies(userHeaders, proof);
     const enable = await api.request("/api/v1/auth/two-factor/enable", { method: "POST", headers: userHeaders, body: JSON.stringify({ password: OLD_PASSWORD }) });
     expect(enable.status).toBe(200);
-    const { totpURI, backupCodes } = await enable.json() as { totpURI: string; backupCodes: string[] };
+    const { totpURI, enrollmentId } = await enable.json() as { totpURI:string; enrollmentId:string };
     const { base32 } = await import("@better-auth/utils/base32");
     const secret = new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!));
     const totp = () => createOTP(secret, { digits: 6, period: 30 }).totp();
     absorbCookies(userHeaders, enable);
-    const verified = await api.request("/api/v1/auth/two-factor/verify-totp", { method: "POST", headers: userHeaders, body: JSON.stringify({ code: await totp() }) });
+    const verified = await api.request("/api/v1/auth/two-factor/verify-totp", { method: "POST", headers: userHeaders, body: JSON.stringify({ code: await totp(),enrollmentId }) });
     expect(verified.status).toBe(200);
+    const {backupCodes} = await verified.json<{backupCodes:string[]}>();
     absorbCookies(userHeaders, verified);
 
     const external = stubExternalServices();
@@ -303,7 +304,8 @@ describe("password reset link lifecycle", () => {
       // Authenticator and recovery codes survive the reset.
       const factor = await env.DATABASE.prepare("SELECT secret, backupCodes, verified FROM twoFactor WHERE userId = ?").bind(session.user.id).first<{ secret: string; backupCodes: string; verified: number }>();
       expect(factor!.verified).toBe(1);
-      expect(factor!.backupCodes).toBeTruthy();
+      expect(factor!.backupCodes).toBe("");
+      expect(await env.DATABASE.prepare("SELECT count(*) FROM account_recovery_code WHERE userId=?").bind(session.user.id).first("count(*)")).toBe(10);
 
       // Password login with the new password still requires the original second factor.
       const loginHeaders = jsonHeaders({ "cf-connecting-ip": "192.0.2.23" });
@@ -581,10 +583,10 @@ describe("password login policy", () => {
     try {
       expect((await post("/security/challenge", { purpose: "mfa", password: OLD_PASSWORD }, headers)).status).toBe(200);
       const enrollment = await post("/two-factor/enable", { password: OLD_PASSWORD }, headers);
-      const { totpURI } = await enrollment.json<{ totpURI: string }>();
+      const { totpURI, enrollmentId } = await enrollment.json<{totpURI:string;enrollmentId:string}>();
       const { base32 } = await import("@better-auth/utils/base32");
       const otp = createOTP(new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!)));
-      expect((await post("/two-factor/verify-totp", { code: await otp.totp() }, headers)).status).toBe(200);
+      expect((await post("/two-factor/verify-totp", { code: await otp.totp(), enrollmentId }, headers)).status).toBe(200);
       await env.DATABASE.prepare("UPDATE account SET passwordCleanAt = NULL WHERE userId = ?").bind(user.id).run();
       const first = await login();
       expect(await first.clone().json()).toMatchObject({ twoFactorRedirect: true });

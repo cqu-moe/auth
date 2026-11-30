@@ -15,10 +15,10 @@ export default function SecurityActivity() {
       const response = await fetch("/api/v1/auth/security/events" + (after ? "?" + new URLSearchParams({ cursor: after }) : ""), { signal: abort.signal, cache: "no-store" });
       if (response.status === 403) { window.dispatchEvent(new window.Event("auth:sudo-ended")); return; }
       if (!response.ok) throw new Error();
-      const result = await response.json() as { data: Event[]; cursor: string | null };
+      const result = await response.json() as { data: Event[]; nextCursor: string | null };
       if (abort.signal.aborted) return;
       setRecords(previous => after ? [...previous, ...result.data] : result.data);
-      setCursor(result.cursor); setStatus("ready");
+      setCursor(result.nextCursor); setStatus("ready");
     })().catch(() => { if (!abort.signal.aborted) setStatus("error"); });
     return () => abort.abort();
   }, [after]);

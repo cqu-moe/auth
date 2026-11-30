@@ -1,18 +1,13 @@
+import { securityTasks } from "../lib/security-tasks";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import { Button, PageHeader } from "@cqu-moe/ui";
 import Layout from "../components/Layout";
 import { requestAuthentication } from "../lib/recent-authentication";
 import { authClient } from "../lib/auth-client";
-import { ChangePasswordEditor } from "../components/SecuritySection";
 import DeviceSessions from "../components/DeviceSessions";
 
 const root = "/settings/security";
-export const securityTasks = {
-  email: "登录邮箱", password: "登录密码", "two-factor": "二次验证",
-  "recovery-codes": "恢复码", devices: "登录设备", activity: "最近安全记录",
-} as const;
-
 export function SecurityPage({ title, children }: { title: string; children: ReactNode }) {
   return <Layout>
     <Link to={root} className="mb-4 inline-block text-sm text-link">返回账号安全</Link>
@@ -101,11 +96,6 @@ export function SecurityOverview() {
   </Layout>;
 }
 
-export function SecurityPassword() {
-  const [saved, setSaved] = useState(false);
-  return <SecurityPage title="登录密码">{saved ? <p role="status">密码已更新</p> :
-    <ChangePasswordEditor onCancel={() => history.back()} onSuccess={() => setSaved(true)} />}</SecurityPage>;
-}
 export function SecurityDevices() {
   return <SecurityPage title="登录设备"><DeviceSessions /></SecurityPage>;
 }

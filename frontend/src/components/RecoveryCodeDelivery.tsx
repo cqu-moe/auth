@@ -1,11 +1,7 @@
+import type { Delivery } from "../lib/save-issued-codes";
 import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@cqu-moe/ui";
 import { BackupCodes } from "./BackupCodes";
-
-type Delivery = { codes: string[]; done: () => void };
-export function saveIssuedCodes(codes: string[]): Promise<void> {
-  return new Promise(done => window.dispatchEvent(new CustomEvent<Delivery>("auth:save-recovery-codes",{ detail:{codes,done} })));
-}
 
 export default function RecoveryCodeDelivery() {
   const [delivery,setDelivery] = useState<Delivery | null>(null);

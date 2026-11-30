@@ -1,3 +1,5 @@
+import { createAuth } from "./auth";
+import { migrateRecoveryCodes } from "./services/recovery-codes";
 import { maintainSecurityEvents } from "./services/security-events";
 import { handleEmail } from "./email-handler";
 import type { Env } from "./types";
@@ -23,7 +25,15 @@ export default {
   async email(message, env, _ctx) {
     await handleEmail(message, env);
   },
-  async scheduled(controller, env) { await maintainSecurityEvents(env, controller.scheduledTime); await env.DATABASE.prepare("DELETE FROM account_flow WHERE expiresAt<=?").bind(controller.scheduledTime).run(); },
+  async scheduled(controller, env) {
+    await maintainSecurityEvents(env, controller.scheduledTime);
+    await env.DATABASE.prepare("DELETE FROM account_flow WHERE expiresAt<=?").bind(controller.scheduledTime).run();
+    const legacy = await env.DATABASE.prepare("SELECT userId FROM twoFactor WHERE backupCodes<>'' AND backupCodes<>'[]' LIMIT 20").all<{userId:string}>();
+    if (legacy.results.length) {
+      const context = await createAuth(env,new Request(env.BETTER_AUTH_URL)).$context;
+      for (const row of legacy.results) await migrateRecoveryCodes(env,{context},row.userId);
+    }
+  },
   async queue(batch, env, _ctx) {
     if (batch.queue === "schedule-notifications") {
       await processScheduleNotificationBatch(batch, env);

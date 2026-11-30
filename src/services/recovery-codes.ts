@@ -1,3 +1,4 @@
+import { commitCredentialChange, type RevokeGrants } from "./credential-change";
 import type { BetterAuthPlugin, GenericEndpointContext, User } from "better-auth";
 import { APIError, createAuthEndpoint, getSessionFromCtx, sessionMiddleware } from "better-auth/api";
 import { expireCookie, setSessionCookie } from "better-auth/cookies";
@@ -27,7 +28,7 @@ export async function newRecoveryCodes(db: D1Database, userId: string, legacy?: 
   return { codes, statements: [...clearRecoveryCodes(db, userId), ...entries] };
 }
 
-export async function migrateRecoveryCodes(env: Env, ctx: GenericEndpointContext, userId: string) {
+export async function migrateRecoveryCodes(env: Env, ctx: {context: Pick<GenericEndpointContext["context"],"secretConfig">}, userId: string) {
   const db = env.DATABASE;
   const factor = await db.prepare("SELECT id,backupCodes,verified FROM twoFactor WHERE userId=? AND backupCodes<>'' AND backupCodes<>'[]'").bind(userId)
     .first<{id:string; backupCodes:string; verified:number}>();
@@ -39,7 +40,7 @@ export async function migrateRecoveryCodes(env: Env, ctx: GenericEndpointContext
     await db.batch([
       db.prepare("UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM twoFactor WHERE id=? AND backupCodes=?) THEN revision ELSE NULL END WHERE id=1")
         .bind(factor.id, factor.backupCodes),
-      ...group.statements,
+      ...(factor.verified ? group.statements : []),
       db.prepare("UPDATE twoFactor SET backupCodes='' WHERE id=?").bind(factor.id),
       ...(factor.verified ? [db.prepare("INSERT INTO recovery_code_delivery(userId,reason) VALUES (?,'legacy')").bind(userId)] : []),
     ]);
@@ -86,17 +87,15 @@ export async function loginRecoveryCodes(env: Env, ctx: GenericEndpointContext) 
   return codes;
 }
 
-export function recoveryCodes(env: Env): BetterAuthPlugin {
+export function recoveryCodes(env: Env, request:Request, revoke:RevokeGrants): BetterAuthPlugin {
   const db = env.DATABASE;
   const generate = async (ctx: GenericEndpointContext) => {
       const user = ctx.context.session!.user;
       const factor = await db.prepare("SELECT EXISTS(SELECT 1 FROM passkey WHERE userId=?) OR EXISTS(SELECT 1 FROM twoFactor WHERE userId=? AND verified=1) AS present").bind(user.id,user.id).first<number>("present");
       if (!factor) throw new APIError("CONFLICT", {code:"STRONG_FACTOR_REQUIRED",message:"请先绑定 Passkey 或身份验证器"});
       const group = await newRecoveryCodes(db,user.id);
-      const event = securityEvent(env,{userId:user.id,email:user.email,type:"recovery_codes_generated"});
-      await db.batch([db.prepare("UPDATE twoFactor SET backupCodes='' WHERE userId=?").bind(user.id),...group.statements,event.statement]);
-      await event.notify();
-      ctx.setHeader("Cache-Control","no-store");
+      await commitCredentialChange(env,request,ctx,revoke,[db.prepare("UPDATE twoFactor SET backupCodes='' WHERE userId=?").bind(user.id),...group.statements],
+        {userId:user.id,email:user.email,type:"recovery_codes_generated"},false);
       return ctx.json({status:true,backupCodes:group.codes});
   };
   const options = { method:"POST" as const, use:[sessionMiddleware], body:z.object({ password:z.string().optional() }) };

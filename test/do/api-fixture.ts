@@ -71,7 +71,8 @@ export function withTurnstileToken(
 
 export async function withFakeResend<T>(
   run: () => Promise<T>,
-  expectedOrigin = env.BETTER_AUTH_URL
+  expectedOrigin = env.BETTER_AUTH_URL,
+  onEmail?: (mail: {to:string|string[];subject:string;text?:string})=>void
 ): Promise<T> {
   const redeemedNonces = new Set<string>();
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -101,6 +102,7 @@ export async function withFakeResend<T>(
       }
       throw new Error(`unstubbed outbound request: ${request.method} ${request.url}`);
     }
+    if (onEmail) onEmail(await request.json());
     return Response.json({ id: "local-mail" });
   });
   try {
@@ -112,7 +114,7 @@ export async function withFakeResend<T>(
   }
 }
 
-export async function createApiFixture() {
+export async function createApiFixture(onEmail?: (mail: {to:string|string[];subject:string;text?:string})=>void) {
   await ensureMigrations();
   const origin = env.BETTER_AUTH_URL;
 
@@ -127,7 +129,7 @@ export async function createApiFixture() {
       );
       await execution.drain();
       return response;
-    });
+    }, origin, onEmail);
   }
 
   async function reauthenticateAdmin(headers: Headers) {

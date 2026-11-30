@@ -17844,10 +17844,326 @@
         "summary": "GET auth /ok"
       }
     },
+    "/api/v1/auth/passkey-recovery/authorize": {
+      "post": {
+        "tags": [
+          "Passkey-recovery"
+        ],
+        "operationId": "post_api_v1_auth_passkey_recovery_authorize",
+        "security": [],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "flowId": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "flowId",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "POST auth /passkey-recovery/authorize"
+      }
+    },
+    "/api/v1/auth/passkey-recovery/requests": {
+      "post": {
+        "tags": [
+          "Passkey-recovery"
+        ],
+        "operationId": "post_api_v1_auth_passkey_recovery_requests",
+        "security": [],
+        "parameters": [
+          {
+            "name": "x-turnstile-token",
+            "in": "header",
+            "required": true,
+            "description": "Cloudflare Turnstile token for this action",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "TURNSTILE_REQUIRED",
+                            "TURNSTILE_FAILED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          },
+          "503": {
+            "description": "Turnstile verification is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "const": "TURNSTILE_UNAVAILABLE"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "POST auth /passkey-recovery/requests"
+      }
+    },
     "/api/v1/auth/passkey/delete-passkey": {
       "post": {
         "tags": [
-          "Account-factors"
+          "Passkey"
         ],
         "operationId": "post_api_v1_auth_passkey_delete_passkey",
         "security": [
@@ -18562,7 +18878,7 @@
     "/api/v1/auth/passkey/update-passkey": {
       "post": {
         "tags": [
-          "Account-factors"
+          "Passkey"
         ],
         "operationId": "post_api_v1_auth_passkey_update_passkey",
         "security": [
@@ -18847,7 +19163,7 @@
     "/api/v1/auth/passkey/verify-registration": {
       "post": {
         "tags": [
-          "Account-factors"
+          "Passkey"
         ],
         "operationId": "post_api_v1_auth_passkey_verify_registration",
         "security": [
@@ -20803,6 +21119,13 @@
             "schema": {
               "type": "string",
               "maxLength": 128
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "number"
             }
           }
         ],
@@ -23281,7 +23604,7 @@
     "/api/v1/auth/two-factor/disable": {
       "post": {
         "tags": [
-          "Account-factors"
+          "Two-factor"
         ],
         "operationId": "post_api_v1_auth_two_factor_disable",
         "security": [
@@ -23412,7 +23735,7 @@
     "/api/v1/auth/two-factor/enable": {
       "post": {
         "tags": [
-          "Account-factors"
+          "Two-factor"
         ],
         "operationId": "post_api_v1_auth_two_factor_enable",
         "security": [
@@ -23545,7 +23868,7 @@
     "/api/v1/auth/two-factor/generate-backup-codes": {
       "post": {
         "tags": [
-          "Account-recovery-codes"
+          "Two-factor"
         ],
         "operationId": "post_api_v1_auth_two_factor_generate_backup_codes",
         "security": [
@@ -23821,7 +24144,7 @@
     "/api/v1/auth/two-factor/verify-backup-code": {
       "post": {
         "tags": [
-          "Account-recovery-codes"
+          "Two-factor"
         ],
         "operationId": "post_api_v1_auth_two_factor_verify_backup_code",
         "security": [

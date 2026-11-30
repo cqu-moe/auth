@@ -1,3 +1,4 @@
+import PasskeyRecovery from "./PasskeyRecovery";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
@@ -26,6 +27,13 @@ type AuthError = { code?: string; message?: string; status?: number; retryAfter?
  * it; only then does this page show the new-password form.
  */
 export default function Recover() {
+  const location = useLocation();
+  const [params] = useSearchParams();
+  if (params.get("method")==="passkey" || location.state?.passkeyRecovery) return <PasskeyRecovery initialEmail={location.state?.email} />;
+  return <PasswordRecovery />;
+}
+
+function PasswordRecovery() {
   const verification = useTurnstile("password-reset");
   const handoff = useAuthHandoff();
   const navigate = useNavigate();

@@ -865,6 +865,18 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/auth/passkey-recovery/authorize",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/passkey-recovery/requests",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth/passkey/delete-passkey",
     "policy": "session",
     "source": "better-auth-1.7.29"

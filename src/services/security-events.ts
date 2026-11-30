@@ -64,19 +64,20 @@ export async function maintainSecurityEvents(env: Env, now = Date.now()) {
 export function securityActivity(env: Env): BetterAuthPlugin {
   return { id: "account-security-activity", endpoints: {
     securityEvents: createAuthEndpoint("/security/events", {
-      method: "GET", use: [sessionMiddleware], query: z.object({ cursor: z.string().max(128).optional() }),
+      method: "GET", use: [sessionMiddleware], query: z.object({ cursor: z.string().max(128).optional(), limit:z.coerce.number().int().min(1).max(100).default(30) }),
     }, async ctx => {
       ctx.setHeader("Cache-Control", "no-store");
       const owner = ctx.context.session.user.id;
       const cursor = ctx.query?.cursor;
+      const limit = ctx.query?.limit ?? 30;
       const after = cursor && await env.DATABASE.prepare("SELECT createdAt,id FROM account_security_event WHERE id=? AND targetId=?")
         .bind(cursor, owner).first<{createdAt: string; id: string}>();
       if (cursor && !after) throw new APIError("BAD_REQUEST", { code: "INVALID_CURSOR", message: "分页位置已失效，请刷新" });
       const rows = await env.DATABASE.prepare(`SELECT id,type,createdAt AS occurredAt,actorId,targetId,detail,browserName,ip
-        FROM account_security_event WHERE targetId=? AND createdAt>? AND (createdAt,id)<(?,?) ORDER BY createdAt DESC,id DESC LIMIT 31`)
-        .bind(owner, cutoff(Date.now()), after ? after.createdAt : "9999", after ? after.id : "").all<{id:string; type:EventKind}>();
-      const data = rows.results.slice(0,30).map(row => ({...row, label: eventKinds[row.type][0]}));
-      return ctx.json({ data, cursor: rows.results.length > 30 ? data[data.length - 1].id : null });
+        FROM account_security_event WHERE targetId=? AND createdAt>? AND (createdAt,id)<(?,?) ORDER BY createdAt DESC,id DESC LIMIT ?`)
+        .bind(owner, cutoff(Date.now()), after ? after.createdAt : "9999", after ? after.id : "",limit+1).all<{id:string; type:EventKind}>();
+      const data = rows.results.slice(0,limit).map(row => ({...row, label: eventKinds[row.type][0]}));
+      return ctx.json({ data, nextCursor: rows.results.length > limit ? data[data.length - 1].id : null });
     }),
   } };
 }

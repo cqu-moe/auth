@@ -92,7 +92,7 @@ it("completes password plus TOTP login and invalidates the signed-out session", 
   expect(proof.status).toBe(200);
   const enable = await fixture.request("/api/v1/auth/two-factor/enable", { method: "POST", headers, body: JSON.stringify({ password: "local-test-password" }) });
   expect(enable.status).toBe(200);
-  const { totpURI } = await enable.json() as { totpURI: string };
+  const { totpURI, enrollmentId } = await enable.json() as { totpURI:string; enrollmentId:string };
   const { base32 } = await import("@better-auth/utils/base32");
   const secret = new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!));
   const otp = () => createOTP(secret, { digits: 6, period: 30 }).totp();
@@ -103,7 +103,7 @@ it("completes password plus TOTP login and invalidates the signed-out session", 
     headers.set("cookie", [...cookies.values()].join("; "));
   }
   receiveCookies(enable);
-  const verify = await fixture.request("/api/v1/auth/two-factor/verify-totp", { method: "POST", headers, body: JSON.stringify({ code: await otp() }) });
+  const verify = await fixture.request("/api/v1/auth/two-factor/verify-totp", { method: "POST", headers, body: JSON.stringify({ code: await otp(), enrollmentId }) });
   expect(verify.status).toBe(200);
   const login = await fixture.request("/api/v1/auth/sign-in/email", { method: "POST", headers: { origin: env.BETTER_AUTH_URL, "content-type": "application/json" }, body: JSON.stringify({ email: session.user.email, password: "local-test-password" }) });
   expect(login.status).toBe(200);

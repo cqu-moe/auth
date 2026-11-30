@@ -4,7 +4,7 @@ import { ActionButton, Button, Label, Skeleton } from "@cqu-moe/ui";
 import { SecurityPage } from "./AccountSecurity";
 import { VerificationCodeInput } from "../components/VerificationCodeInput";
 import PasskeySettings from "../components/PasskeySettings";
-import { saveIssuedCodes } from "../components/RecoveryCodeDelivery";
+import { saveIssuedCodes } from "../lib/save-issued-codes";
 import { securityRequest } from "../lib/security-request";
 import { normalizeOtp } from "../lib/two-factor";
 import { authClient } from "../lib/auth-client";

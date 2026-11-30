@@ -1010,6 +1010,20 @@
   {
     "host": "auth.cqu.moe",
     "method": "POST",
+    "path": "/api/v1/auth/passkey-recovery/authorize",
+    "operationId": "post_api_v1_auth_passkey_recovery_authorize",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/passkey-recovery/requests",
+    "operationId": "post_api_v1_auth_passkey_recovery_requests",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
     "path": "/api/v1/auth/passkey/delete-passkey",
     "operationId": "post_api_v1_auth_passkey_delete_passkey",
     "kind": "canonical"

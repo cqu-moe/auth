@@ -1,4 +1,4 @@
-import { saveIssuedCodes } from "../components/RecoveryCodeDelivery";
+import { saveIssuedCodes } from "../lib/save-issued-codes";
 import { refreshLoginSession } from "./refresh-login-session";
 import { getPostAuthNavigationDestination } from "./login-routing";
 

@@ -1,3 +1,5 @@
+import type { BetterAuthPlugin } from "better-auth";
+import { passkeyRecovery, recoverPasskeyCeremony } from "./services/flow-passkey";
 import { emailChange } from "./services/email-change";
 import { accountFlows } from "./services/account-flows";
 import { accountFactors, finishTotpEnrollment } from "./services/account-factors";
@@ -138,6 +140,27 @@ export function createAuth(env: Env, request: Request) {
     if (error) throw new Error(`Resend email delivery failed: ${error.message}`);
   };
 
+  const nativePasskey = verifiedPasskey(env.BETTER_AUTH_URL);
+  const nativeTwoFactor = twoFactor({
+    issuer: "auth.cqu.moe",
+    twoFactorCookieMaxAge: 600,
+    trustDeviceMaxAge: 60 * 60 * 24 * 30,
+    totpOptions: { digits: 6, period: 30 },
+  });
+  const factors = accountFactors(env,request,revokeDeviceGrants);
+  const codes = recoveryCodes(env,request,revokeDeviceGrants);
+  // Retain the native plugins' login hooks, schemas and client API names.
+  // Register exactly one handler for each overridden management endpoint.
+  for (const plugin of [factors,codes]) {
+    for (const [key,endpoint] of Object.entries(plugin.endpoints ?? {})) {
+      const owner: BetterAuthPlugin | undefined = [nativePasskey,nativeTwoFactor].find(native=>Object.hasOwn(native.endpoints,key));
+      if (owner?.endpoints) {
+        owner.endpoints[key] = endpoint;
+        delete plugin.endpoints![key];
+      }
+    }
+  }
+
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     basePath: urls.basePath,
@@ -149,7 +172,7 @@ export function createAuth(env: Env, request: Request) {
         autoDetectIpAddress: true,
       },
       {
-        session: { cookieCache: { enabled: false } },
+        session: { expiresIn: 7 * 86400, updateAge: 86400, cookieCache: { enabled: false } },
         emailAndPassword: {
           enabled: true,
           requireEmailVerification: true,
@@ -265,6 +288,10 @@ export function createAuth(env: Env, request: Request) {
             }
             await startPasswordAttempt(env, ctx);
             await enforceFirstPartyConsent(ctx);
+            if (["/passkey/generate-register-options","/passkey/verify-registration"].includes(ctx.path)) {
+              const flowId = ctx.query?.flowId ?? ctx.body?.flowId ?? (ctx.request && new URL(ctx.request.url).searchParams.get("flowId"));
+              if (typeof flowId==="string") return recoverPasskeyCeremony(env,request,ctx,flowId,revokeDeviceGrants);
+            }
             await enforceAuthenticationStrength(ctx);
             if (ctx.path === "/two-factor/verify-totp" && ctx.body?.enrollmentId) return finishTotpEnrollment(env, request, revokeDeviceGrants, ctx);
             if (ctx.path === "/two-factor/get-totp-uri") throw new APIError("FORBIDDEN", {message:"请重新配置身份验证器"});
@@ -366,7 +393,7 @@ export function createAuth(env: Env, request: Request) {
             revokeDeviceGrants,
           ),
           administratorRecovery(env, request, revokeDeviceGrants),
-          verifiedPasskey(env.BETTER_AUTH_URL),
+          nativePasskey,
           passkeyLogin(),
           passkeyStepUp(env.BETTER_AUTH_URL),
           securityActivity(env),
@@ -456,22 +483,13 @@ export function createAuth(env: Env, request: Request) {
             overrideDefaultEmailVerification: true,
             changeEmail: { enabled: true, verifyCurrentEmail: true },
           }),
-          twoFactor({
-            issuer: "auth.cqu.moe",
-            twoFactorCookieMaxAge: 600,
-            trustDeviceMaxAge: 60 * 60 * 24 * 30,
-            totpOptions: { digits: 6, period: 30 },
-            backupCodeOptions: {
-              amount: 10,
-              length: 10,
-              storeBackupCodes: "encrypted",
-            },
-          }),
+          nativeTwoFactor,
+          passkeyRecovery(env),
           emailChange(env,request,revokeDeviceGrants),
           accountFlows(env),
-          accountFactors(env, request, revokeDeviceGrants),
+          factors,
           accountPassword(env, request, revokeDeviceGrants),
-          recoveryCodes(env),
+          codes,
           // customSession 必须放在 plugins 数组最后:它内部调用 getSession()
           // 拿到已组装好的 {user, session}(含 admin 的 role),再追加 caps。
           // 返回值会"完全替换" get-session 响应体,故必须显式回传 user+session。

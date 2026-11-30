@@ -270,6 +270,14 @@ export const AUTH_OPERATIONS = [
   },
   {
     "method": "POST",
+    "path": "/passkey-recovery/authorize"
+  },
+  {
+    "method": "POST",
+    "path": "/passkey-recovery/requests"
+  },
+  {
+    "method": "POST",
     "path": "/passkey/delete-passkey"
   },
   {

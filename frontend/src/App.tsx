@@ -1,5 +1,6 @@
+import { securityTasks } from "./lib/security-tasks";
 import RecoveryCodeDelivery from "./components/RecoveryCodeDelivery";
-import { PersonalSudoGate, SecurityOverview, SecurityPassword, SecurityDevices, securityTasks } from "./pages/AccountSecurity";
+import { PersonalSudoGate, SecurityOverview, SecurityDevices } from "./pages/AccountSecurity";
 import RecentAuthentication from "./components/RecentAuthentication";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { BrowserRouter, Routes, Route, Navigate, Outlet, matchPath, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -25,6 +26,7 @@ import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-r
 
 const Settings = lazy(() => import("./pages/Settings"));
 const RecoveryCodes = lazy(() => import("./pages/RecoveryCodes"));
+const SecurityPassword = lazy(() => import("./pages/SecurityPassword"));
 const SecurityActivity = lazy(() => import("./pages/SecurityActivity"));
 const Recover = lazy(() => import("./pages/Recover"));
 const OAuthAuthorize = lazy(() => import("./pages/OAuthAuthorize"));

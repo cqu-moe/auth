@@ -137,9 +137,11 @@ export function authenticationStrength(env: Env, verifyFactor: (headers: Headers
         const hasPassword = !!credential?.password;
         const allowedActions = ["change_email", "manage_factors", "manage_devices", "view_activity"];
         if (hasPassword) allowedActions.push("change_password");
+        const management = ((user as {role?:string}).role??"user").split(",").some(r=>["admin","superAdmin"].includes(r.trim()));
+        if (keys && hasPassword && !management) allowedActions.push("delete_password");
         if (keys && !hasPassword) allowedActions.push("set_password");
         if (keys || factor?.verified) allowedActions.push("manage_recovery_codes");
-        return ctx.json({ data: { email: user.email, recoveryCodesRemaining, hasPassword, passkeyCount: keys, totpEnabled: !!factor?.verified, allowedActions } });
+        return ctx.json({ data: { email: user.email, sudoMethod:(await getSudo(ctx.context,ctx.context.session))?.method, recoveryCodesRemaining, hasPassword, passkeyCount: keys, totpEnabled: !!factor?.verified, allowedActions } });
       }),
       securityStatus: createAuthEndpoint("/security/status", { method: "GET", use: [sessionMiddleware], query: z.object({ purpose: z.enum(purposes).optional() }) }, async (ctx) => {
         ctx.setHeader("Cache-Control", "no-store");

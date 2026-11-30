@@ -57,6 +57,7 @@ export function administratorRecovery(env: Env, request: Request, revokeDeviceGr
           db.prepare("DELETE FROM oauthRefreshToken WHERE userId = ?").bind(target.id),
           db.prepare("DELETE FROM session WHERE userId = ?").bind(target.id),
           db.prepare("DELETE FROM passkey WHERE userId = ?").bind(target.id),
+          db.prepare("DELETE FROM account_flow WHERE userId=?").bind(target.id),
           ...clearRecoveryCodes(db, target.id),
           db.prepare("DELETE FROM twoFactor WHERE userId = ?").bind(target.id),
           db.prepare("UPDATE user SET twoFactorEnabled = 0, updatedAt = ? WHERE id = ?").bind(now, target.id),

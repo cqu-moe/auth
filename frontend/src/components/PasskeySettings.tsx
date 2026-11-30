@@ -5,7 +5,7 @@ import {
 } from "@cqu-moe/ui";
 import { KeyRound, Plus } from "lucide-react";
 import { authClient } from "../lib/auth-client";
-import { saveIssuedCodes } from "./RecoveryCodeDelivery";
+import { saveIssuedCodes } from "../lib/save-issued-codes";
 import { securityRequest } from "../lib/security-request";
 import { PasskeySkeleton } from "./SettingsSkeletons";
 import SettingsCard from "./SettingsCard";

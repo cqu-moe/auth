@@ -214,7 +214,7 @@ export default function Login() {
         onClick={() => void loginWithPasskey()} state={loading === "passkey" ? "loading" : "idle"}
         labels={{ idle: "使用 Passkey 登录", loading: "正在验证 Passkey…", success: "已登录", error: "重试登录" }}
       />}
-      {step && !hasPassword && <Link to={withRedirectParam("/recover", postLoginRedirect)} state={{email: step.email}} className="mt-4 block text-center text-sm text-link">无法使用 Passkey？</Link>}
+      {step && !hasPassword && <Link to={withRedirectParam("/recover", postLoginRedirect)} state={{email: step.email, passkeyRecovery:true}} className="mt-4 block text-center text-sm text-link">无法使用 Passkey？</Link>}
     </PassportStep>
   );
 }
