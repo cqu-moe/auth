@@ -1,6 +1,7 @@
 import { createAuth } from "./auth";
 import { migrateRecoveryCodes } from "./services/recovery-codes";
 import { maintainSecurityEvents } from "./services/security-events";
+import { maintainBrowserNoticeMarkers } from "./services/browser-notices";
 import { handleEmail } from "./email-handler";
 import type { Env } from "./types";
 import { processScheduleNotificationBatch } from "./queue/schedule-notifications";
@@ -27,6 +28,7 @@ export default {
   },
   async scheduled(controller, env) {
     await maintainSecurityEvents(env, controller.scheduledTime);
+    await maintainBrowserNoticeMarkers(env, controller.scheduledTime);
     await env.DATABASE.prepare("DELETE FROM account_flow WHERE expiresAt<=?").bind(controller.scheduledTime).run();
     await env.DATABASE.prepare("DELETE FROM account_email_cooldown WHERE resendAt<=?").bind(controller.scheduledTime).run();
     const legacy = await env.DATABASE.prepare("SELECT userId FROM twoFactor WHERE backupCodes<>'' AND backupCodes<>'[]' LIMIT 20").all<{userId:string}>();

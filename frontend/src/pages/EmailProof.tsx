@@ -7,6 +7,10 @@ import { securityRequest } from "../lib/security-request";
 export default function EmailProof() {
   const { hash } = useLocation();
   const token = new URLSearchParams(hash.slice(1)).get("token");
+  return <ConfirmEmail key={token} token={token} />;
+}
+
+function ConfirmEmail({ token }: { token: string | null }) {
   type Preview = {
     purpose: "registration" | "legacy_login" | "change_email" | "passkey_recovery";
     canConfirm: boolean;

@@ -311,16 +311,15 @@ describe("VerifyEmail return handling", () => {
 });
 
 
-it("blocks registration with an empty nickname and submits after it is supplied", async () => {
-  await renderPage(createElement(Register), "/register?code=ABCDEFGH");
-  setInput("#email", "new@example.com");
-  setInput("#password", "password-123");
-  setInput("#confirmPassword", "password-123");
-  const submitButton = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-  await act(async () => submitButton.click());
-  expect(authMocks.signUp).not.toHaveBeenCalled();
-
-  setInput("#name", "New User");
-  await act(async () => submitButton.click());
-  expect(authMocks.signUp).toHaveBeenCalledWith(expect.objectContaining({ name: "New User" }), expect.objectContaining({ headers: expect.any(Object) }));
+it("keeps the selected email and return target while a registration waits for proof", async () => {
+  const data = {purpose:"registration",stage:"awaiting_email",email:"new@example.test",flowId:"pending"};
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({data}));
+  try {
+    await renderPage(createElement(Register, { initialEmail:data.email, invitationRequired:false }), withRedirectParam("/login",binding));
+    await act(async () => { container.querySelector("form")!.requestSubmit(); });
+    expect(container.querySelector("#password")).toBeNull();
+    expect(container.textContent).toContain("验证注册邮箱");
+    expect(container.querySelector("[data-location]")?.textContent).toContain("registration=pending");
+    expect(anchor("立即登录")?.getAttribute("href")).toBe(withRedirectParam("/login",binding));
+  } finally { request.mockRestore(); }
 });

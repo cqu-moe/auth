@@ -64,13 +64,18 @@ it("reports strong methods for passkey and TOTP accounts without changing the pa
   });
   const post = async (path: string, body: unknown) => absorb(await api.request(`/api/v1/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) }));
   const get = async (path: string) => absorb(await api.request(`/api/v1/auth${path}`, { headers }));
-  await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await post("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const enrollment = await post("/two-factor/enable", { password: "local-test-password" });
-  const { totpURI } = await enrollment.json() as { totpURI: string };
+  const { totpURI, enrollmentId } = await enrollment.json() as { totpURI: string; enrollmentId: string };
   const code = await createOTP(new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!))).totp();
-  expect((await post("/two-factor/verify-totp", { code })).status).toBe(200);
+  expect((await post("/two-factor/verify-totp", { code, enrollmentId })).status).toBe(200);
   expect(await (await entry()).json()).toEqual({ data: { next: "login", methods: ["password", "totp"] } });
 
+  // The first strong factor replaced the session and ended sudo; prove again with TOTP.
+  expect(await (await get("/security/status?purpose=sudo")).json()).toMatchObject({ verified: false });
+  const challenged = await post("/security/challenge", { password: "local-test-password", purpose: "sudo" });
+  const { challenge } = await challenged.json<{ challenge: string }>();
+  expect((await post("/security/complete", { challenge, method: "totp", code })).status).toBe(200);
   const options = await (await get("/passkey/generate-register-options")).json<{ challenge: string }>();
   const device = await authenticator();
   expect((await post("/passkey/verify-registration", { response: await device.register(options.challenge) })).status).toBe(200);
@@ -103,7 +108,7 @@ it("keeps a passkey-only account out of the password step and admits a UV key wi
   });
   const protectedRead = (cookie: string) => api.request("/api/v1/auth/get-session", { headers: { cookie } });
 
-  await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await post("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const options = await (await get("/passkey/generate-register-options")).json<{ challenge: string }>();
   const device = await authenticator();
   expect((await post("/passkey/verify-registration", { response: await device.register(options.challenge) })).status).toBe(200);
@@ -149,7 +154,7 @@ it("requires a passkey second step after a correct password and issues the sessi
   const setupPost = async (path: string, body: unknown) => absorb(await api.request(`/api/v1/auth${path}`, { method: "POST", headers: setup, body: JSON.stringify(body) }));
   const setupGet = async (path: string) => absorb(await api.request(`/api/v1/auth${path}`, { headers: setup }));
   const account = await api.request("/api/v1/auth/get-session", { headers: setup }).then(r => r.json() as Promise<{ user: { email: string } }>);
-  await setupPost("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await setupPost("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const registration = await (await setupGet("/passkey/generate-register-options")).json<{ challenge: string }>();
   const device = await authenticator();
   expect((await setupPost("/passkey/verify-registration", { response: await device.register(registration.challenge) })).status).toBe(200);
@@ -204,7 +209,7 @@ it("binds email-constrained passkey challenges to the browser that requested the
     absorbInto(owner, response);
     return response;
   };
-  await ownerPost("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await ownerPost("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const registrationResponse = await api.request("/api/v1/auth/passkey/generate-register-options", { headers: owner });
   absorbInto(owner, registrationResponse);
   const registration = await registrationResponse.json<{ challenge: string }>();
@@ -252,7 +257,7 @@ it("requires a new login once the pending second step expires", async () => {
     absorbInto(setup, response);
     return response;
   };
-  await setupPost("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await setupPost("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const registration = await (await setupGet("/passkey/generate-register-options")).json<{ challenge: string }>();
   const key = await authenticator();
   expect((await setupPost("/passkey/verify-registration", { response: await key.register(registration.challenge) })).status).toBe(200);
@@ -276,22 +281,28 @@ it("requires a new login once the pending second step expires", async () => {
 
 });
 
-it("does not advertise password login before the account email is verified", async () => {
+it("keeps the original login methods for an unverified legacy account and starts the mailbox proof", async () => {
   const api = await createApiFixture();
   const headers = await api.signIn("user");
   const account = await api.request("/api/v1/auth/get-session", { headers }).then(r => r.json() as Promise<{ user: { email: string; id: string } }>);
   await env.DATABASE.prepare("UPDATE user SET emailVerified = 0 WHERE id = ?").bind(account.user.id).run();
+  await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(account.user.id).run();
   const response = await api.request("/api/v1/auth/entry", {
     method: "POST", headers: { "content-type": "application/json", origin: env.BETTER_AUTH_URL },
     body: JSON.stringify({ email: account.user.email }),
   });
-  expect(await response.json()).toEqual({ data: { next: "login", methods: [] } });
+  expect(await response.json()).toEqual({ data: { next: "login", methods: ["password"] } });
   const password = await api.request("/api/v1/auth/sign-in/email", {
     method: "POST", headers: { "content-type": "application/json", origin: env.BETTER_AUTH_URL },
     body: JSON.stringify({ email: account.user.email, password: "local-test-password" }),
   });
-  expect(password.status).toBe(403);
-  expect(await password.json()).toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
+  expect(password.status).toBe(200);
+  expect(await password.json()).toMatchObject({ emailVerificationRequired: true, stage: "awaiting_email" });
+  // Clearing a previous session is fine; issuing a new token is not.
+  const sessionCookies = (password.headers as Headers & { getSetCookie(): string[] }).getSetCookie()
+    .filter(cookie => cookie.startsWith("auth-v2.session_token=") && cookie.split(";")[0]!.includes("=") && !cookie.split(";")[0]!.endsWith("=") && !cookie.includes("Max-Age=0"));
+  expect(sessionCookies).toHaveLength(0);
+  await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(account.user.id).run();
 });
 
 it("rejects a passkey that belongs to a different account than the submitted email", async () => {
@@ -307,7 +318,7 @@ it("rejects a passkey that belongs to a different account than the submitted ema
   const post = async (path: string, body: unknown) => absorb(await api.request(`/api/v1/auth${path}`, { method: "POST", headers: owner, body: JSON.stringify(body) }));
   const get = async (path: string) => absorb(await api.request(`/api/v1/auth${path}`, { headers: owner }));
   const ownerAccount = await api.request("/api/v1/auth/get-session", { headers: owner }).then(r => r.json() as Promise<{ user: { email: string } }>);
-  await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await post("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const registration = await (await get("/passkey/generate-register-options")).json<{ challenge: string }>();
   const ownerKey = await authenticator();
   expect((await post("/passkey/verify-registration", { response: await ownerKey.register(registration.challenge) })).status).toBe(200);
@@ -324,7 +335,7 @@ it("rejects a passkey that belongs to a different account than the submitted ema
     absorbInto(other, response);
     return response;
   };
-  await otherPost("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await otherPost("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const otherRegistration = await (await otherGet("/passkey/generate-register-options")).json<{ challenge: string }>();
   const otherKey = await authenticator();
   expect((await otherPost("/passkey/verify-registration", { response: await otherKey.register(otherRegistration.challenge) })).status).toBe(200);
@@ -363,7 +374,7 @@ it("completes passwordless login without an email and rejects an unverified asse
   const absorb = (response: Response) => { absorbInto(owner, response); return response; };
   const post = async (path: string, body: unknown) => absorb(await api.request(`/api/v1/auth${path}`, { method: "POST", headers: owner, body: JSON.stringify(body) }));
   const get = async (path: string) => absorb(await api.request(`/api/v1/auth${path}`, { headers: owner }));
-  await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await post("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const account = await api.request("/api/v1/auth/get-session", { headers: owner }).then(r => r.json() as Promise<{ user: { email: string } }>);
   const registration = await (await get("/passkey/generate-register-options")).json<{ challenge: string }>();
   const key = await authenticator();

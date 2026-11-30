@@ -1,6 +1,7 @@
 export const TURNSTILE_TOKEN_HEADER = "x-turnstile-token";
 
 export const TURNSTILE_ACTIONS = {
+  "/registration/requests": "signup",
   "/sign-up/email": "signup",
   "/sign-in/email": "password-login",
   "/passkey-recovery/requests": "password-reset",

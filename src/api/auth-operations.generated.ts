@@ -134,6 +134,10 @@ export const AUTH_OPERATIONS = [
   },
   {
     "method": "POST",
+    "path": "/flows/:flowId/complete-login"
+  },
+  {
+    "method": "POST",
     "path": "/flows/:flowId/resend"
   },
   {
@@ -311,6 +315,10 @@ export const AUTH_OPERATIONS = [
   {
     "method": "POST",
     "path": "/refresh-token"
+  },
+  {
+    "method": "POST",
+    "path": "/registration/requests"
   },
   {
     "method": "POST",

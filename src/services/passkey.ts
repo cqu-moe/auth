@@ -3,6 +3,9 @@ import { generateAuthenticationOptions, verifyAuthenticationResponse, type Authe
 import { base64 } from "@better-auth/utils/base64";
 import { z } from "zod";
 import { purposes, recordAuthenticationProof, type SecurityPurpose } from "./auth-strength";
+import { holdPasskeyLegacyProof } from "./legacy-login";
+import { issueSecondFactorChallenge, secondFactorMethods } from "./login-second-factor";
+import type { Env } from "../types";
 type StoredPasskey = { id: string; credentialID: string; publicKey: string; counter: number; userId: string };
 import { passkey } from "@better-auth/passkey";
 import { APIError, createAuthEndpoint, createAuthMiddleware, sessionMiddleware, getSessionFromCtx } from "better-auth/api";
@@ -10,7 +13,7 @@ import { deleteSessionCookie, expireCookie } from "better-auth/cookies";
 
 // Registration uses the application's purpose-bound recent proof, rather than
 // native session age. Anonymous registration remains explicitly disabled.
-export function verifiedPasskey(baseURL: string) {
+export function verifiedPasskey(baseURL: string, env?: Env) {
   const site = new URL(baseURL);
   return passkey({
     rpID: site.hostname,
@@ -30,6 +33,8 @@ export function verifiedPasskey(baseURL: string) {
     authentication: {
       afterVerification: async ({ ctx, verification }) => {
         if (!verification.authenticationInfo.userVerified) throw new APIError("FORBIDDEN", { message: "Passkey 未完成用户验证" });
+        // Keep the verified key identity for the session hook handling legacy mailboxes.
+        const asserted = await ctx.context.adapter.findOne<StoredPasskey>({ model: "passkey", where: [{ field: "credentialID", value: ctx.body.response?.id }] });
         const factor = await pendingLoginFactor(ctx);
         if (factor) {
           if (!await ctx.context.internalAdapter.consumeVerificationValue(factor.token)) {
@@ -38,6 +43,7 @@ export function verifiedPasskey(baseURL: string) {
           await ctx.context.internalAdapter.deleteVerificationByIdentifier(`2fa-attempts-${factor.token}`);
           expireCookie(ctx, ctx.context.createAuthCookie("two_factor"));
         }
+        if (env && asserted) await holdPasskeyLegacyProof(env, ctx, asserted.userId, asserted.id, factor?.token);
       },
     },
   });
@@ -66,23 +72,11 @@ export async function requirePasskeySecondFactor(ctx: AuthEndpointContext) {
     where: [{ field: "userId", value: pending.user.id }],
   });
   if (!twoFactor?.verified && !passkeys.length) return null;
-  const twoFactorCookie = ctx.context.createAuthCookie("two_factor", { maxAge: 600 });
   await ctx.context.internalAdapter.deleteSession(pending.session.token);
   ctx.context.setNewSession(null);
   deleteSessionCookie(ctx, true);
-  const identifier = `2fa-${crypto.randomUUID()}`;
-  await ctx.context.internalAdapter.createVerificationValue({
-    value: pending.user.id,
-    identifier,
-    expiresAt: new Date(Date.now() + 600_000),
-  });
-  await ctx.context.internalAdapter.createVerificationValue({
-    value: "0",
-    identifier: `2fa-attempts-${identifier}`,
-    expiresAt: new Date(Date.now() + 600_000),
-  });
-  await ctx.setSignedCookie(twoFactorCookie.name, identifier, ctx.context.secret, twoFactorCookie.attributes);
-  return ctx.json({ twoFactorRedirect: true, twoFactorMethods: [...(twoFactor?.verified ? ["totp"] : []), ...(passkeys.length ? ["passkey"] : [])] });
+  await issueSecondFactorChallenge(ctx, pending.user.id);
+  return ctx.json({ twoFactorRedirect: true, twoFactorMethods: await secondFactorMethods(ctx, pending.user.id) });
 }
 
 type LoginScope = { userId: string | null; factorToken: string | null };
@@ -149,9 +143,6 @@ export function passkeyLogin(): BetterAuthPlugin {
           if (scope.userId && key?.userId !== scope.userId) {
             throw new APIError("UNAUTHORIZED", { message: "邮箱或 Passkey 不匹配" });
           }
-          if (key && !(await ctx.context.internalAdapter.findUserById(key.userId))?.emailVerified) {
-            throw new APIError("FORBIDDEN", { code: "EMAIL_NOT_VERIFIED", message: "请先验证邮箱" });
-          }
         }),
       }],
     },
@@ -160,6 +151,9 @@ export function passkeyLogin(): BetterAuthPlugin {
 
 export async function enforcePasskeyRegistration(ctx: Parameters<typeof getSessionFromCtx>[0]) {
   if (!["/passkey/generate-register-options", "/passkey/verify-registration"].includes(ctx.path)) return;
+  // Anonymous first-credential registration is authorized by its verified flow instead.
+  if (ctx.path === "/passkey/generate-register-options" && ctx.query?.flowId) return;
+  if (ctx.path === "/passkey/verify-registration" && typeof ctx.body?.flowId === "string") return;
   const session = await getSessionFromCtx(ctx);
   if (!session) throw new APIError("UNAUTHORIZED", { code: "SESSION_REQUIRED", message: "请先登录" });
   if (ctx.path === "/passkey/generate-register-options") ctx.query = { ...ctx.query, context: session.session.id };

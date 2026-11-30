@@ -4,7 +4,7 @@ import { makeSignature } from "better-auth/crypto";
 import { createAuth } from "../../src/auth";
 import { verifyQuickloginBearer } from "../../src/middleware/quicklogin-device-auth";
 import { QuickloginAccountClient } from "../../src/services/quicklogin/account-client";
-import { accessTokenPayload, authorizeOfficialInstall, createOAuthFixture, openPasswordReset } from "./quicklogin-oauth-fixture";
+import { unlockDeviceSettings, accessTokenPayload, authorizeOfficialInstall, createOAuthFixture, openPasswordReset } from "./quicklogin-oauth-fixture";
 import { createApiFixture, withFakeResend } from "./api-fixture";
 import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { verifyAuthAccessToken } from "../../src/services/auth-access-token";
@@ -64,6 +64,7 @@ it.each(["revoke-sessions", "revoke-other-sessions"])("%s revokes sessionless JW
   await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(fixture.websiteSession.userId).run();
   const refreshed = await install.refresh();
   const headers = await freshHeaders(fixture.websiteSession.userId);
+  await unlockDeviceSettings(fixture, headers);
   expect((await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/${path}`, { method: "POST", headers, body: "{}" }))).status).toBe(200);
   await expect(verifyQuickloginBearer(refreshed.request(), env)).rejects.toBeDefined();
   await expect(install.refresh()).rejects.toMatchObject({ stage: "refresh" });
@@ -121,7 +122,7 @@ it.each(["change-password", "reset-password", "admin/set-user-password", "admin/
       expect((await post(path, headers, { currentPassword: "wrong-password", newPassword: "new-test-password" })).ok).toBe(false);
       await expect(verifyQuickloginBearer(offline.request(), env)).resolves.toBeDefined();
       response = await post(path, headers, { currentPassword: "old-test-password", newPassword: "new-test-password" });
-      expect(await (await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers }))).json()).not.toBeNull();
+      expect(await (await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers }))).json()).toBeNull();
     }
     expect(response.status, await response.clone().text()).toBe(200);
     await expect(verifyQuickloginBearer(offline.request(), env)).rejects.toBeDefined();

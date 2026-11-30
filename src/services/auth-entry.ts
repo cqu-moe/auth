@@ -25,7 +25,7 @@ type FactorRow = { verified: boolean };
  */
 export async function resolveAuthEntry(db: D1Database, input: z.infer<typeof AuthEntryBody>) {
   const existing = await drizzle(db)
-    .select({ id: user.id, emailVerified: user.emailVerified })
+    .select({ id: user.id })
     .from(user)
     .where(eq(user.email, input.email))
     .limit(1);
@@ -44,7 +44,9 @@ export async function resolveAuthEntry(db: D1Database, input: z.infer<typeof Aut
     db.prepare("SELECT verified FROM twoFactor WHERE userId = ? AND verified = 1 LIMIT 1").bind(userId).all<FactorRow>(),
   ]);
   const methods: z.infer<typeof LoginMethod>[] = [];
-  if (existing[0]!.emailVerified && credentials.results.some((row) => row.hasPassword)) methods.push("password");
+  // An unverified legacy account keeps its login methods: the sign-in itself
+  // proves the original credential and then asks for the mailbox.
+  if (credentials.results.some((row) => row.hasPassword)) methods.push("password");
   if (passkeys.results.length) methods.push("passkey");
   if (factors.results.length) methods.push("totp");
   return AuthEntryData.parse({ next: "login", methods });

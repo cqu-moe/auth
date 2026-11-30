@@ -1,11 +1,15 @@
 import type { BetterAuthPlugin } from "better-auth";
 import { passkeyRecovery, recoverPasskeyCeremony } from "./services/flow-passkey";
+import { registerPasskeyCeremony, verifiedRegistration } from "./services/verified-registration";
 import { emailChange } from "./services/email-change";
-import { accountFlows } from "./services/account-flows";
+import { accountFlows, ownedFlow } from "./services/account-flows";
+import { blockLegacySession, legacyLogin } from "./services/legacy-login";
 import { accountFactors, finishTotpEnrollment } from "./services/account-factors";
 import { accountPassword } from "./services/account-password";
 import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-codes";
 import { securityActivity } from "./services/security-events";
+import { deviceManagement } from "./services/device-management";
+import { recordNewBrowserLogin, renewBrowserNoticeMarker } from "./services/browser-notices";
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
 import { administratorRoles, adminFactorRemovalGuard } from "./services/admin-roles";
@@ -142,20 +146,22 @@ export function createAuth(env: Env, request: Request) {
     if (error) throw new Error(`Resend email delivery failed: ${error.message}`);
   };
 
-  const nativePasskey = verifiedPasskey(env.BETTER_AUTH_URL);
+  const nativePasskey = verifiedPasskey(env.BETTER_AUTH_URL, env);
   const nativeTwoFactor = twoFactor({
     issuer: "auth.cqu.moe",
     twoFactorCookieMaxAge: 600,
     trustDeviceMaxAge: 60 * 60 * 24 * 30,
     totpOptions: { digits: 6, period: 30 },
   });
+  const nativeAdmin = admin({ ac, roles, defaultRole: "user", adminRoles: ["admin", "superAdmin"] });
+  const recovery = administratorRecovery(env, request, revokeDeviceGrants);
   const factors = accountFactors(env,request,revokeDeviceGrants);
   const codes = recoveryCodes(env,request,revokeDeviceGrants);
   // Retain the native plugins' login hooks, schemas and client API names.
   // Register exactly one handler for each overridden management endpoint.
-  for (const plugin of [factors,codes]) {
+  for (const plugin of [factors,codes,recovery]) {
     for (const [key,endpoint] of Object.entries(plugin.endpoints ?? {})) {
-      const owner: BetterAuthPlugin | undefined = [nativePasskey,nativeTwoFactor].find(native=>Object.hasOwn(native.endpoints,key));
+      const owner: BetterAuthPlugin | undefined = [nativePasskey,nativeTwoFactor,nativeAdmin].find(native=>Object.hasOwn(native.endpoints,key));
       if (owner?.endpoints) {
         owner.endpoints[key] = endpoint;
         delete plugin.endpoints![key];
@@ -205,7 +211,9 @@ export function createAuth(env: Env, request: Request) {
           },
           session: {
             create: { before: async (session, context) => {
-              if (context) await checkLoginBeforeSession(env.DATABASE, context, session.userId);
+              if (!context) return;
+              if (await blockLegacySession(env, context, session.userId) === false) return false;
+              await checkLoginBeforeSession(env.DATABASE, context, session.userId);
             } },
             delete: {
               before: async (session, context) => {
@@ -241,6 +249,16 @@ export function createAuth(env: Env, request: Request) {
             if (["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) && ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
               await recordAuthenticationProof(ctx.context, ctx.context.newSession, "strong", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
             }
+            if (["/sign-in/email", "/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication", "/sign-up/email"].includes(ctx.path) &&
+                ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
+              const login = ctx.context.newSession;
+              await recordNewBrowserLogin(env, ctx, { userId: login.user.id, email: login.user.email, sessionId: login.session.id,
+                userAgent: ctx.headers?.get("user-agent") ?? null, ip: ctx.headers?.get("cf-connecting-ip") ?? null });
+            }
+            // Signing out ends the session; do not roll its browser marker forward on the way out.
+            if (ctx.context.session && ctx.path !== "/sign-out" && !(ctx.context.returned instanceof APIError)) {
+              await renewBrowserNoticeMarker(env, ctx, ctx.context.session.user.id);
+            }
             if (!(ctx.context.returned instanceof APIError)) {
               const backupCodes = await loginRecoveryCodes(env, ctx);
               if (backupCodes) {
@@ -258,12 +276,11 @@ export function createAuth(env: Env, request: Request) {
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
               await clearDeviceTrust(ctx.context.adapter, ctx.context.session.user.id);
             }
-            if (["/admin/reset-authentication", "/admin/set-user-password", "/admin/revoke-user-sessions"].includes(ctx.path) &&
+            if (ctx.path === "/admin/revoke-user-sessions" &&
                 !(ctx.context.returned instanceof APIError) && ctx.body?.userId != null) {
               const userId = String(ctx.body.userId);
               await revokeDeviceGrants(userId, ctx.context);
-              // Recovery already deletes tokens in its revision-fenced D1 transaction.
-              if (ctx.path !== "/admin/reset-authentication") await revokeUserOAuthTokens(ctx.context.adapter, userId);
+              await revokeUserOAuthTokens(ctx.context.adapter, userId);
             }
             if (ctx.path !== "/oauth2/introspect") return;
             const result = ctx.context.returned as Record<string, unknown> | undefined;
@@ -295,13 +312,21 @@ export function createAuth(env: Env, request: Request) {
             await enforceFirstPartyConsent(ctx);
             if (["/passkey/generate-register-options","/passkey/verify-registration"].includes(ctx.path)) {
               const flowId = ctx.query?.flowId ?? ctx.body?.flowId ?? (ctx.request && new URL(ctx.request.url).searchParams.get("flowId"));
-              if (typeof flowId==="string") return recoverPasskeyCeremony(env,request,ctx,flowId,revokeDeviceGrants);
+              // One route serves every enrollment context. The application's
+              // purpose decides which ceremony may run, so a registration
+              // application can never enter the recovery ceremony.
+              if (typeof flowId==="string") {
+                const flow = await ownedFlow(env, ctx, flowId);
+                if (flow.purpose === "passkey_recovery") return recoverPasskeyCeremony(env,request,ctx,flowId,revokeDeviceGrants);
+                if (flow.purpose === "registration") return registerPasskeyCeremony(env, ctx, flowId);
+                throw new APIError("BAD_REQUEST",{code:"FLOW_EXPIRED",message:"申请无效或已过期"});
+              }
             }
             await enforceAuthenticationStrength(ctx);
             if (ctx.path === "/two-factor/verify-totp" && ctx.body?.enrollmentId) return finishTotpEnrollment(env, request, revokeDeviceGrants, ctx);
             if (ctx.path === "/two-factor/get-totp-uri") throw new APIError("FORBIDDEN", {message:"请重新配置身份验证器"});
             await enforcePasskeyRegistration(ctx);
-            if (ctx.path === "/passkey/generate-register-options") return { context: { query: ctx.query } };
+            if (ctx.path === "/passkey/generate-register-options" && !ctx.query?.flowId) return { context: { query: ctx.query } };
             if (ctx.path === "/two-factor/enable" && ctx.body?.method === "otp") {
               throw new APIError("FORBIDDEN", { message: "邮箱验证码不能作为第二因子" });
             }
@@ -381,19 +406,14 @@ export function createAuth(env: Env, request: Request) {
             request,
             revokeDeviceGrants,
           ),
-          administratorRecovery(env, request, revokeDeviceGrants),
           nativePasskey,
           passkeyLogin(),
           passkeyStepUp(env.BETTER_AUTH_URL),
           securityActivity(env),
+          deviceManagement(env),
           passwordReset(env, request, revokeDeviceGrants),
           authenticationStrength(env, (headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
-          admin({
-            ac,
-            roles,
-            defaultRole: "user",
-            adminRoles: ["admin", "superAdmin"],
-          }),
+          nativeAdmin,
           jwt({
             jwt: { issuer: urls.issuer, audience: urls.issuer },
             jwks: {
@@ -472,10 +492,13 @@ export function createAuth(env: Env, request: Request) {
             overrideDefaultEmailVerification: true,
             changeEmail: { enabled: true, verifyCurrentEmail: true },
           }),
+          recovery,
           nativeTwoFactor,
           passkeyRecovery(env),
           emailChange(env,request,revokeDeviceGrants),
           accountFlows(env),
+          legacyLogin(env),
+          verifiedRegistration(env),
           factors,
           accountPassword(env, request, revokeDeviceGrants),
           codes,
@@ -498,6 +521,8 @@ export function createAuth(env: Env, request: Request) {
           max: 30,
           storage: "database",
           customRules: {
+            // Gate and dialog reads share this endpoint without attempting a credential.
+            "/security/status": { window: 60, max: 120 },
             "/two-factor/send-otp": { window: 60, max: 3 },
             "/two-factor/verify-totp": { window: 60, max: 5 },
             "/two-factor/verify-otp": { window: 60, max: 5 },

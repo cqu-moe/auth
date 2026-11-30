@@ -17,6 +17,7 @@ import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
 import { getAuthEntry, type AuthEntry } from "../lib/api/auth-entry";
 import { signInWithEmailPasskey } from "../lib/api/passkey-login";
 import { useLoginCompletion } from "../lib/use-login-completion";
+import LegacyEmailVerification from "../components/LegacyEmailVerification";
 import Register from "./Register";
 import TwoFactorChallenge from "./TwoFactorChallenge";
 
@@ -141,9 +142,23 @@ export default function Login() {
     }
   };
 
+  if (location.state?.legacyVerification) {
+    return <LegacyEmailVerification key={location.state.legacyVerification.flowId}
+      flow={location.state.legacyVerification} email={location.state.email} onRestart={restart}
+      onComplete={async result => {
+        if (result.next === "password_reset_required") {
+          navigate(withRedirectParam("/recover", postLoginRedirect), { replace: true, state: {
+            email: location.state?.email, resetResendAt: Date.now() + (result.retryAfter ?? 60) * 1000,
+            resetReason: result.reason === "short" ? "当前密码少于 15 个字符" : "当前密码已出现在泄露库中",
+          } });
+        } else await completion.finish(result);
+      }} />;
+  }
   if (location.state?.legacyChallenge) return <TwoFactorChallenge onRestart={restart} />;
   if (step?.challenge) return <TwoFactorChallenge methods={methods} onRestart={restart} />;
-  if (step?.entry.next === "register") return <Register initialEmail={step.email} onRestart={restart} />;
+  if (step?.entry.next === "register" || searchParams.has("registration")) {
+    return <Register initialEmail={step?.email} invitationRequired={step?.entry.invitationRequired} onRestart={restart} />;
+  }
 
   return (
     <PassportStep

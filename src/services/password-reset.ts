@@ -1,3 +1,4 @@
+import { deletePendingOAuthCodes } from "./oauth-tokens";
 import { securityEvent } from "./security-events";
 import type { Env } from "../types";
 import type { BetterAuthPlugin, GenericEndpointContext, User } from "better-auth";
@@ -262,6 +263,7 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
           // device-trust markers (the same rows clearDeviceTrust removes).
           db.prepare(`DELETE FROM verification WHERE (value = ? AND (identifier LIKE 'reset-password:%' OR identifier LIKE 'trust-device-%' OR identifier LIKE '2fa-%')) OR (identifier LIKE 'password-reset-authorization:%' AND instr(value, ? || ':') = 1)`).bind(userId, userId),
           db.prepare("DELETE FROM oauthAccessToken WHERE userId = ? OR refreshId IN (SELECT id FROM oauthRefreshToken WHERE userId = ?)").bind(userId, userId),
+          deletePendingOAuthCodes(db, userId),
           db.prepare("DELETE FROM oauthRefreshToken WHERE userId = ?").bind(userId),
           db.prepare("DELETE FROM session WHERE userId = ?").bind(userId),
           db.prepare("UPDATE account SET password = ?, updatedAt = ? WHERE userId = ? AND providerId = 'credential'").bind(hashedPassword, now, userId),

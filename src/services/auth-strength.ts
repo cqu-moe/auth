@@ -154,6 +154,6 @@ export function authenticationStrength(env: Env, verifyFactor: (headers: Headers
         return ctx.json({ expiresAt: sudo?.expiresAt.toISOString() ?? null, methods, strong: await hasAuthenticationProof(ctx.context, ctx.context.session, "strong"), verified: !!ctx.query.purpose && await hasAuthenticationProof(ctx.context, ctx.context.session, ctx.query.purpose) });
       }),
     },
-    rateLimit: [{ pathMatcher: (path) => path.startsWith("/security/"), window: 60, max: 10 }],
+    rateLimit: [{ pathMatcher: (path) => path.startsWith("/security/") && path !== "/security/status", window: 60, max: 10 }],
   };
 }

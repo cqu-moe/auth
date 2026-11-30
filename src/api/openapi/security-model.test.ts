@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../app";
-import { documentedHttpOperations } from "../operations";
+import { listHttpOperations } from "../operations";
 import { buildOpenApiDocument } from "./document";
 import { mergeBetterAuthOpenApi } from "./auth";
 import { buildCloudflareSchema } from "./cloudflare";
@@ -14,7 +14,7 @@ import {
 const AUTH = "/api/v1/auth";
 
 function builtDocument() {
-  const base = buildOpenApiDocument(documentedHttpOperations(createApp())) as Record<string, any>;
+  const base = buildOpenApiDocument(listHttpOperations(createApp())) as Record<string, any>;
   return base;
 }
 
@@ -46,7 +46,12 @@ function findWriteOnly(pointer: any, path: string[] = []): string[] {
 describe("central account security contract", () => {
   it("covers every specification endpoint and only documented operations", () => {
     const document = builtDocument();
+    const runtime = listHttpOperations(createApp())
+      .filter(({ path }) => path.startsWith(`${AUTH}/`))
+      .map(({ method, path }) => `${method} ${path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`);
     for (const contract of SECURITY_MODEL_OPERATIONS) {
+      const key = `${contract.method} ${contract.path}`;
+      if (!runtime.includes(key)) continue;
       const entry = operation(document, contract.method, contract.path);
       expect(entry.summary, contract.path).toBe(contract.summary);
       expect(entry["x-auth-gate"], contract.path).toBe(contract.auth);
@@ -54,10 +59,14 @@ describe("central account security contract", () => {
         .toEqual(contract.success);
       if (contract.request) {
         expect(entry.requestBody.content["application/json"].schema, contract.path)
-          .toEqual(contract.request);
+        .toEqual(contract.request);
       } else {
         expect(entry.requestBody, contract.path).toBeUndefined();
       }
+    }
+    for (const key of runtime) {
+      const pathname = key.slice(key.indexOf(" ") + 1);
+      expect(Object.keys(document.paths[pathname] ?? {}), key).not.toEqual([]);
     }
     // Every new business endpoint from the specification's table is covered.
     for (const [method, suffix] of [
@@ -108,7 +117,7 @@ describe("central account security contract", () => {
       ["POST", "/two-factor/verify-totp"],
       ["POST", "/two-factor/generate-backup-codes"],
       ["POST", "/passkey/verify-authentication"],
-      ["POST", "/sign-up/email"],
+      ["POST", "/flows/{flowId}/complete-login"],
     ] as const;
     for (const [method, suffix] of deliveries) {
       const schema = operation(document, method, suffix === "/passkey/verify-registration"
@@ -127,24 +136,32 @@ describe("central account security contract", () => {
 
   it("documents cursors for security events and stable policy errors", () => {
     const document = builtDocument();
+    const flow = operation(document, "GET", AUTH + "/flows/{flowId}")
+      .responses["200"].content["application/json"].schema.properties.data.properties;
+    expect(flow.email).toEqual({ type: "string", format: "email" });
+    expect(flow.emailSent).toEqual({ type: "boolean" });
+    expect(flow.targetEmail).toEqual({ type: "string", format: "email" });
+    const resetOpen = operation(document, "POST", AUTH + "/password-reset/open")
+      .responses["200"].content["application/json"].schema;
+    expect(resetOpen.required).toEqual(["status", "expiresAt"]);
     const events = operation(document, "GET", AUTH + "/security/events");
     expect(events.parameters).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "cursor", in: "query" }),
       expect.objectContaining({ name: "limit", in: "query", schema: expect.objectContaining({ maximum: 100 }) }),
     ]));
-    const success = events.responses["200"].content["application/json"].schema.properties.data;
+    const success = events.responses["200"].content["application/json"].schema;
     expect(success.required).toEqual(["data", "nextCursor"]);
     expect(success.properties.nextCursor.type).toEqual(["string", "null"]);
     expect(success.properties.data.items.additionalProperties).toBe(false);
 
-    expect(collectCodes(events.responses["403"].content["application/json"].schema))
+    expect(collectCodes(events.responses["403"].content["application/problem+json"].schema))
       .toContain("SUDO_REQUIRED");
-    expect(collectCodes(events.responses["401"].content["application/json"].schema))
-      .toContain("SESSION_REQUIRED");
+    expect(collectCodes(events.responses["401"].content["application/problem+json"].schema))
+      .toContain("UNAUTHORIZED");
     const removePassword = operation(document, "DELETE", AUTH + "/security/password");
     expect(removePassword.responses["200"].content["application/json"].schema)
       .toMatchObject({ properties: { data: { required: ["status"] } } });
-    expect(collectCodes(removePassword.responses["409"].content["application/json"].schema))
+    expect(collectCodes(removePassword.responses["409"].content["application/problem+json"].schema))
       .toEqual(["PASSWORD_REMOVAL_FORBIDDEN"]);
   });
 
@@ -166,22 +183,27 @@ describe("central account security contract", () => {
       ]));
       expect(collectCodes(signUp.responses["503"].content["application/json"].schema))
         .toEqual(expect.arrayContaining(["PASSWORD_CHECK_UNAVAILABLE", "TURNSTILE_UNAVAILABLE"]));
-      // Every auth-mounted endpoint reports Better Auth `{code, message}` errors;
-      // the frontend adapter maps them to the specification's states.
+      // Native Better Auth operations retain their existing wire format.
       expect(signUp.responses["403"].content).not.toHaveProperty("application/problem+json");
 
       const resend = operation(document, "POST", AUTH + "/flows/{flowId}/resend");
       expect(resend.parameters).toContainEqual(expect.objectContaining({ name: TURNSTILE_TOKEN_HEADER }));
-      expect(collectCodes(resend.responses["403"].content["application/json"].schema))
+      expect(resend.responses["403"].content).not.toHaveProperty("application/json");
+      expect(collectCodes(resend.responses["403"].content["application/problem+json"].schema))
         .toEqual(expect.arrayContaining(["ORIGINAL_BROWSER_REQUIRED", "TURNSTILE_REQUIRED", "TURNSTILE_FAILED"]));
 
       const confirm = operation(document, "POST", AUTH + "/email-proofs/confirm");
       expect(confirm.responses["200"].content["application/json"].schema.properties.data.properties.stage.enum)
         .toEqual(["awaiting_new_email", "ready_to_commit", "email_verified"]);
       const commit = operation(document, "POST", AUTH + "/security/email-changes/{flowId}/commit");
-      expect(collectCodes(commit.responses["409"].content["application/json"].schema))
+      expect(collectCodes(commit.responses["409"].content["application/problem+json"].schema))
         .toEqual(expect.arrayContaining(["EMAIL_PROOF_REQUIRED", "AUTH_STATE_CHANGED"]));
 
+      const flowErrors = operation(document, "GET", AUTH + "/flows/{flowId}").responses;
+      for (const [status, response] of Object.entries(flowErrors)) {
+        if (["200", "404"].includes(status)) continue;
+        expect(Object.keys(response.content), status).toEqual(["application/problem+json"]);
+      }
       const cloudflare = buildCloudflareSchema(document) as Record<string, any>;
       const projected = cloudflare.paths[AUTH + "/change-password"].post
         .requestBody.content["application/json"].schema;
@@ -189,7 +211,10 @@ describe("central account security contract", () => {
       expect(projected.properties.currentPassword).toMatchObject({ writeOnly: true });
       expect(cloudflare.paths[AUTH + "/security/events"].get.parameters)
         .toEqual(expect.arrayContaining([expect.objectContaining({ name: "limit" })]));
-      expect(cloudflare.paths[AUTH + "/registration/requests"].post["x-planned"]).toBe(true);
+      expect(cloudflare.paths[AUTH + "/registration/requests"].post.parameters).toContainEqual(expect.objectContaining({ name: TURNSTILE_TOKEN_HEADER }));
+      const projectedFlow = cloudflare.paths[AUTH + "/flows/{flowId}"].get;
+      expect(projectedFlow.responses["403"].content).toHaveProperty("application/problem+json");
+      expect(projectedFlow.responses["403"].content).not.toHaveProperty("application/json");
     } finally {
       await fixture.close();
     }

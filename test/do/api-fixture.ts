@@ -1,8 +1,9 @@
 import { enrollStrongSession } from "../../src/test-utils/auth-strength";
+
 import { applyD1Migrations, env } from "cloudflare:test";
 import { vi } from "vitest";
 import { createOTP } from "@better-auth/utils/otp";
-import { symmetricDecrypt } from "better-auth/crypto";
+import { hashPassword, symmetricDecrypt } from "better-auth/crypto";
 import { createAuth } from "../../src/auth";
 import worker from "../../src/index";
 import {
@@ -157,32 +158,34 @@ export async function createApiFixture(onEmail?: (mail: {to:string|string[];subj
 
   async function signIn(role: TestRole, strong = true): Promise<Headers> {
     const id = sequence++;
-    const email = `fixture-${role}-${id}@example.com`;
+    const email = `fixture-${role.toLowerCase()}-${id}@example.com`;
     const auth = createAuth(env, new Request(`${origin}/login`));
-    const signup = await withFakeResend(() => auth.api.signUpEmail({
-      body: { email, password: "local-test-password", name: `Fixture ${role}` },
-      returnHeaders: true,
-    }));
-    await env.DATABASE.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").bind(signup.response.user.id).run();
-    const signedIn = await auth.api.signInEmail({
-      body: { email, password: "local-test-password" },
-      returnHeaders: true,
-    });
+    const userId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const password = "local-test-password";
+    const hash = await hashPassword(password);
+    await env.DATABASE.batch([
+      env.DATABASE.prepare("INSERT INTO user(id,email,name,emailVerified,createdAt,updatedAt,role) VALUES(?,?,?,1,?,?,'user')")
+        .bind(userId, email, `Fixture ${role}`, now, now),
+      env.DATABASE.prepare("INSERT INTO account(id,userId,accountId,providerId,password,createdAt,updatedAt) VALUES(?,?,?,'credential',?,?,?)")
+        .bind(crypto.randomUUID(), userId, userId, hash, now, now),
+    ]);
+    const login = await withFakeResend(() => auth.api.signInEmail({ body: { email, password }, returnHeaders: true }));
+    const headers = new Headers({ cookie: cookieHeader(login.headers), "cf-connecting-ip": `198.51.100.${id % 250 + 1}` });
     if (role !== "user") {
       const ctx = await auth.$context;
       await ctx.adapter.update({
         model: "user",
-        where: [{ field: "id", value: signup.response.user.id }],
+        where: [{ field: "id", value: userId }],
         update: { role },
       });
-      const headers = new Headers({ cookie: cookieHeader(signedIn.headers), "cf-connecting-ip": `198.51.100.${id % 250 + 1}` });
       if (!strong) return headers;
       const verified = await enrollStrongSession(auth, headers, "local-test-password");
       verified.set("cf-connecting-ip", headers.get("cf-connecting-ip")!);
       await reauthenticateAdmin(verified);
       return verified;
     }
-    return new Headers({ cookie: cookieHeader(signedIn.headers) });
+    return headers;
   }
 
   async function issueToken(input: {

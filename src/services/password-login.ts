@@ -28,7 +28,10 @@ export async function verifySudoPassword(env: Env, ctx: GenericEndpointContext, 
     FROM account WHERE userId = ? AND providerId = 'credential' AND password IS NOT NULL`).bind(userId).first<Credential>();
   await ctx.context.password.checkPassword(userId, ctx);
   if (!credential) throw changed();
-  return checkPasswordSafety(env.DATABASE, ctx, credential);
+  const outcome = await checkPasswordSafety(env.DATABASE, ctx, credential);
+  // Without deferReset a reset requirement throws before reaching here.
+  if (!("proof" in outcome)) throw changed();
+  return outcome.proof;
 }
 
 export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext) {
@@ -48,7 +51,9 @@ export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext
   }
 }
 
-async function requireReset(db: D1Database, ctx: GenericEndpointContext, userId: string, reason: "short" | "exposed"): Promise<never> {
+export type PasswordResetReason = "short" | "exposed";
+
+async function requireReset(db: D1Database, ctx: GenericEndpointContext, userId: string, reason: PasswordResetReason): Promise<never> {
   const user = await ctx.context.internalAdapter.findUserById(userId);
   if (!user?.emailVerified) throw changed();
   const wait = await issuePasswordReset(db, ctx, user);
@@ -66,13 +71,27 @@ export async function checkLoginBeforeSession(db: D1Database, ctx: GenericEndpoi
   }
   const credential = await loginCredential.get();
   if (!credential || credential.userId !== userId) throw changed();
-  await loginProof.set(await checkPasswordSafety(db, ctx, credential));
+  const outcome = await checkPasswordSafety(db, ctx, credential);
+  if (!("proof" in outcome)) throw changed();
+  await loginProof.set(outcome.proof);
 }
 
-async function checkPasswordSafety(db: D1Database, ctx: GenericEndpointContext, credential: Credential) {
+export type PasswordSafety = { proof: PasswordSafetyProof } | { resetRequired: PasswordResetReason };
+
+/**
+ * Checks the password against the length and breach policies. Normally a
+ * failure mails a reset link and throws. With `deferReset` the outcome is only
+ * reported, so an unverified legacy account can prove its mailbox before any
+ * reset mail goes out; the caller must then refuse the sign-in itself.
+ */
+export async function checkPasswordSafety(db: D1Database, ctx: GenericEndpointContext, credential: Credential, deferReset = false): Promise<PasswordSafety> {
   const { userId } = credential;
   const password = ctx.body.password as string;
-  if (Array.from(password).length < 15) await requireReset(db, ctx, userId, "short");
+  const fail = async (reason: PasswordResetReason): Promise<PasswordSafety> => {
+    if (deferReset) return { resetRequired: reason };
+    return await requireReset(db, ctx, userId, reason);
+  };
+  if (Array.from(password).length < 15) return await fail("short");
   let checkedAt: number | null = null;
   let exposed = false;
   try {
@@ -80,19 +99,24 @@ async function checkPasswordSafety(db: D1Database, ctx: GenericEndpointContext, 
     checkedAt = Date.now();
   } catch (error) {
     if (!(error instanceof APIError) || error.body?.code !== "PASSWORD_CHECK_UNAVAILABLE") throw error;
-    if (credential.passwordExposed) await requireReset(db, ctx, userId, "exposed");
+    if (credential.passwordExposed) return await fail("exposed");
     if (!credential.passwordCleanAt || credential.passwordCleanAt <= Date.now() - gracePeriod) throw error;
   }
   if (exposed) {
     const marked = await db.prepare("UPDATE account SET passwordCleanAt = NULL, passwordExposed = 1 WHERE id = ? AND passwordVersion = ?")
       .bind(credential.id, credential.passwordVersion).run();
     if (!marked.meta.changes) throw changed();
-    await requireReset(db, ctx, userId, "exposed");
+    return await fail("exposed");
   }
-  if (credential.passwordExposed) await requireReset(db, ctx, userId, "exposed");
+  if (credential.passwordExposed) return await fail("exposed");
   const proof = { id: credential.id, userId, passwordVersion: credential.passwordVersion, checkedAt };
   await validateProof(db, proof, userId);
-  return proof;
+  return { proof };
+}
+
+/** The legacy-email plugin verifies the password itself and records the same proof. */
+export async function recordLoginProof(proof: PasswordSafetyProof) {
+  await loginProof.set(proof);
 }
 
 export async function validateProof(db: D1Database, proof: PasswordSafetyProof, userId: string) {

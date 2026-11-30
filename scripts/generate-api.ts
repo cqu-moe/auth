@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createApp } from "../src/app";
-import { documentedHttpOperations } from "../src/api/operations";
+import { listHttpOperations } from "../src/api/operations";
 import { buildOpenApiDocument } from "../src/api/openapi/document";
 import { buildCloudflareSchema } from "../src/api/openapi/cloudflare";
 import { createTestAuth } from "../src/test-utils/auth";
@@ -21,7 +21,7 @@ const sharedDir = resolve(root, "shared");
 mkdirSync(docsDir, { recursive: true });
 mkdirSync(sharedDir, { recursive: true });
 
-const operations = documentedHttpOperations(createApp());
+const operations = listHttpOperations(createApp());
 const { database, env } = createTestAuth({ origin: "https://auth.cqu.moe" });
 const authDocument = await getBetterAuthOpenApi(env, new Request("https://auth.cqu.moe"));
 const document = mergeBetterAuthOpenApi(

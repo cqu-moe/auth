@@ -7,8 +7,18 @@ import { TURNSTILE_ACTIONS, TURNSTILE_TOKEN_HEADER } from "../../../shared/turns
 import {
   SECURITY_MODEL_SCHEMAS,
   securityModelExtensions,
+  securityModelProblemSchema,
   securityModelOperation,
 } from "./security-model";
+
+function collectErrorCodes(schema: unknown): string[] {
+  if (!schema || typeof schema !== "object") return [];
+  const branch = schema as { anyOf?: unknown[]; allOf?: unknown[]; properties?: { code?: { const?: string; enum?: string[] } } };
+  if (branch.anyOf) return branch.anyOf.flatMap(collectErrorCodes);
+  if (branch.allOf) return branch.allOf.flatMap(collectErrorCodes);
+  const code = branch.properties?.code;
+  return code?.enum ?? (code?.const ? [code.const] : []);
+}
 
 export async function getBetterAuthOpenApi(env: Env, request: Request) {
   const configured = createAuth(env, request);
@@ -229,13 +239,41 @@ export function mergeBetterAuthOpenApi(
           ...operation.responses,
           ...structuredClone(baseOperation.responses),
         };
-        // addTurnstileContract (runtime) and addContractTurnstileErrors (base)
-        // may both document the Turnstile 403/503. Union the `{code, message}`
-        // branches by code so neither side's codes are lost or duplicated.
+        if (!contract.native) {
+          for (const [status, generated] of Object.entries(operation.responses ?? {}) as Array<[string, any]>) {
+            if (baseOperation.responses?.[status] || Number(status) < 400) continue;
+            const schema = generated?.content?.["application/json"]?.schema;
+            merged.responses[status] = {
+              ...generated,
+              description: "Request or policy error",
+              content: { "application/problem+json": { schema: securityModelProblemSchema(
+                collectErrorCodes(schema).length ? collectErrorCodes(schema) : ["INTERNAL_ERROR"]
+              ) } },
+            };
+          }
+        }
+        // addTurnstileContract (runtime) always writes native Better Auth JSON.
+        // Union it with the base by code on native routes. New business routes
+        // take the complete Problem Details response from the base contract.
         for (const status of ["403", "503"]) {
           const native = operation.responses?.[status];
           const contractResponse = baseOperation.responses?.[status];
           if (!native || !contractResponse) continue;
+          if (!contract.native) {
+            const codes = collectErrorCodes(native.content?.["application/json"]?.schema);
+            merged.responses[status] = {
+              ...contractResponse,
+              description: `${contractResponse.description}; ${native.description}`,
+            };
+            if (codes.length) {
+              merged.responses[status].content["application/problem+json"].schema =
+                securityModelProblemSchema([
+                  ...collectErrorCodes(contractResponse.content?.["application/problem+json"]?.schema),
+                  ...codes,
+                ]);
+            }
+            continue;
+          }
           const nativeSchema = native.content?.["application/json"]?.schema;
           const contractSchema = contractResponse.content?.["application/json"]?.schema;
           if (!nativeSchema || !contractSchema) continue;
@@ -295,8 +333,6 @@ export function mergeBetterAuthOpenApi(
     }
     if (suffix === "/sign-up/email" && rewritten.post) {
       rewritten.post.security = [];
-      const schema = rewritten.post.requestBody?.content?.["application/json"]?.schema;
-      if (schema?.properties) schema.properties.code = { type: "string", pattern: "^[A-Z0-9]{8}$" };
     }
     if (["/oauth2/token", "/oauth2/introspect", "/oauth2/revoke"].includes(suffix) &&
         rewritten.post?.requestBody?.content?.["application/json"]) {

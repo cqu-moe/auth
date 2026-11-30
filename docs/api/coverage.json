@@ -1101,6 +1101,16 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/auth/flows/{flowId}/complete-login",
+    "kind": "canonical",
+    "requestValidation": "parameters-only",
+    "requestReason": "This operation has no JSON request body; documented parameters remain projected.",
+    "responseValidation": "not-supported-by-cloudflare",
+    "responseContract": "problem-details-or-protocol",
+    "responseReason": "The application or protocol handler enforces the documented response; Cloudflare does not validate responses."
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth/flows/{flowId}/resend",
     "kind": "canonical",
     "requestValidation": "parameters-only",
@@ -1551,6 +1561,16 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/auth/registration/requests",
+    "kind": "canonical",
+    "requestValidation": "json-body-and-parameters",
+    "requestReason": "The Cloudflare projection retains the JSON body and path/query parameters; pattern and uniqueItems constraints remain application-validated.",
+    "responseValidation": "not-supported-by-cloudflare",
+    "responseContract": "problem-details-or-protocol",
+    "responseReason": "The application or protocol handler enforces the documented response; Cloudflare does not validate responses."
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth/request-password-reset",
     "kind": "canonical",
     "requestValidation": "json-body-and-parameters",
@@ -1583,8 +1603,8 @@
     "method": "POST",
     "path": "/api/v1/auth/revoke-other-sessions",
     "kind": "canonical",
-    "requestValidation": "json-body-and-parameters",
-    "requestReason": "The Cloudflare projection retains the JSON body and path/query parameters; pattern and uniqueItems constraints remain application-validated.",
+    "requestValidation": "parameters-only",
+    "requestReason": "This operation has no JSON request body; documented parameters remain projected.",
     "responseValidation": "not-supported-by-cloudflare",
     "responseContract": "problem-details-or-protocol",
     "responseReason": "The application or protocol handler enforces the documented response; Cloudflare does not validate responses."
@@ -1603,8 +1623,8 @@
     "method": "POST",
     "path": "/api/v1/auth/revoke-sessions",
     "kind": "canonical",
-    "requestValidation": "json-body-and-parameters",
-    "requestReason": "The Cloudflare projection retains the JSON body and path/query parameters; pattern and uniqueItems constraints remain application-validated.",
+    "requestValidation": "parameters-only",
+    "requestReason": "This operation has no JSON request body; documented parameters remain projected.",
     "responseValidation": "not-supported-by-cloudflare",
     "responseContract": "problem-details-or-protocol",
     "responseReason": "The application or protocol handler enforces the documented response; Cloudflare does not validate responses."
@@ -1733,8 +1753,8 @@
     "method": "DELETE",
     "path": "/api/v1/auth/security/password",
     "kind": "canonical",
-    "requestValidation": "parameters-only",
-    "requestReason": "This operation has no JSON request body; documented parameters remain projected.",
+    "requestValidation": "json-body-and-parameters",
+    "requestReason": "The Cloudflare projection retains the JSON body and path/query parameters; pattern and uniqueItems constraints remain application-validated.",
     "responseValidation": "not-supported-by-cloudflare",
     "responseContract": "problem-details-or-protocol",
     "responseReason": "The application or protocol handler enforces the documented response; Cloudflare does not validate responses."

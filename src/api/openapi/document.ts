@@ -4,6 +4,7 @@ import {
   SECURITY_MODEL_SCHEMAS,
   securityModelErrorResponses,
   securityModelExtensions,
+  securityModelProblemSchema,
   securityModelOperation,
 } from "./security-model";
 import { z } from "@hono/zod-openapi";
@@ -295,6 +296,12 @@ function responsesFor(
     // Every documented code is a stable value the frontend can branch on.
     Object.assign(responses, securityModelErrorResponses(contract));
     addContractTurnstileErrors(contract, responses);
+    if (!contract.native && hasJsonBody && !responses["415"]) {
+      responses["415"] = {
+        description: "Unsupported request media type",
+        content: { "application/problem+json": { schema: securityModelProblemSchema(["INVALID_BODY"]) } },
+      };
+    }
     if (hasJsonBody && !responses["415"]) {
       responses["415"] = {
         description: "Unsupported request media type",
@@ -367,9 +374,8 @@ const TURNSTILE_UNAVAILABLE = {
 
 /**
  * Contract operations that declare the Turnstile header also document the
- * verifier's 403/503 outcomes in Better Auth's `{code, message}` format, so
- * the base document is complete even before `addTurnstileContract` sees the
- * route. The merge in auth.ts unions these with the runtime-generated ones.
+ * verifier's 403/503 outcomes. Native routes keep Better Auth's error shape;
+ * new business routes use Problem Details.
  */
 function addContractTurnstileErrors(
   contract: ReturnType<typeof securityModelOperation> & object,
@@ -378,16 +384,37 @@ function addContractTurnstileErrors(
   if (!contract.parameters?.some((parameter) => parameter.in === "header" && parameter.name === "x-turnstile-token")) return;
   for (const [status, turnstileSchema] of [["403", TURNSTILE_FORBIDDEN], ["503", TURNSTILE_UNAVAILABLE]] as const) {
     const existing = responses[status] as { content?: Record<string, unknown> } | undefined;
-    const json = existing?.content?.["application/json"] as { schema?: unknown } | undefined;
+    const contentType = contract.native ? "application/json" : "application/problem+json";
+    const json = existing?.content?.[contentType] as { schema?: unknown } | undefined;
+    if (!contract.native) {
+      const codes = collectContractErrorCodes(json?.schema);
+      responses[status] = {
+        ...(existing ?? { description: "Turnstile verification failed or unavailable" }),
+        content: { ...existing?.content, [contentType]: { schema: securityModelProblemSchema([
+          ...codes,
+          ...(status === "403" ? ["TURNSTILE_REQUIRED", "TURNSTILE_FAILED"] : ["TURNSTILE_UNAVAILABLE"]),
+        ]) } },
+      };
+      continue;
+    }
     const branches = [
       ...((json?.schema as { anyOf?: unknown[] } | undefined)?.anyOf ?? (json?.schema ? [json.schema] : [])),
       turnstileSchema,
     ];
     responses[status] = {
       ...(existing ?? { description: "Turnstile verification failed or unavailable" }),
-      content: { ...existing?.content, "application/json": { schema: { anyOf: branches } } },
+      content: { ...existing?.content, [contentType]: { schema: { anyOf: branches } } },
     };
   }
+}
+
+function collectContractErrorCodes(schema: unknown): string[] {
+  if (!schema || typeof schema !== "object") return [];
+  const branch = schema as { anyOf?: unknown[]; allOf?: unknown[]; properties?: { code?: { const?: string; enum?: string[] } } };
+  if (branch.anyOf) return branch.anyOf.flatMap(collectContractErrorCodes);
+  if (branch.allOf) return branch.allOf.flatMap(collectContractErrorCodes);
+  const code = branch.properties?.code;
+  return code?.enum ?? (code?.const ? [code.const] : []);
 }
 
 export function buildOpenApiDocument(operations: readonly HttpOperation[]) {

@@ -4,14 +4,15 @@ import { Button, Input, Label } from "@cqu-moe/ui";
 import { startRegistration } from "@simplewebauthn/browser";
 import PassportStep from "../components/PassportStep";
 import ResendFlowEmail from "../components/ResendFlowEmail";
-import { securityRequest } from "../lib/security-request";
+import { requestPasskeyRecovery, securityRequest } from "../lib/security-request";
+import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
-import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 
 export default function PasskeyRecovery({ initialEmail }: { initialEmail?: string }) {
   const [search] = useSearchParams();
   const id = search.get("flow");
+  const redirect = sanitizePostLoginRedirect(search.get("redirect"));
   const navigate = useNavigate();
   const [email, setEmail] = useState(initialEmail ?? "");
   const [stage, setStage] = useState("");
@@ -50,15 +51,8 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
       if (!id) {
         const token = await verification.getToken();
         if (!token) return;
-        const response = await fetch("/api/v1/auth/passkey-recovery/requests", {
-          method: "POST",
-          headers: { "content-type": "application/json", [TURNSTILE_TOKEN_HEADER]: token },
-          body: JSON.stringify({ email }),
-        });
-        verification.reset();
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.message);
-        navigate("?method=passkey&flow=" + result.data.flowId, { replace: true });
+        const result = await requestPasskeyRecovery(email, token).finally(() => verification.reset());
+        navigate(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(result.data.flowId), redirect), { replace: true });
         setStage(result.data.stage);
         setResendAt(result.data.resendAt);
       } else if (stage === "email_verified") {
@@ -74,7 +68,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
         );
         const response = await startRegistration({ optionsJSON: options });
         await securityRequest("passkey/verify-registration", { response, flowId: id });
-        navigate("/login", { replace: true });
+        navigate(withRedirectParam("/login", redirect), { replace: true });
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "找回失败，请重试");

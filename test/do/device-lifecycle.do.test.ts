@@ -5,8 +5,8 @@ import { applyD1Migrations, createExecutionContext, env, SELF } from "cloudflare
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { createAuth } from "../../src/auth";
-import { withFakeResend } from "./api-fixture";
-import { authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
+import { cookieHeader, withFakeResend } from "./api-fixture";
+import { unlockDeviceSettings, authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
 
 beforeAll(async () => applyD1Migrations(env.DATABASE, env.TEST_MIGRATIONS));
 beforeEach(async () => {
@@ -22,6 +22,7 @@ describe("interactive device lifetime", () => {
     const live = await install.refresh();
     const userinfo = () => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/userinfo`, { headers: live.request().headers }));
     expect((await userinfo()).status).toBe(200);
+    await unlockDeviceSettings(fixture);
     const headers = new Headers(fixture.websiteSession.headers);
     headers.set("origin", env.BETTER_AUTH_URL);
     const response = await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/revoke-sessions`, { method: "POST", headers }));
@@ -44,6 +45,7 @@ describe("interactive device lifetime", () => {
     const otherUser = await ctx.adapter.create<{ id: string }>({ model: "user", data: { name: "Other", email: `${crypto.randomUUID()}@example.com`, emailVerified: true, createdAt: new Date(), updatedAt: new Date() } });
     const otherSession = await ctx.internalAdapter.createSession(otherUser.id);
     const otherHeaders = new Headers({ cookie: `${ctx.authCookies.sessionToken.name}=${otherSession!.token}.${await makeSignature(otherSession!.token, env.BETTER_AUTH_SECRET)}` });
+    await unlockDeviceSettings(fixture);
     const logoutHeaders = new Headers(fixture.websiteSession.headers);
     logoutHeaders.set("origin", env.BETTER_AUTH_URL);
     expect((await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/revoke-sessions`, { method: "POST", headers: logoutHeaders }))).status).toBe(200);
@@ -104,7 +106,7 @@ describe("interactive device lifetime", () => {
     expect(await introspect()).toEqual({ active: false });
   });
 
-  it.each([false, true])("changing a password preserves the verified current session and ends other sessions (revokeOtherSessions=%s)", async (revokeOtherSessions) => {
+  it.each([false, true])("changing a password issues a fresh session and revokes every previous session (revokeOtherSessions=%s)", async (revokeOtherSessions) => {
     const fixture = await createOAuthFixture(env);
     const currentClient = await authorizeWithOverrides(fixture, { websiteSession: fixture.websiteSession,
       clientId: OTHER_CLIENT_ID, redirectUri: OTHER_REDIRECT_URI, scopes: ["openid", "offline_access"] });
@@ -125,9 +127,10 @@ describe("interactive device lifetime", () => {
     }));
     expect(response.status, await response.clone().text()).toBe(200);
     const read = (headers: Headers) => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers })).then(r => r.json());
-    expect(await read(fixture.websiteSession.headers)).toMatchObject({ user: { id: userId } });
+    expect(await read(fixture.websiteSession.headers)).toBeNull();
+    expect(await read(new Headers({ cookie: cookieHeader(response.headers) }))).toMatchObject({ user: { id: userId } });
     expect(await read(otherHeaders)).toBeNull();
-    await expect(currentClient.refresh()).resolves.toBeDefined();
+    await expect(currentClient.refresh()).rejects.toMatchObject({ stage: "refresh" });
   });
 
   it("password recovery ends device credentials and trust, preserves MFA and private background RPC", async () => {

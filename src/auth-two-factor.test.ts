@@ -1,5 +1,5 @@
 import * as passwordReset from "./services/password-reset";
-import { createTestAuth } from "./test-utils/auth";
+import { createHistoricalAccount, createTestAuth } from "./test-utils/auth";
 import { provePassword } from "./test-utils/auth-strength";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getMigrations } from "better-auth/db/migration";
@@ -35,27 +35,12 @@ function cookieFromHeaders(headers: Headers): string {
     .join("; ");
 }
 
-function otpFromEmail(): string {
-  const text = sendEmail.mock.calls.at(-1)?.[0]?.text as string | undefined;
-  const otp = text?.match(/\n\n(\d{6})\n\n/)?.[1];
-  if (!otp) throw new Error("email did not contain an OTP");
-  return otp;
-}
-
 async function signUp(auth: ReturnType<typeof createAuth>, unverified = false) {
-  const signup = await auth.api.signUpEmail({
-    body: {
-      email: "user@example.com",
-      password: "local-test-password",
-      name: "Test User",
-    },
-    returnHeaders: true,
+  const account = await createHistoricalAccount(auth, {
+    email: "user@example.com", password: "local-test-password", name: "Test User", emailVerified: !unverified,
   });
-  expect(cookieFromHeaders(signup.headers)).toBe("");
   if (unverified) return new Headers();
-  await auth.api.verifyEmailOTP({ body: { email: "user@example.com", otp: otpFromEmail() } });
-  const login = await auth.api.signInEmail({ body: { email: "user@example.com", password: "local-test-password" }, returnHeaders: true });
-  return new Headers({ cookie: cookieFromHeaders(login.headers) });
+  return account.headers;
 }
 
 async function post(
@@ -85,7 +70,7 @@ describe("native two-factor authentication", () => {
     vi.useRealTimers();
   });
 
-  it("enables Better Auth two-factor and native email verification OTP", async () => {
+  it("keeps native TOTP and routes backup codes through the hashed recovery-code plugin", async () => {
     const { auth, database } = authForTest();
     const plugins = auth.options.plugins ?? [];
     const pluginIds = plugins.map((plugin) => plugin.id);
@@ -121,11 +106,6 @@ describe("native two-factor authentication", () => {
       twoFactorCookieMaxAge: 600,
       trustDeviceMaxAge: 2_592_000,
       totpOptions: { digits: 6, period: 30 },
-      backupCodeOptions: {
-        amount: 10,
-        length: 10,
-        storeBackupCodes: "encrypted",
-      },
     });
     expect(auth.options.rateLimit).toMatchObject({
       enabled: true,
@@ -167,54 +147,18 @@ describe("native two-factor authentication", () => {
     database.close();
   });
 
-  it("sends a six-digit OTP instead of a verification link after sign-up", async () => {
+  it("requires a verified registration application before credentials can be created", async () => {
     const { auth, database } = authForTest();
-    const { runMigrations } = await getMigrations(auth.options);
-    await runMigrations();
-
-    await signUp(auth, true);
-
-    const html = sendEmail.mock.calls.at(-1)?.[0]?.html as string | undefined;
-    const text = sendEmail.mock.calls.at(-1)?.[0]?.text as string | undefined;
-    expect(text).toMatch(/\n\n\d{6}\n\n/);
-    expect(html).not.toContain("/api/auth/verify-email");
-    expect(text).not.toContain("/api/auth/verify-email");
-    await auth.$context;
+    const response = await post(auth, "/sign-up/email", new Headers(), {
+      email: "user@example.com", password: "local-test-password", name: "User",
+    });
+    expect(response.status).toBe(400);
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(database.prepare("SELECT count(*) AS n FROM user").get()).toEqual({ n: 0 });
     database.close();
   });
 
-  it("verifies a sign-up email OTP exactly once and rejects legacy links", async () => {
-    const { auth, database } = authForTest();
-    const { runMigrations } = await getMigrations(auth.options);
-    await runMigrations();
-    const headers = await signUp(auth, true);
-    const otp = otpFromEmail();
-
-    const verified = await post(auth, "/email-otp/verify-email", headers, {
-      email: "user@example.com",
-      otp,
-    });
-    expect(verified.status).toBe(200);
-    expect(await verified.json()).toMatchObject({
-      status: true,
-      user: { email: "user@example.com", emailVerified: true },
-    });
-
-    const reused = await post(auth, "/email-otp/verify-email", headers, {
-      email: "user@example.com",
-      otp,
-    });
-    expect(reused.status).toBe(400);
-
-    const legacy = await auth.handler(
-      new Request("http://localhost:8787/api/auth/verify-email?token=legacy")
-    );
-    expect(legacy.status).toBe(404);
-    await auth.$context;
-    database.close();
-  });
-
-  it("keeps only the native double-OTP email-change routes usable", async () => {
+  it("retires native double-OTP email changes in favor of the sudo-bound flow", async () => {
     const { auth, database } = authForTest();
     const { runMigrations } = await getMigrations(auth.options);
     await runMigrations();
@@ -225,29 +169,16 @@ describe("native two-factor authentication", () => {
       email: "user@example.com",
       type: "email-verification",
     });
-    expect(sentCurrent.status).toBe(200);
-    const currentOtp = otpFromEmail();
-
-    const checkedCurrent = await post(auth, "/email-otp/check-verification-otp", headers, {
-      email: "user@example.com",
-      type: "email-verification",
-      otp: currentOtp,
-    });
-    expect(checkedCurrent.status).toBe(200);
-
+    expect(sentCurrent.status).toBe(400);
+    expect(await sentCurrent.json()).toMatchObject({ code: "EMAIL_PROOF_FLOW_REQUIRED" });
     await provePassword(auth, headers, "local-test-password", "email");
-    const sentNew = await post(auth, "/email-otp/request-email-change", headers, {
-      newEmail: "new@example.com",
-      otp: currentOtp,
-    });
-    expect(sentNew.status).toBe(200);
-    const newEmailOtp = otpFromEmail();
-
-    const changed = await post(auth, "/email-otp/change-email", headers, {
-      newEmail: "new@example.com",
-      otp: newEmailOtp,
-    });
-    expect(changed.status).toBe(200);
+    for (const path of ["/email-otp/request-email-change", "/email-otp/change-email"]) {
+      const response = await post(auth, path, headers, { newEmail: "new@example.com", otp: "000000" });
+      expect(response.status, path).toBe(400);
+      expect(await response.json(), path).toMatchObject({ code: "EMAIL_CHANGE_FLOW_REQUIRED" });
+    }
+    expect(sendEmail.mock.calls.filter(call => (call[0] as { to: string }).to === "new@example.com")).toHaveLength(0);
+    expect(database.prepare('SELECT email FROM "user"').get()).toMatchObject({ email: "user@example.com" });
     await auth.$context;
     database.close();
   });
@@ -264,7 +195,8 @@ describe("native two-factor authentication", () => {
       type: "email-verification",
     });
 
-    expect(response.status).toBe(403);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "EMAIL_PROOF_FLOW_REQUIRED" });
     expect(sendEmail).not.toHaveBeenCalled();
     await auth.$context;
     database.close();
@@ -277,21 +209,26 @@ describe("native two-factor authentication", () => {
     const headers = await signUp(auth);
 
     await provePassword(auth, headers, "local-test-password", "mfa");
-    const enabled = await auth.api.enableTwoFactor({
-      headers,
-      body: { password: "local-test-password" },
-    });
-    const secret = new URL(enabled.totpURI).searchParams.get("secret");
+    const enabled = await post(auth, "/two-factor/enable", headers, {});
+    expect(enabled.status).toBe(200);
+    const enrollment = await enabled.json() as { totpURI: string; enrollmentId: string };
+    expect(enrollment).not.toHaveProperty("backupCodes");
+    const secret = new URL(enrollment.totpURI).searchParams.get("secret");
     expect(secret).toBeTruthy();
     const rawSecret = new TextDecoder().decode(base32.decode(secret!));
 
     const { code } = await auth.api.generateTOTP({ body: { secret: rawSecret } });
-    await auth.api.verifyTOTP({ headers, body: { code } });
+    const completed = await post(auth, "/two-factor/verify-totp", headers, { code, enrollmentId: enrollment.enrollmentId });
+    expect(completed.status).toBe(200);
+    const enrolled = await completed.json() as { backupCodes: string[] };
+    expect(enrolled.backupCodes).toHaveLength(10);
+    const enrolledHeaders = new Headers({ cookie: cookieFromHeaders(completed.headers) });
     expect(
       database.prepare('SELECT twoFactorEnabled FROM "user"').get()
     ).toMatchObject({ twoFactorEnabled: 1 });
+    expect(await auth.api.getSession({ headers })).toBeNull();
 
-    await auth.api.signOut({ headers });
+    await auth.api.signOut({ headers: enrolledHeaders });
     const signIn = await auth.api.signInEmail({
       body: { email: "user@example.com", password: "local-test-password" },
       returnHeaders: true,
@@ -315,9 +252,10 @@ describe("native two-factor authentication", () => {
     });
     const backupHeaders = new Headers({ cookie: cookieFromHeaders(backupSignIn.headers) });
     const firstUse = await post(auth, "/two-factor/verify-backup-code", backupHeaders, {
-      code: enabled.backupCodes[0],
+      code: enrolled.backupCodes[0],
     });
     expect(firstUse.status).toBe(200);
+    expect(await firstUse.json()).toMatchObject({ next: "replace_factor" });
     const retrySignIn = await auth.api.signInEmail({
       body: { email: "user@example.com", password: "local-test-password" },
       returnHeaders: true,
@@ -325,9 +263,124 @@ describe("native two-factor authentication", () => {
     expect(retrySignIn.response.twoFactorRedirect).toBe(true);
     const retryHeaders = new Headers({ cookie: cookieFromHeaders(retrySignIn.headers) });
     const secondUse = await post(auth, "/two-factor/verify-backup-code", retryHeaders, {
-      code: enabled.backupCodes[0],
+      code: enrolled.backupCodes[0],
     });
     expect(secondUse.status).toBe(401);
+    await auth.$context;
+    database.close();
+  });
+
+  it("replaces a lost authenticator after a recovery-code login and revokes every earlier session", async () => {
+    const { auth, database } = authForTest();
+    const { runMigrations } = await getMigrations(auth.options);
+    await runMigrations();
+    const owner = await signUp(auth);
+    await provePassword(auth, owner, "local-test-password", "mfa");
+    const enabled = await post(auth, "/two-factor/enable", owner, {});
+    expect(enabled.status).toBe(200);
+    const lostEnrollment = await enabled.json() as { totpURI: string; enrollmentId: string };
+    const lostSecret = new TextDecoder().decode(
+      base32.decode(new URL(lostEnrollment.totpURI).searchParams.get("secret")!)
+    );
+    const enrolled = await post(auth, "/two-factor/verify-totp", owner, {
+      code: (await auth.api.generateTOTP({ body: { secret: lostSecret } })).code,
+      enrollmentId: lostEnrollment.enrollmentId,
+    });
+    expect(enrolled.status).toBe(200);
+    const firstGroup = (await enrolled.json() as { backupCodes: string[] }).backupCodes;
+    expect(firstGroup).toHaveLength(10);
+
+    // A second device signs in with the authenticator and stays signed in
+    // until the replacement actually succeeds.
+    const otherLogin = await auth.api.signInEmail({
+      body: { email: "user@example.com", password: "local-test-password" },
+      returnHeaders: true,
+    });
+    const otherPending = new Headers({ cookie: cookieFromHeaders(otherLogin.headers) });
+    const otherVerified = await auth.api.verifyTOTP({
+      headers: otherPending,
+      body: { code: (await auth.api.generateTOTP({ body: { secret: lostSecret } })).code },
+      returnHeaders: true,
+    });
+    const otherDevice = new Headers({ cookie: cookieFromHeaders(otherVerified.headers) });
+    const otherSession = (await auth.api.getSession({ headers: otherDevice }))?.session.id;
+    expect(otherSession).toBeTruthy();
+
+    // The owner lost the authenticator and signs in with a recovery code.
+    const recoveryLogin = await auth.api.signInEmail({
+      body: { email: "user@example.com", password: "local-test-password" },
+      returnHeaders: true,
+    });
+    expect(recoveryLogin.response.twoFactorRedirect).toBe(true);
+    const recoveryHeaders = new Headers({ cookie: cookieFromHeaders(recoveryLogin.headers) });
+    const recovered = await post(auth, "/two-factor/verify-backup-code", recoveryHeaders, { code: firstGroup[0] });
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ next: "replace_factor" });
+    const replacing = new Headers({ cookie: cookieFromHeaders(recovered.headers) });
+    const recoverySessionId = (await auth.api.getSession({ headers: replacing }))?.session.id;
+    expect(recoverySessionId).toBeTruthy();
+    // Spending the code only admits the replacement; it revokes nothing yet.
+    expect((await auth.api.getSession({ headers: otherDevice }))?.session.id).toBe(otherSession);
+    // Recovery admission is a personal sudo proof, never a management one.
+    const adminStatus = await auth.handler(new Request("http://localhost:8787/api/v1/auth/security/status?purpose=admin", { headers: replacing }));
+    expect(await adminStatus.json()).toMatchObject({ verified: false });
+
+    // Replace the lost authenticator with a fresh secret on the recovery session.
+    const replacement = await post(auth, "/two-factor/enable", replacing, {});
+    expect(replacement.status).toBe(200);
+    const pending = await replacement.json() as { enrollmentId: string; totpURI: string };
+    expect(pending).not.toHaveProperty("backupCodes");
+    const newSecret = new TextDecoder().decode(base32.decode(new URL(pending.totpURI).searchParams.get("secret")!));
+    expect(newSecret).not.toBe(lostSecret);
+    const replaced = await post(auth, "/two-factor/verify-totp", replacing, {
+      code: (await auth.api.generateTOTP({ body: { secret: newSecret } })).code,
+      enrollmentId: pending.enrollmentId,
+    });
+    expect(replaced.status).toBe(200);
+    const replacedBody = await replaced.json() as { backupCodes: string[]; sessionRotated: boolean };
+    expect(replacedBody.sessionRotated).toBe(true);
+    expect(replacedBody.backupCodes).toHaveLength(10);
+    expect(replacedBody.backupCodes).not.toContain(firstGroup[0]);
+
+    // The replacement revokes every earlier session, including the recovery
+    // session that performed it; only this browser gets an ordinary session.
+    expect(await auth.api.getSession({ headers: otherDevice })).toBeNull();
+    expect(await auth.api.getSession({ headers: replacing })).toBeNull();
+    const current = new Headers({ cookie: cookieFromHeaders(replaced.headers) });
+    const currentSession = await auth.api.getSession({ headers: current });
+    expect(currentSession?.user.email).toBe("user@example.com");
+    expect(currentSession?.session.id).not.toBe(recoverySessionId);
+    const sudo = await auth.handler(new Request("http://localhost:8787/api/v1/auth/security/status?purpose=sudo", { headers: current }));
+    expect(await sudo.json()).toMatchObject({ verified: false });
+
+    // The retired code and the lost secret no longer sign in.
+    const attempt = async (path: "/two-factor/verify-backup-code" | "/two-factor/verify-totp", body: Record<string, unknown>) => {
+      const login = await auth.api.signInEmail({
+        body: { email: "user@example.com", password: "local-test-password" },
+        returnHeaders: true,
+      });
+      const pendingHeaders = new Headers({ cookie: cookieFromHeaders(login.headers) });
+      return post(auth, path, pendingHeaders, body);
+    };
+    expect((await attempt("/two-factor/verify-backup-code", { code: firstGroup[0] })).status).toBe(401);
+    expect((await attempt("/two-factor/verify-totp", { code: (await auth.api.generateTOTP({ body: { secret: lostSecret } })).code })).status).toBe(401);
+
+    // The new secret signs in, and a fresh group of ten codes replaced the old one.
+    const freshLogin = await auth.api.signInEmail({
+      body: { email: "user@example.com", password: "local-test-password" },
+      returnHeaders: true,
+    });
+    const freshVerified = await auth.api.verifyTOTP({
+      headers: new Headers({ cookie: cookieFromHeaders(freshLogin.headers) }),
+      body: { code: (await auth.api.generateTOTP({ body: { secret: newSecret } })).code },
+      returnHeaders: true,
+    });
+    const fresh = new Headers({ cookie: cookieFromHeaders(freshVerified.headers) });
+    const freshSession = await auth.api.getSession({ headers: fresh });
+    expect(freshSession?.user.email).toBe("user@example.com");
+    expect(database.prepare("SELECT count(*) AS count FROM account_recovery_code WHERE userId = ?").get(freshSession!.user.id)).toMatchObject({ count: 10 });
+    // A code from the fresh group is the remaining way in without the device.
+    expect((await attempt("/two-factor/verify-backup-code", { code: replacedBody.backupCodes[0] })).status).toBe(200);
     await auth.$context;
     database.close();
   });
@@ -361,51 +414,14 @@ describe("native two-factor authentication", () => {
     }
   });
 
-  it("expires current-email OTPs and invalidates them after the attempt budget", async () => {
+  it.each(["check-verification-otp", "verify-email"])("retires the old email proof endpoint %s", async path => {
     const { auth, database } = authForTest();
-    const { runMigrations } = await getMigrations(auth.options);
-    await runMigrations();
-    const headers = await signUp(auth);
-    sendEmail.mockClear();
-
-    vi.useFakeTimers();
-    const sentAt = new Date("2026-01-01T00:00:00Z");
-    vi.setSystemTime(sentAt);
-    const sent = await post(auth, "/email-otp/send-verification-otp", headers, {
-      email: "user@example.com",
-      type: "email-verification",
+    const response = await post(auth, "/email-otp/" + path, new Headers(), {
+      email: "user@example.com", type: "email-verification", otp: "000000",
     });
-    expect(sent.status).toBe(200);
-    const otp = otpFromEmail();
-    vi.setSystemTime(new Date(sentAt.getTime() + 300_001));
-    const expired = await post(auth, "/email-otp/check-verification-otp", headers, {
-      email: "user@example.com",
-      type: "email-verification",
-      otp,
-    });
-    expect(expired.status).toBe(400);
-
-    vi.useRealTimers();
-    const resent = await post(auth, "/email-otp/send-verification-otp", headers, {
-      email: "user@example.com",
-      type: "email-verification",
-    });
-    expect(resent.status).toBe(200);
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const wrong = await post(auth, "/email-otp/check-verification-otp", headers, {
-        email: "user@example.com",
-        type: "email-verification",
-        otp: "000000",
-      });
-      expect(wrong.status).toBe(400);
-    }
-    const exhausted = await post(auth, "/email-otp/check-verification-otp", headers, {
-      email: "user@example.com",
-      type: "email-verification",
-      otp: "000000",
-    });
-    expect(exhausted.status).toBe(403);
-    await auth.$context;
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "EMAIL_PROOF_FLOW_REQUIRED" });
+    expect(sendEmail).not.toHaveBeenCalled();
     database.close();
   });
 });

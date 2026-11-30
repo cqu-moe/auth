@@ -1,5 +1,4 @@
 import type { Hono } from "hono";
-import { plannedSecurityModelOperations } from "./openapi/security-model";
 
 export interface HttpOperation {
   method: string;
@@ -22,19 +21,6 @@ export function listHttpOperations(
     seen.add(key);
     return true;
   });
-}
-
-/**
- * Operations the published OpenAPI contract must cover: every runtime
- * operation plus specification operations whose route is still reserved.
- * Reserved operations are documented but have no handler, so they never
- * enter `allowedMethods` or the runtime 404/405 fallback.
- */
-export function documentedHttpOperations(
-  app: Hono<any, any, any>,
-  authEndpoints: readonly HttpOperation[] = []
-): HttpOperation[] {
-  return [...listHttpOperations(app, authEndpoints), ...plannedSecurityModelOperations()];
 }
 
 function pathMatches(template: string, pathname: string): boolean {

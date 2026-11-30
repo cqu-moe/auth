@@ -36,6 +36,11 @@ export function accountPassword(env: Env, request: Request, revoke: RevokeGrants
         code: "PASSKEY_AUTH_REQUIRED",
         message: "请使用已有 Passkey 设置首个密码",
       });
+    // Older API clients may also send the current password. Honour that assertion.
+    if (ctx.body?.currentPassword !== undefined && (!account?.password ||
+        !await ctx.context.password.verify({ hash: account.password, password: ctx.body.currentPassword }))) {
+      throw new APIError("BAD_REQUEST", { code: "INVALID_PASSWORD", message: "当前密码不正确" });
+    }
     const writes = [
       db
         .prepare(

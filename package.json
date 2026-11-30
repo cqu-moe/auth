@@ -38,6 +38,7 @@
   },
   "homepage": "https://github.com/cqu-moe/auth#readme",
   "dependencies": {
+    "@better-auth/core": "1.7.29",
     "@better-auth/oauth-provider": "1.7.29",
     "@better-auth/passkey": "1.7.29",
     "@cloudflare/containers": "^0.3.7",
@@ -45,15 +46,16 @@
     "@simplewebauthn/server": "13.3.3",
     "better-auth": "1.7.29",
     "better-auth-cloudflare": "0.3.1",
+    "bowser": "2.12.1",
     "drizzle-orm": "^0.45.2",
     "hono": "^4.12.22",
     "postal-mime": "^2.7.4",
     "posthog-node": "^5.52.4",
     "resend": "^6.12.3",
-    "@better-auth/core": "1.7.29",
     "zod": "4.6.5"
   },
   "devDependencies": {
+    "@better-auth/utils": "0.5.1",
     "@cloudflare/vitest-pool-workers": "^0.16.9",
     "@cloudflare/workers-types": "^4.20260523.1",
     "@e2e-dev/web": "0.15.0",
@@ -63,17 +65,16 @@
     "@types/node": "^25.9.1",
     "drizzle-kit": "^0.31.10",
     "e2e": "0.21.0",
+    "jose": "6.2.3",
     "jsdom": "28.1.0",
     "miniflare": "4.20260521.0",
     "oauth4webapi": "^3.8.8",
     "openapi-typescript": "7.13.0",
+    "playwright-core": "1.64.0",
     "tsx": "4.23.13",
     "typescript": "^6.0.3",
     "vitest": "^4.1.7",
-    "wrangler": "^4.94.0",
-    "@better-auth/utils": "0.5.1",
-    "jose": "6.2.3",
-    "playwright-core": "1.64.0"
+    "wrangler": "^4.94.0"
   },
   "packageManager": "pnpm@11.19.0"
 }

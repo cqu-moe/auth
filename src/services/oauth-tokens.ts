@@ -59,6 +59,12 @@ async function hashStoredToken(token: string): Promise<string> {
   return base64Url.encode(new Uint8Array(digest), { padding: false });
 }
 
+// The provider can still exchange an outstanding authorization code after the original session has ended.
+export function deletePendingOAuthCodes(db: D1Database, userId: string) {
+  return db.prepare(`DELETE FROM verification WHERE CASE WHEN json_valid(value) THEN
+    json_extract(value,'$.type')='authorization_code' AND json_extract(value,'$.userId')=? ELSE 0 END`).bind(userId);
+}
+
 // Ban cascade: better-auth banUser only deletes session rows, while OAuth
 // access/refresh tokens survive and keep minting Bearer tokens via the
 // refresh grant. Mirror the client-deletion cascade at user level.

@@ -8,6 +8,8 @@ import { MailCheck } from "lucide-react";
 import { ActionButton, Alert, AlertDescription, AlertTitle, Button, Input, Label } from "@cqu-moe/ui";
 import PassportStep from "../components/PassportStep";
 import { authClient } from "../lib/auth-client";
+import { getAuthEntry } from "../lib/api/auth-entry";
+import { requestPasskeyRecovery } from "../lib/security-request";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 
@@ -29,7 +31,9 @@ type AuthError = { code?: string; message?: string; status?: number; retryAfter?
 export default function Recover() {
   const location = useLocation();
   const [params] = useSearchParams();
-  if (params.get("method")==="passkey" || location.state?.passkeyRecovery) return <PasskeyRecovery initialEmail={location.state?.email} />;
+  if (params.get("method") === "passkey" || location.state?.passkeyRecovery) {
+    return <PasskeyRecovery initialEmail={location.state?.email} />;
+  }
   return <PasswordRecovery />;
 }
 
@@ -85,8 +89,14 @@ function PasswordRecovery() {
     setLoading(true);
     let verificationToken: string | null = null;
     try {
+      const entry = sent ? null : await getAuthEntry(email);
       verificationToken = await verification.getToken();
       if (!verificationToken) return;
+      if (entry?.methods?.includes("passkey") && !entry.methods.includes("password")) {
+        const result = await requestPasskeyRecovery(email, verificationToken);
+        navigate(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(result.data.flowId), postLoginRedirect), { replace: true });
+        return;
+      }
       const { error } = await authClient.requestPasswordReset({
         email,
         redirectTo: withRedirectParam("/recover", postLoginRedirect),
@@ -328,7 +338,7 @@ function PasswordRecovery() {
   }
 
   return (
-    <PassportStep title="找回账号" description="输入已验证的登录邮箱，我们将发送重置密码链接。">
+    <PassportStep title="找回账号" description="输入登录邮箱，找回你的账号。">
       {searchParams.get("error") === "INVALID_TOKEN" && <Alert variant="destructive" className="mb-4">
         <AlertTitle>链接无效</AlertTitle>
         <AlertDescription>重置链接已失效，请重新申请。</AlertDescription>
@@ -377,7 +387,7 @@ function PasswordRecovery() {
           className="w-full"
           state={loading ? "loading" : error || emailError || verification.status === "error" ? "error" : "idle"}
           labels={{
-            idle: "发送重置链接",
+            idle: "发送找回邮件",
             loading: verification.waiting ? "正在完成安全验证…" : "发送中…",
             success: "已发送",
             error: "重试发送",

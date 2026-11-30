@@ -172,3 +172,64 @@ it("email and one code grant only registration of a replacement key on the reque
   expect((await success.json<{ backupCodes: string[] }>()).backupCodes).toHaveLength(10);
   expect(await (await owner.call("get-session")).json()).toMatchObject({ user: { id: user.id } });
 });
+
+it("binds registration proofs to one application and keeps the link after five wrong codes", async () => {
+  const { browser, emailToken, mail } = await setup();
+  const email = "flow-proof@example.test";
+  await env.DATABASE.prepare("INSERT OR REPLACE INTO entitlement_config(key,value) VALUES('invitation_required','0')").run();
+  const original = browser();
+  const other = browser();
+  const application = await original.call("registration/requests", { email });
+  const { data: { flowId, expiresAt } } = await application.json<{ data: { flowId: string; expiresAt: string } }>();
+  expect(Date.parse(expiresAt) - Date.now()).toBeGreaterThan(1790_000);
+  expect(Date.parse(expiresAt) - Date.now()).toBeLessThanOrEqual(1800_000);
+  const token = emailToken(email);
+  const code = mail.findLast(m => [m.to].flat().includes(email))?.text?.match(/验证码 ([A-Z0-9]{8})/)?.[1];
+  if (!code) throw new Error("Missing registration code");
+  expect((await other.call("email-proofs/confirm", { token })).status).toBe(403);
+  expect((await other.call("email-proofs/confirm", { flowId, code })).status).toBe(400);
+  for (let i = 0; i < 5; i++) {
+    expect((await original.call("email-proofs/confirm", { flowId, code: code === "00000000" ? "11111111" : "00000000" })).status).toBe(400);
+  }
+  expect((await original.call("email-proofs/confirm", { flowId, code })).status).toBe(400);
+  expect((await original.call("email-proofs/confirm", { token })).status).toBe(200);
+  const verified = await (await original.call("flows/" + flowId)).json<{ data: { expiresAt: string } }>();
+  expect(Date.parse(verified.data.expiresAt) - Date.now()).toBeGreaterThan(86_390_000);
+  expect(Date.parse(verified.data.expiresAt) - Date.now()).toBeLessThanOrEqual(86_400_000);
+  await env.DATABASE.prepare("UPDATE account_flow SET expiresAt=0 WHERE id=?").bind(flowId).run();
+  expect((await original.call("sign-up/email", { flowId, email, password: "qualified-registration-phrase", name: "User" })).status).toBe(400);
+  expect(await env.DATABASE.prepare("SELECT id FROM user WHERE email=?").bind(email).first()).toBeNull();
+});
+
+it("commits one credential, one session and the invitation once across two verified registration browsers", async () => {
+  const { browser, emailToken } = await setup();
+  const email = "race-register@example.test";
+  const password = "qualified-registration-phrase";
+  await env.DATABASE.prepare("INSERT INTO registration_invitation(code,created_by,expires_at) VALUES('ABCDEFGH','fixture','2099-01-01')").run();
+  const start = async () => {
+    const owner = browser();
+    const response = await owner.call("registration/requests", { email, invitationCode: "ABCDEFGH" });
+    const { data: { flowId } } = await response.json<{ data: { flowId: string } }>();
+    expect((await owner.call("email-proofs/confirm", { token: emailToken(email) })).status).toBe(200);
+    return { owner, flowId };
+  };
+  const first = await start();
+  await env.DATABASE.prepare("UPDATE account_email_cooldown SET resendAt=0 WHERE recipient=?").bind(email).run();
+  const second = await start();
+  const options = await second.owner.call("passkey/generate-register-options?flowId=" + second.flowId);
+  const { challenge } = await options.json<{ challenge: string }>();
+  const key = await authenticator();
+  const credential = await key.register(challenge);
+  const results = await Promise.all([
+    first.owner.call("sign-up/email", { flowId: first.flowId, email, password, name: "Owner" }),
+    second.owner.call("passkey/verify-registration", { flowId: second.flowId, response: credential }),
+  ]);
+  expect(results.filter(response => response.ok)).toHaveLength(1);
+  const sessions = [];
+  for (const { owner } of [first, second]) sessions.push(await (await owner.call("get-session")).json());
+  expect(sessions.filter(Boolean)).toHaveLength(1);
+  const { id } = await env.DATABASE.prepare("SELECT id FROM user WHERE email=?").bind(email).first<{id: string}>() ?? {};
+  expect(await env.DATABASE.prepare("SELECT used_by_user_id FROM registration_invitation WHERE code='ABCDEFGH'").first("used_by_user_id")).toBe(id);
+  expect(await env.DATABASE.prepare("SELECT (SELECT count(*) FROM passkey WHERE userId=?) + (SELECT count(*) FROM account WHERE userId=?) AS n").bind(id,id).first("n")).toBe(1);
+  expect(await env.DATABASE.prepare("SELECT count(*) AS n FROM session WHERE userId=?").bind(id).first("n")).toBe(1);
+});

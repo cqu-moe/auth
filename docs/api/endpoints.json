@@ -772,6 +772,13 @@
   {
     "host": "auth.cqu.moe",
     "method": "POST",
+    "path": "/api/v1/auth/flows/{flowId}/complete-login",
+    "operationId": "post_api_v1_auth_flows_flowId_complete_login",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
     "path": "/api/v1/auth/flows/{flowId}/resend",
     "operationId": "post_api_v1_auth_flows_flowId_resend",
     "kind": "canonical"
@@ -1082,6 +1089,13 @@
     "method": "POST",
     "path": "/api/v1/auth/refresh-token",
     "operationId": "post_api_v1_auth_refresh_token",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/registration/requests",
+    "operationId": "post_api_v1_auth_registration_requests",
     "kind": "canonical"
   },
   {

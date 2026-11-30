@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../app";
-import { documentedHttpOperations, listHttpOperations } from "../operations";
+import { listHttpOperations } from "../operations";
 import { buildOpenApiDocument } from "./document";
 import { createHttpFixture } from "../../test-utils/http";
 import {
@@ -29,6 +29,7 @@ function schemaAccepts(
   if (schema.nullable && value === null) return true;
   if (schema.const !== undefined && value !== schema.const) return false;
   if (schema.enum && !schema.enum.includes(value)) return false;
+  if (schema.allOf && !schema.allOf.every((part: Record<string, any>) => schemaAccepts(part, value, components))) return false;
   if (schema.oneOf) {
     return schema.oneOf.filter((entry: Record<string, any>) =>
       schemaAccepts(entry, value, components)
@@ -199,7 +200,7 @@ describe("complete API document", () => {
       expect(Object.keys(paths["/api/v1/auth/get-session"])).toEqual(["get"]);
       expect(paths["/api/v1/auth/get-session"].get.responses["200"].content["application/json"].schema.properties)
         .toHaveProperty("caps");
-      expect(paths["/api/v1/auth/sign-up/email"].post.requestBody.content["application/json"].schema.properties.code)
+      expect(paths["/api/v1/auth/sign-up/email"].post.requestBody.content["application/json"].schema.properties.invitationCode)
         .toMatchObject({ type: "string", pattern: "^[A-Z0-9]{8}$" });
       for (const [suffix] of Object.entries(TURNSTILE_ACTIONS)) {
         const operation = paths[`/api/v1/auth${suffix.replace(/:(\w+)/g, "{$1}")}`].post;
@@ -210,6 +211,13 @@ describe("complete API document", () => {
           description: "Cloudflare Turnstile token for this action",
           schema: { type: "string", minLength: 1, maxLength: 2048 },
         });
+        if (operation.responses["403"].content["application/problem+json"]) {
+          for (const [status, code] of [[403, "TURNSTILE_REQUIRED"], [403, "TURNSTILE_FAILED"], [503, "TURNSTILE_UNAVAILABLE"]] as const) {
+            const schema = operation.responses[String(status)].content["application/problem+json"].schema;
+            expect(schemaAccepts(schema, { type: "about:blank", title: "Error", detail: "verification", status, code, message: "verification" }, body.components.schemas), suffix).toBe(true);
+          }
+          continue;
+        }
         const forbiddenSchema = operation.responses["403"].content["application/json"].schema;
         // Security-model contracts may add their own policy codes to the same
         // 403; the Turnstile branch must always remain one of the alternatives.
@@ -278,25 +286,13 @@ describe("complete API document", () => {
         Object.keys(item as Record<string, unknown>)
           .map((method) => `${method.toUpperCase()} ${path}`)
       ).sort();
-      const runtime = documentedHttpOperations(createApp()).map(({ method, path }) =>
+      const runtime = listHttpOperations(createApp()).map(({ method, path }) =>
         `${method} ${path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`
       ).sort();
       expect(documented).toEqual(runtime);
-      // Reserved specification operations are documented but have no handler.
-      const live = new Set(listHttpOperations(createApp()).map(({ method, path }) =>
-        `${method} ${path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`));
-      const reserved = documented.filter((key) => !live.has(key));
-      expect(reserved).toEqual([
-        "POST /api/v1/auth/flows/{flowId}/complete-login",
-        "POST /api/v1/auth/passkey-recovery/authorize",
-        "POST /api/v1/auth/passkey-recovery/requests",
-        "POST /api/v1/auth/registration/requests",
-      ]);
-      for (const key of reserved) {
-        const [method, path] = key.split(" ") as [string, string];
-        expect(paths[path][method.toLowerCase()]["x-planned"], key).toBe(true);
-        expect(paths[path][method.toLowerCase()].security, key).toEqual([]);
-      }
+      expect(JSON.stringify(body)).not.toContain("x-planned");
+      expect(documented).toContain("POST /api/v1/auth/flows/{flowId}/complete-login");
+      expect(documented).toContain("POST /api/v1/auth/registration/requests");
     } finally {
       await fixture.close();
     }

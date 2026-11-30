@@ -3,7 +3,7 @@ import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { base32 } from '@better-auth/utils/base32';
 import { createOTP } from '@better-auth/utils/otp';
-import { enrollTotp, protectArtifacts, signIn } from './auth-fixture';
+import { enrollTotp, protectArtifacts, signIn, unlockPersonalSudo } from './auth-fixture';
 import { identity, newMember, readAfterRateLimit, sessionAfterRateLimit, request, responseFor, restore, saveCookies, setRole, surface, userRow } from './admin-fixture';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
 import { passkeyAdministrator, registerPasskey } from './recovery-fixture';
@@ -30,8 +30,11 @@ test('manual recovery invalidates actual old factors and interactive credentials
     await screen.getByRole('button', '使用 Passkey 验证').click();
   });
   const member = await newMember(fixture);
+  // The first key is the account's first strong factor: it rotates the
+  // session, ends sudo and delivers the first recovery-code group. The TOTP
+  // bound afterwards is a backup factor and keeps that session and group.
   await registerPasskey(fixture, member.account, '恢复前用户密钥');
-  await enrollTotp(fixture, member.account, { rejectWrong: false });
+  await enrollTotp(fixture, member.account, { rejectWrong: false, firstFactor: false });
   // Promote before minting any of the member's sessions or grants: a role
   // change revokes them, and this journey must prove recovery revokes them.
   await restore(fixture, admin.cookies);
@@ -152,14 +155,12 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await expect(browser).toHaveURL(/login/);
 
   const account = credentials.user('recovered');
-  await screen.getByRole('button', '更换邮箱', { exact: true }).click();
-  await selectEmail(screen, account.username);
-  await browser.locator('#password').fill(account.password);
-  await screen.getByRole('button', '登录', { exact: true }).click();
+  await signIn(fixture, account);
   await expect(browser).toHaveURL(/\/settings$/);
   const fresh = await identity();
   expect({ id: fresh.user.id, name: fresh.user.name, role: fresh.user.role, mfa: fresh.user.twoFactorEnabled }).toEqual({ id: member.user.id, name: 'Synthetic member', role: 'admin', mfa: false });
   expect((await sessionAfterRateLimit()).body.caps.feed.access).toBe(true);
+  await unlockPersonalSudo(fixture, account, '/settings/security/two-factor');
   expect((await request('/api/v1/auth/passkey/list-user-passkeys')).body).toEqual([]);
   const weakAdmin = await request('/api/v1/admin/users');
   expect({ status: weakAdmin.status, code: weakAdmin.body.code }).toEqual({ status: 403, code: 'STRONG_AUTH_REQUIRED' });

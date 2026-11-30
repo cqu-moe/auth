@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuth } from "./auth";
-import { createTestAuth, TEST_AUTH_ORIGIN } from "./test-utils/auth";
+import { createHistoricalAccount, createTestAuth, TEST_AUTH_ORIGIN } from "./test-utils/auth";
 
 describe("Auth email sender configuration", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -11,7 +11,7 @@ describe("Auth email sender configuration", () => {
     { name: "whitespace fallback", configured: " \t\n ", expected: "CQU Auth <noreply@auth.cqu.moe>" },
     { name: "trusted override", configured: "受信任部署 <noreply@auth.cqu.moe>", expected: "受信任部署 <noreply@auth.cqu.moe>" },
     { name: "trimmed sender", configured: " 受信任部署 <noreply@auth.cqu.moe> \n", expected: "受信任部署 <noreply@auth.cqu.moe>" },
-  ])("uses $name for verification OTP and password reset email", async ({ configured, expected }) => {
+  ])("uses $name for registration proof and password reset mail", async ({ configured, expected }) => {
     const messages: { from: string; to: string; subject: string; authorization: string }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
       if (input !== "https://api.resend.com/emails" || init.method !== "POST") {
@@ -35,19 +35,18 @@ describe("Auth email sender configuration", () => {
       }),
     );
     try {
-      const signup = await post("/sign-up/email", {
-        email: "sender-test@example.com", password: "password123", name: "Sender Test",
-      });
+      fixture.database.prepare("INSERT OR REPLACE INTO entitlement_config(key,value) VALUES ('invitation_required','0')").run();
+      const signup = await post("/registration/requests", { email: "sender-test@example.com" });
       expect(signup.status).toBe(200);
-      // Reset links only go to the account's currently verified mailbox.
-      fixture.database.exec("UPDATE user SET emailVerified = 1 WHERE email = 'sender-test@example.com'");
+      await createHistoricalAccount(auth, { email: "sender-test@example.com", password: "synthetic-password-test", name: "Sender Test", emailVerified: false });
+      fixture.database.exec("UPDATE user SET emailVerified=1 WHERE email='sender-test@example.com'");
       const reset = await post("/request-password-reset", { email: "sender-test@example.com" });
       expect(reset.status).toBe(200);
       expect(messages).toEqual([
         {
           from: expected,
           to: "sender-test@example.com",
-          subject: "验证你的邮箱 - CQU Auth",
+          subject: "确认注册邮箱",
           authorization: "Bearer re_test_placeholder",
         },
         {
@@ -82,17 +81,8 @@ describe("Auth email sender configuration", () => {
     const fixture = createTestAuth();
     const auth = createAuth(fixture.env, new Request(TEST_AUTH_ORIGIN));
     try {
-      const signup = await auth.handler(new Request(`${TEST_AUTH_ORIGIN}/api/v1/auth/sign-up/email`, {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: TEST_AUTH_ORIGIN },
-        body: JSON.stringify({
-          email: "resend-failure@example.com",
-          password: "password123",
-          name: "Resend Failure",
-        }),
-      }));
-      expect(signup.status).toBe(200);
-      fixture.database.exec("UPDATE user SET emailVerified = 1 WHERE email = 'resend-failure@example.com'");
+      await createHistoricalAccount(auth, { email: "resend-failure@example.com", password: "synthetic-password-test", name: "Resend Failure", emailVerified: false });
+      fixture.database.exec("UPDATE user SET emailVerified=1 WHERE email='resend-failure@example.com'");
 
       const reset = await auth.handler(new Request(`${TEST_AUTH_ORIGIN}/api/v1/auth/request-password-reset`, {
         method: "POST",

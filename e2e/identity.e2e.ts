@@ -28,27 +28,40 @@ test('register, verify, persist, sign out and sign in with slow Turnstile comple
   await expect(browser).toHaveURL(/\/login(?:\?|$)/);
   await app.open('/register?redirect=%2Fsettings%2Fsecurity');
   if (process.env.AUTH_E2E_BREAK_ASSERTION === '1') {
-    await expect(screen.getByRole('heading', '创建账号', { exact: true })).toHaveText('故意错误的注册成功页面');
+    await expect(screen.getByRole('heading', '注册或登录', { exact: true })).toHaveText('故意错误的注册成功页面');
   }
   await selectEmail(screen, account.username);
-  await screen.getByLabel('昵称').fill('Synthetic User');
-  await browser.locator('#password').fill(account.password);
-  await browser.locator('#confirmPassword').fill(account.password);
-  await screen.getByLabel('邀请码').fill('ABCDEFGH');
-  const signup = browser.waitForResponse(/\/api\/v1\/auth\/sign-up\/email$/);
-  await screen.getByRole('button', '注册', { exact: true }).click();
-  await expect(screen.getByRole('button', '正在完成安全验证…', { exact: true })).toBeVisible();
-  await expect(browser).toHaveURL(/\/login(?:\?|$)/);
-  expect((await signup).status).toBe(200);
-  await expect(browser).toHaveURL(/verify-email/);
-  await expect(browser).toHaveURL(/redirect=/);
-  expect(await browser.evaluate(async () => (await fetch('/api/v1/cqu/binding')).status)).toBe(401);
-  await browser.locator('#email-verification-otp').fill(secrets.get('wrongOtp'));
-  await screen.getByRole('button', '验证并继续').click();
-  await expect(browser.locator('#email-verification-error')).toBeVisible();
-  await expect(browser).toHaveURL(/verify-email/);
-  // While session refreshes overlap, verification must hand off to settings once.
   const page = surfaceOf(authWebEngine)!.page();
+  await screen.getByLabel('邀请码').fill('ABCDEFGH');
+  const requested = browser.waitForResponse(/\/api\/v1\/auth\/registration\/requests$/);
+  await page.locator('form button[type="submit"]').click();
+  await expect(screen.getByRole('button', '正在完成安全验证…', { exact: true })).toBeVisible();
+  expect((await requested).status).toBe(200);
+  expect(await browser.evaluate(async () => (await fetch('/api/v1/cqu/binding')).status)).toBe(401);
+  const mailUrl = new URL('/mail', process.env.AUTH_E2E_CONTROL);
+  mailUrl.searchParams.set('email', account.username);
+  const { proofUrl } = await (await fetch(mailUrl)).json() as { proofUrl: string };
+  if (new URL(proofUrl).origin !== process.env.AUTH_E2E_URL) throw new Error('Expected local verification email');
+  const phoneContext = await page.context().browser()!.newContext({viewport: {width:390, height:844}});
+  try {
+    await phoneContext.route('**/*', route => new URL(route.request().url()).origin === new URL(proofUrl).origin ? route.continue() : route.abort());
+    const phone = await phoneContext.newPage();
+    await phone.goto(proofUrl);
+    await phone.getByText('请将邮件里的 8 位验证码填回发起注册的页面。').waitFor();
+    expect(await phone.getByRole('button', {name: '确认', exact:true}).count()).toBe(0);
+    expect(await (await phone.request.get(process.env.AUTH_E2E_URL + '/api/v1/auth/get-session')).json()).toBeNull();
+  } finally { await phoneContext.close(); }
+  const input = screen.getByLabel('验证码', { exact: true });
+  await input.fill(secrets.get('wrongOtp'));
+  const rejected = browser.waitForResponse(/\/email-proofs\/confirm$/);
+  await page.locator('form button[type="submit"]').click();
+  expect((await rejected).status).toBe(400);
+  await input.fill(secrets.get('otp'));
+  const confirmed = browser.waitForResponse(/\/email-proofs\/confirm$/);
+  await page.locator('form button[type="submit"]').click();
+  expect((await confirmed).status).toBe(200);
+  expect(await browser.evaluate(async () => (await fetch('/api/v1/auth/get-session')).json())).toBeNull();
+  // Overlapping session reads must lead to one navigation after the credential is committed.
   const destinations: string[] = [];
   const recordNavigation = (frame: ReturnType<typeof page.mainFrame>) => {
     if (frame === page.mainFrame()) destinations.push(new URL(frame.url()).pathname);
@@ -60,13 +73,14 @@ test('register, verify, persist, sign out and sign in with slow Turnstile comple
   });
   page.on('framenavigated', recordNavigation);
   try {
-    await browser.locator('#email-verification-otp').fill(secrets.get('otp'));
-    await screen.getByRole('button', '验证并继续').click();
-    await expect(browser).toHaveURL(/login/);
-    await selectEmail(screen, account.username);
+    await screen.getByLabel('昵称').fill('Synthetic User');
     await browser.locator('#password').fill(account.password);
-    await screen.getByRole('button', '登录', { exact: true }).click();
-    await expect(screen.getByRole('heading', '安全', { exact: true })).toBeVisible();
+    await browser.locator('#confirmPassword').fill(account.password);
+    const signup = browser.waitForResponse(/\/sign-up\/email$/);
+    await page.locator('form button[type="submit"]').click();
+    expect((await signup).status).toBe(200);
+    await expect(browser).toHaveURL(/\/settings\/security$/);
+    await expect(screen.getByRole('button', '验证身份', { exact:true })).toBeVisible();
     expect(destinations.filter(path => path === '/settings/security')).toHaveLength(1);
   } finally {
     page.off('framenavigated', recordNavigation);
@@ -141,40 +155,34 @@ test('register, verify, persist, sign out and sign in with slow Turnstile comple
     await page.unroute(slowSession);
   }
 });
-test('registration policy rejects missing, invalid, expired and used invitations; optional mode creates an unverified account', async ({ app, screen, browser }) => {
+test('registration policy checks invitations before email and leaves incomplete registrations unclaimed', async ({ app, screen, browser }) => {
   await app.open('/register');
+  const page = surfaceOf(authWebEngine)!.page();
   await selectEmail(screen, 'policy@example.test');
-  await screen.getByLabel('昵称').fill('Policy User');
-  await browser.locator('#password').fill(credentials.user('journey').password);
-  await browser.locator('#confirmPassword').fill(credentials.user('journey').password);
-  await screen.getByRole('button', '注册', { exact: true }).click();
-  await expect(browser.locator('#invitation-code-error')).toHaveText('请输入邀请码');
-  for (const [code, message] of [['ZZZZZZZZ', '邀请码无效'], ['JKLMNPQR', '邀请码已过期'], ['STUVWXYZ', '邀请码已使用']]) {
+  const submit = page.locator('form button[type="submit"]');
+  await submit.click();
+  await expect(screen.getByLabel('邀请码')).toBeVisible();
+  for (const code of ['ZZZZZZZZ', 'JKLMNPQR', 'STUVWXYZ']) {
     await screen.getByLabel('邀请码').fill(code);
-    await browser.locator('button[type="submit"]').click();
-    await expect(screen.getByText(message, { exact: true })).toBeVisible();
+    const rejected = browser.waitForResponse(/\/registration\/requests$/);
+    await submit.click();
+    expect((await rejected).status).toBe(409);
     expect(await browser.evaluate(async () => (await fetch('/api/v1/cqu/binding')).status)).toBe(401);
   }
-  const response = await fetch(`${process.env.AUTH_E2E_CONTROL}/registration`, {
-    method: 'POST', body: JSON.stringify({ required: false }),
+  const policy = (required: boolean) => fetch(process.env.AUTH_E2E_CONTROL + '/registration', {
+    method: 'POST', body: JSON.stringify({ required }),
   });
-  expect(response.status).toBe(204);
+  expect((await policy(false)).status).toBe(204);
   try {
     await app.open('/register');
     await selectEmail(screen, 'optional@example.test');
-    await screen.getByLabel('昵称').fill('Optional User');
-    await browser.locator('#password').fill(credentials.user('journey').password);
-    await browser.locator('#confirmPassword').fill(credentials.user('journey').password);
-    await screen.getByRole('button', '注册', { exact: true }).click();
-    await expect(browser).toHaveURL(/verify-email/);
+    const requested = browser.waitForResponse(/\/registration\/requests$/);
+    await submit.click();
+    expect((await requested).status).toBe(200);
     expect(await browser.evaluate(async () => (await fetch('/api/v1/auth/get-session')).json())).toBeNull();
-    await app.open('/settings');
-    await expect(browser).toHaveURL(/login/);
-    await selectEmail(screen, 'optional@example.test');
-    await expect(screen.getByLabel('昵称')).toHaveCount(0);
-    expect(await browser.evaluate(async () => (await fetch('/api/v1/cqu/binding')).status)).toBe(401);
-  } finally {
-    const reset = await fetch(`${process.env.AUTH_E2E_CONTROL}/registration`, { method: 'POST', body: JSON.stringify({ required: true }) });
-    expect(reset.status).toBe(204);
-  }
+    const entry = await page.request.post(process.env.AUTH_E2E_URL + '/api/v1/auth/entry', {
+      data: {email: 'optional@example.test'},
+    });
+    expect((await entry.json()).data.next).toBe('register');
+  } finally { expect((await policy(true)).status).toBe(204); }
 });

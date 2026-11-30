@@ -1,3 +1,4 @@
+import { deletePendingOAuthCodes } from "./oauth-tokens";
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint } from "better-auth/api";
 import { base64 } from "@better-auth/utils/base64";
@@ -156,6 +157,7 @@ export async function recoverPasskeyCeremony(
         "DELETE FROM oauthAccessToken WHERE userId=? OR refreshId IN (SELECT id FROM oauthRefreshToken WHERE userId=?)",
       )
       .bind(userId, userId),
+    deletePendingOAuthCodes(db, userId),
     db.prepare("DELETE FROM oauthRefreshToken WHERE userId=?").bind(userId),
     db.prepare("DELETE FROM session WHERE userId=?").bind(userId),
     db.prepare("DELETE FROM verification WHERE authUserId=? OR value=?").bind(userId, userId),

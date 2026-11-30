@@ -1,16 +1,12 @@
-import type { HttpOperation } from "../operations";
-
-
-
 /**
  * Central account security contract (issue #123).
  *
  * Each entry describes one HTTP operation as the specification's endpoint
  * table defines it. `document.ts` writes these into the base OpenAPI document,
  * and `auth.ts` prefers them over the Better Auth plugin-generated schemas
- * during the merge. New business operations wrap success in `{data}`; Better
- * Auth native operations keep their client-readable response. Both report
- * failures as Better Auth `APIError` bodies (`{code, message}`) with stable codes.
+ * during the merge. New business operations wrap success in `{data}` and
+ * report failures as RFC 9457 Problem Details with a stable `code`; Better Auth
+ * native operations keep their client-readable success and `APIError` bodies.
  */
 export interface SecurityModelOperation {
   method: "GET" | "POST" | "DELETE";
@@ -28,8 +24,6 @@ export interface SecurityModelOperation {
   headers?: Record<string, Record<string, unknown>>;
   /** Vendor extension: the runtime gate in front of this operation. */
   auth: "public" | "browser-flow-proof" | "session" | "session+sudo" | "session+passkey-sudo";
-  /** The specification reserves this operation but its runtime route has not landed. */
-  planned?: boolean;
   /** Better Auth native endpoint (not a custom plugin route). */
   native?: boolean;
 }
@@ -67,6 +61,14 @@ const nativeAuthError = (code: string) => ({
   properties: { code: { type: "string", const: code }, message: { type: "string" } },
 });
 
+export function securityModelProblemSchema(codes: string[]) {
+  return object({
+    type: { type: "string", const: "about:blank" },
+    title: { type: "string" }, status: { type: "integer" }, detail: { type: "string" },
+    code: { type: "string", enum: [...new Set(codes)] }, message: { type: "string" },
+  });
+}
+
 function dataOperation(
   input: Omit<SecurityModelOperation, "success"> & { data: Schema }
 ): SecurityModelOperation {
@@ -85,6 +87,13 @@ const flowState = object({
   purpose: { type: "string", enum: [...flowPurpose] },
   stage: { type: "string", enum: [...flowStages] },
   expiresAt: isoDateTime,
+  // Registration only: lets the original browser restore its registration page.
+  email: { type: "string", format: "email" },
+  // Registration awaiting_email only: another application may own the shared
+  // mailbox cooldown, in which case this application has no live mail yet.
+  emailSent: { type: "boolean" },
+  // change_email only: the target whose ownership still has to be proven.
+  targetEmail: { type: "string", format: "email" },
   resendAt: isoDateTime,
 }, ["flowId", "purpose", "stage", "expiresAt"]);
 
@@ -117,7 +126,7 @@ const browserFlowErrors = {
 };
 
 const sudoErrors = {
-  "401": ["SESSION_REQUIRED"],
+  "401": ["UNAUTHORIZED", "SESSION_REQUIRED"],
   "403": ["SUDO_REQUIRED"],
   "409": ["LAST_STRONG_FACTOR", "CONFIRM_PASSWORD_ONLY"],
 };
@@ -127,6 +136,13 @@ const sessionUser = object({
   token: { type: ["string", "null"] },
   user: { $ref: "#/components/schemas/AuthUser" },
 }, ["redirect", "token", "user"]);
+const legacyMailboxStep = object({
+  ...flowState.properties, emailVerificationRequired: { type: "boolean", const: true },
+}, [...flowState.required, "emailVerificationRequired"]);
+const factorLogin = object({
+  user: { $ref: "#/components/schemas/AuthUser" }, token: { type: "string" },
+  backupCodes: writeOnlyCodes,
+}, ["user", "token"]);
 const sessionWithUser = object({
   session: { $ref: "#/components/schemas/AuthSession" },
   user: { $ref: "#/components/schemas/AuthUser" },
@@ -158,7 +174,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     errors: { "400": ["INVALID_EMAIL"] },
   }),
   dataOperation({
-    method: "POST", path: "/api/v1/auth/registration/requests", auth: "public", planned: true,
+    method: "POST", path: "/api/v1/auth/registration/requests", auth: "public",
     summary: "Create a registration application bound to the requesting browser",
     request: object({
       email: { type: "string", format: "email" },
@@ -186,12 +202,14 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     errors: browserFlowErrors,
   }),
   dataOperation({
-    method: "POST", path: "/api/v1/auth/flows/{flowId}/complete-login", auth: "browser-flow-proof", planned: true,
+    method: "POST", path: "/api/v1/auth/flows/{flowId}/complete-login", auth: "browser-flow-proof",
     summary: "Complete a legacy login after the registered mailbox has been verified",
     data: object({
       status: { type: "boolean" },
-      next: { type: "string", enum: ["session", "password_reset_required"] },
-    }),
+      next: { type: "string", enum: ["session", "password_reset_required", "replace_factor"] },
+      reason: { type: "string", enum: ["short", "exposed"] }, retryAfter: { type: "integer" },
+      backupCodes: writeOnlyCodes,
+    }, ["status", "next"]),
     errors: browserFlowErrors,
   }),
   dataOperation({
@@ -224,19 +242,19 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }),
     errors: { "400": ["FLOW_EXPIRED", "INVALID_CODE"], "403": ["ORIGINAL_BROWSER_REQUIRED"] },
   }),
-  dataOperation({
+  {
     method: "POST", path: "/api/v1/auth/password-reset/open", auth: "public",
     summary: "Bind a password reset link to the browser that opened the email",
     request: object({ token: nonEmptyString }),
-    data: object({ status: { type: "boolean" }, expiresAt: isoDateTime }),
+    success: object({ status: { type: "boolean" }, expiresAt: isoDateTime }),
     errors: {
       "400": ["EMAIL_NOT_VERIFIED", "PASSWORD_NOT_SET"],
       "401": ["INVALID_TOKEN"],
     },
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
-  }),
+  },
   dataOperation({
-    method: "POST", path: "/api/v1/auth/passkey-recovery/requests", auth: "public", planned: true,
+    method: "POST", path: "/api/v1/auth/passkey-recovery/requests", auth: "public",
     summary: "Start Passkey-only account recovery for a verified mailbox",
     parameters: [turnstileParameter],
     request: object({ email: { type: "string", format: "email" } }),
@@ -244,7 +262,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     errors: { "403": ["PASSKEY_RECOVERY_UNAVAILABLE"], "503": ["EMAIL_DELIVERY_FAILED"] },
   }),
   dataOperation({
-    method: "POST", path: "/api/v1/auth/passkey-recovery/authorize", auth: "browser-flow-proof", planned: true,
+    method: "POST", path: "/api/v1/auth/passkey-recovery/authorize", auth: "browser-flow-proof",
     summary: "Spend one recovery code to authorize a replacement Passkey enrollment",
     request: object({ flowId: nonEmptyString, code: { type: "string", minLength: 1, maxLength: 128 } }),
     data: flowState,
@@ -269,27 +287,27 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     errors: sudoErrors,
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
   }),
-  dataOperation({
+  {
     method: "GET", path: "/api/v1/auth/security/events", auth: "session+sudo",
     summary: "List the caller's own security audit events, newest first",
     parameters: [
       { name: "cursor", in: "query", required: false, schema: { type: "string", maxLength: 128 } },
       { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 100, default: 30 } },
     ],
-    data: object({
+    success: object({
       data: { type: "array", items: securityEvent },
       nextCursor: { type: ["string", "null"] },
     }),
     errors: { ...sudoErrors, "400": ["INVALID_CURSOR"] },
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
-  }),
+  },
   dataOperation({
     method: "DELETE", path: "/api/v1/auth/security/password", auth: "session+passkey-sudo",
     summary: "Remove the password while a usable Passkey remains",
     request: object({ confirm: { type: "boolean", const: true } }),
     data: object({ status: { type: "boolean" } }),
     errors: {
-      "401": ["SESSION_REQUIRED"],
+      "401": ["UNAUTHORIZED", "SESSION_REQUIRED"],
       "403": ["SUDO_REQUIRED", "PASSKEY_AUTH_REQUIRED"],
       "409": ["PASSWORD_REMOVAL_FORBIDDEN"],
     },
@@ -321,12 +339,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       flowId: nonEmptyString,
       invitationCode: { type: "string", pattern: "^[A-Z0-9]{8}$" },
     }, ["name", "email", "password", "flowId"]),
-    success: {
-      anyOf: [
-        sessionUser,
-        object({ ...sessionUser.properties, backupCodes: writeOnlyCodes }),
-      ],
-    },
+    success: object({ token: { type: ["string", "null"], enum: [null] }, user: { $ref: "#/components/schemas/AuthUser" } }),
     errors: {
       "400": ["PASSWORD_TOO_SHORT", "PASSWORD_COMPROMISED", "FLOW_EXPIRED"],
       "403": ["ORIGINAL_BROWSER_REQUIRED"],
@@ -347,6 +360,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     success: {
       anyOf: [
         sessionUser,
+        legacyMailboxStep,
         object({
           twoFactorRedirect: { type: "boolean", const: true },
           twoFactorMethods: { type: "array", minItems: 1, items: { type: "string", enum: ["totp", "passkey"] } },
@@ -377,6 +391,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     success: {
       anyOf: [
         sessionWithUser,
+        legacyMailboxStep,
         object({ ...sessionWithUser.properties, backupCodes: writeOnlyCodes }),
       ],
     },
@@ -395,7 +410,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     success: { $ref: "#/components/schemas/AuthPasskeyRegistrationOptions" },
     errors: {
       "400": ["FLOW_EXPIRED"],
-      "401": ["SESSION_REQUIRED"],
+      "401": ["UNAUTHORIZED", "SESSION_REQUIRED"],
       "403": ["SUDO_REQUIRED", "PASSKEY_RECOVERY_UNAVAILABLE"],
     },
   },
@@ -414,12 +429,13 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
           credentialID: { type: "string" },
           backupCodes: writeOnlyCodes, sessionRotated: { type: "boolean" },
         }, ["id", "name", "userId", "credentialID"]),
+        object({ verified: { type: "boolean" }, user: { $ref: "#/components/schemas/AuthUser" }, backupCodes: writeOnlyCodes }),
         object({ status: { type: "boolean" }, next: { type: "string", enum: ["login"] } }),
       ],
     },
     errors: {
       "400": ["PASSKEY_VERIFICATION_FAILED", "FLOW_EXPIRED"],
-      "401": ["SESSION_REQUIRED"],
+      "401": ["UNAUTHORIZED", "SESSION_REQUIRED"],
       "403": ["SUDO_REQUIRED", "PASSKEY_RECOVERY_UNAVAILABLE"],
     },
   },
@@ -471,7 +487,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       strong: { type: "boolean" },
       verified: { type: "boolean" },
     }),
-    errors: { "401": ["SESSION_REQUIRED"] },
+    errors: { "401": ["UNAUTHORIZED", "SESSION_REQUIRED"] },
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
   },
   {
@@ -513,7 +529,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       challengeId: nonEmptyString,
       options: { $ref: "#/components/schemas/AuthPasskeyAuthenticationOptions" },
     }),
-    errors: { "400": ["PASSKEY_NOT_REGISTERED"], "401": ["SESSION_REQUIRED"] },
+    errors: { "400": ["PASSKEY_NOT_REGISTERED"], "401": ["UNAUTHORIZED", "SESSION_REQUIRED"] },
   },
   {
     method: "POST", path: "/api/v1/auth/security/passkey/complete", auth: "session", native: true,
@@ -537,7 +553,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["status"]),
     errors: {
       "400": ["PASSWORD_TOO_SHORT", "PASSWORD_COMPROMISED", "PASSWORD_TOO_LONG"],
-      "401": ["SESSION_REQUIRED"],
+      "401": ["UNAUTHORIZED", "SESSION_REQUIRED"],
       "403": ["SUDO_REQUIRED", "PASSKEY_AUTH_REQUIRED"],
       "503": ["PASSWORD_CHECK_UNAVAILABLE"],
     },
@@ -553,7 +569,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["status"]),
     errors: {
       "400": ["PASSWORD_TOO_SHORT", "PASSWORD_COMPROMISED", "PASSWORD_TOO_LONG"],
-      "401": ["SESSION_REQUIRED"],
+      "401": ["UNAUTHORIZED", "SESSION_REQUIRED"],
       "403": ["SUDO_REQUIRED", "PASSKEY_AUTH_REQUIRED"],
       "503": ["PASSWORD_CHECK_UNAVAILABLE"],
     },
@@ -600,6 +616,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["code"]),
     success: {
       anyOf: [
+        legacyMailboxStep, factorLogin,
         object({ status: { type: "boolean" } }),
         object({ status: { type: "boolean" }, backupCodes: writeOnlyCodes, sessionRotated: { type: "boolean" } }),
       ],
@@ -623,15 +640,16 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       code: { type: "string", writeOnly: true, minLength: 1, maxLength: 128 },
       disableSession: { type: "boolean" },
       trustDevice: { type: "boolean" },
-    }),
+    }, ["code"]),
     success: {
       anyOf: [
+        legacyMailboxStep,
         object({ user: { $ref: "#/components/schemas/AuthUser" } }),
         object({
           user: { $ref: "#/components/schemas/AuthUser" },
           token: { type: "string", writeOnly: true },
-          next: { type: "string", enum: ["replace_factor"] },
-        }),
+          next: { type: "string", enum: ["replace_factor"] }, backupCodes: writeOnlyCodes,
+        }, ["user", "token", "next"]),
       ],
     },
     errors: { "401": ["INVALID_BACKUP_CODE", "INVALID_TWO_FACTOR_COOKIE"] },
@@ -688,13 +706,6 @@ export function securityModelOperation(method: string, path: string) {
   );
 }
 
-/** Operations the specification reserves whose runtime route has not landed. */
-export function plannedSecurityModelOperations(): HttpOperation[] {
-  return SECURITY_MODEL_OPERATIONS
-    .filter((operation) => operation.planned)
-    .map(({ method, path }) => ({ method, path: path.replace(/\{([^}]+)\}/g, ":$1") }));
-}
-
 const AUTH_GATE_DESCRIPTION: Record<SecurityModelOperation["auth"], string> = {
   "public": "Public. Origin checks, Turnstile and rate limits still apply where documented.",
   "browser-flow-proof": "Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.",
@@ -707,30 +718,49 @@ export function securityModelExtensions(operation: SecurityModelOperation) {
   return {
     "x-auth-gate": operation.auth,
     description: AUTH_GATE_DESCRIPTION[operation.auth],
-    ...(operation.planned ? { "x-planned": true } : {}),
   };
 }
 
 /**
- * Error responses keyed by status. Every Better Auth-mounted endpoint, including
- * the new business ones, reports failures as Better Auth `APIError` bodies
- * (`{code, message}`); the frontend adapter maps them to the specification's
- * states. `code` is always one of the documented stable values.
+ * Error responses keyed by status. New business endpoints report RFC 9457
+ * Problem Details and retain `message` for Better Auth compatible clients.
+ * Native Better Auth endpoints keep their existing `{code, message}` body.
  */
 export function securityModelErrorResponses(operation: SecurityModelOperation) {
   const responses: Record<string, unknown> = {};
   for (const [status, codes] of Object.entries(operation.errors)) {
+    const contentType = operation.native ? "application/json" : "application/problem+json";
     responses[status] = {
       description: `Policy error: ${codes.join(", ")}`,
       headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
       content: {
-        "application/json": {
-          schema: { anyOf: codes.map((code) => nativeAuthError(code)) },
+        [contentType]: {
+          schema: operation.native
+            ? { anyOf: codes.map((code) => nativeAuthError(code)) }
+            : securityModelProblemSchema(codes),
         },
       },
     };
   }
   return responses;
+}
+
+/** The complete error body, including the Better Auth compatible `message`. */
+export function securityModelProblemBody(status: number, code: string, message: string) {
+  const titles: Record<number, string> = {
+    400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+    405: "Method Not Allowed", 409: "Conflict", 415: "Unsupported Media Type",
+    422: "Unprocessable Entity", 429: "Too Many Requests", 500: "Internal Server Error",
+    503: "Service Unavailable",
+  };
+  return {
+    type: "about:blank",
+    title: titles[status] ?? "Error",
+    status,
+    detail: message,
+    code,
+    message,
+  };
 }
 
 /**

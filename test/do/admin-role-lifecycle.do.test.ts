@@ -13,20 +13,23 @@ const LOCAL_PASSWORD = "local-test-password";
 async function enrollTotp(api: Awaited<ReturnType<typeof createApiFixture>>, headers: Headers) {
   headers.set("origin", env.BETTER_AUTH_URL);
   headers.set("content-type", "application/json");
-  const post = async (path: string, body: unknown) => api.request(`/api/v1/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-  expect((await post("/security/challenge", { password: LOCAL_PASSWORD, purpose: "mfa" })).status).toBe(200);
+  const absorb = (response: Response) => {
+    const cookies = new Map((headers.get("cookie") ?? "").split("; ").map((pair) => pair.split(/=(.*)/s) as [string, string]));
+    for (const cookie of (response.headers as Headers & { getSetCookie(): string[] }).getSetCookie()) {
+      const pair = cookie.split(";")[0];
+      cookies.set(pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1));
+    }
+    headers.set("cookie", [...cookies].map(([name, value]) => `${name}=${value}`).join("; "));
+    return response;
+  };
+  const post = async (path: string, body: unknown) => absorb(await api.request(`/api/v1/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) }));
+  expect((await post("/security/challenge", { password: LOCAL_PASSWORD, purpose: "sudo" })).status).toBe(200);
   const enabled = await post("/two-factor/enable", { password: LOCAL_PASSWORD });
   expect(enabled.status).toBe(200);
-  const enrollment = await enabled.json() as { totpURI: string };
+  const enrollment = await enabled.json() as { totpURI: string; enrollmentId: string };
   const secret = new TextDecoder().decode(base32.decode(new URL(enrollment.totpURI).searchParams.get("secret")!));
-  const verified = await post("/two-factor/verify-totp", { code: await createOTP(secret).totp() });
+  const verified = await post("/two-factor/verify-totp", { code: await createOTP(secret).totp(), enrollmentId: enrollment.enrollmentId });
   expect(verified.status).toBe(200);
-  const cookies = new Map((headers.get("cookie") ?? "").split("; ").map((pair) => pair.split(/=(.*)/s) as [string, string]));
-  for (const cookie of (verified.headers as Headers & { getSetCookie(): string[] }).getSetCookie()) {
-    const pair = cookie.split(";")[0];
-    cookies.set(pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1));
-  }
-  headers.set("cookie", [...cookies].map(([name, value]) => `${name}=${value}`).join("; "));
   return secret;
 }
 
@@ -289,7 +292,17 @@ describe("administrator role lifecycle", () => {
       cookies.set(pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1));
     }
     fresh.set("cookie", [...cookies].map(([name, value]) => `${name}=${value}`).join("; "));
+    const post = (path: string, body: unknown) => api.request(`/api/v1/auth${path}`, { method: "POST", headers: fresh, body: JSON.stringify(body) });
 
+    // Factor management sits behind personal sudo, which the fresh login lacks.
+    const locked = await post("/two-factor/disable", { password: LOCAL_PASSWORD });
+    expect(locked.status).toBe(403);
+    expect(await locked.json()).toMatchObject({ code: "SUDO_REQUIRED" });
+    const challenged = await post("/security/challenge", { password: LOCAL_PASSWORD, purpose: "sudo" });
+    expect(challenged.status).toBe(200);
+    const { challenge } = await challenged.json<{ challenge: string }>();
+    const proved = await post("/security/complete", { challenge, method: "totp", code: await createOTP(secret).totp() });
+    expect(proved.status, await proved.clone().text()).toBe(200);
     const rejected = await api.request("/api/v1/auth/two-factor/disable", { method: "POST", headers: fresh, body: JSON.stringify({ password: LOCAL_PASSWORD }) });
 
     expect(rejected.status).toBe(409);
@@ -303,11 +316,22 @@ describe("administrator role lifecycle", () => {
     const target = cookieClient(api, await api.signIn("user"));
     target.headers.set("origin", env.BETTER_AUTH_URL);
     target.headers.set("content-type", "application/json");
-    expect((await target.post("/security/challenge", { password: LOCAL_PASSWORD, purpose: "mfa" })).status).toBe(200);
+    expect((await target.post("/security/challenge", { password: LOCAL_PASSWORD, purpose: "sudo" })).status).toBe(200);
     const devices = [await authenticator(), await authenticator()];
-    for (const device of devices) {
+    for (const [index, device] of devices.entries()) {
       const options = await (await target.get("/passkey/generate-register-options")).json<{ challenge: string }>();
-      expect((await target.post("/passkey/verify-registration", { response: await device.register(options.challenge) })).status).toBe(200);
+      const bound = await target.post("/passkey/verify-registration", { response: await device.register(options.challenge) });
+      expect(bound.status, await bound.clone().text()).toBe(200);
+      if (index === 0) {
+        // The first strong factor replaced the session with an ordinary one and ended sudo.
+        expect(await bound.json()).toMatchObject({ sessionRotated: true, backupCodes: expect.any(Array) });
+        expect(await (await target.get("/security/status?purpose=sudo")).json()).toMatchObject({ verified: false });
+        const stepUp = await (await target.post("/security/passkey/options", { purpose: "sudo" })).json<{ challengeId: string; options: { challenge: string } }>();
+        expect((await target.post("/security/passkey/complete", { challengeId: stepUp.challengeId, response: await device.authenticate(stepUp.options.challenge) })).status).toBe(200);
+      } else {
+        // A backup key keeps the current session.
+        expect(await bound.json()).not.toMatchObject({ sessionRotated: true });
+      }
     }
     const me = await (await target.get("/get-session")).json() as { user: { id: string } };
     const operator = await api.signIn("superAdmin");
@@ -320,12 +344,29 @@ describe("administrator role lifecycle", () => {
     const loginOptions = await (await anonymous.get("/passkey/generate-authenticate-options")).json<{ challenge: string }>();
     const signedIn = await anonymous.post("/passkey/verify-authentication", { response: await devices[1].authenticate(loginOptions.challenge) });
     expect(signedIn.status, await signedIn.clone().text()).toBe(200);
-    const keys = await (await anonymous.get("/passkey/list-user-passkeys")).json() as Array<{ id: string }>;
-    expect(keys).toHaveLength(2);
-    const removals = await Promise.all(keys.map(key => anonymous.post("/passkey/delete-passkey", { id: key.id })));
-    expect(removals.map(result => result.status).sort()).toEqual([200, 409]);
-    const last = await (await anonymous.get("/passkey/list-user-passkeys")).json() as Array<{ id: string }>;
-    expect(last).toHaveLength(1);
+    // Key management needs personal sudo, which a Passkey login does not grant by itself.
+    const lockedList = await anonymous.get("/passkey/list-user-passkeys");
+    expect(lockedList.status).toBe(403);
+    expect(await lockedList.json()).toMatchObject({ code: "SUDO_REQUIRED" });
+    const prove = async (device: Awaited<ReturnType<typeof authenticator>>) => {
+      const stepUp = await (await anonymous.post("/security/passkey/options", { purpose: "sudo" })).json<{ challengeId: string; options: { challenge: string } }>();
+      const proved = await anonymous.post("/security/passkey/complete", { challengeId: stepUp.challengeId, response: await device.authenticate(stepUp.options.challenge) });
+      expect(proved.status, await proved.clone().text()).toBe(200);
+    };
+    await prove(devices[1]);
+    const listed = await (await anonymous.get("/passkey/list-user-passkeys")).json() as Array<{ id: string; credentialID: string }>;
+    expect(listed).toHaveLength(2);
+    // Removing a key revokes every session and issues an ordinary one, so of two
+    // concurrent removals exactly one can commit on the proven session.
+    const removals = await Promise.all(listed.map(key => anonymous.post("/passkey/delete-passkey", { id: key.id })));
+    expect(removals.filter(result => result.status === 200)).toHaveLength(1);
+    expect(removals.filter(result => result.status !== 200)).toHaveLength(1);
+    expect(await (await anonymous.get("/security/status?purpose=sudo")).json()).toMatchObject({ verified: false });
+    // Prove with whichever key survived the race, then the final key is protected.
+    const survivor = listed.find((_, index) => removals[index].status !== 200)!;
+    await prove(devices.find(device => device.id === survivor.credentialID)!);
+    const last = await (await anonymous.get("/passkey/list-user-passkeys")).json() as Array<{ id: string; credentialID: string }>;
+    expect(last).toEqual([expect.objectContaining({ id: survivor.id, credentialID: survivor.credentialID })]);
     const rejected = await anonymous.post("/passkey/delete-passkey", { id: last[0].id });
     expect(rejected.status).toBe(409);
     expect(await rejected.json()).toMatchObject({ code: "LAST_STRONG_FACTOR" });

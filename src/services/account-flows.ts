@@ -47,14 +47,18 @@ export async function ownedFlow(env: Env, ctx: GenericEndpointContext, id: strin
   return flow;
 }
 
-export function flowState(flow: AccountFlow, resendAt?: number) {
+type MailStatus = { resendAt: number | null; emailSent?: boolean };
+
+export function flowState(flow: AccountFlow, mail?: MailStatus) {
   return {
     flowId: flow.id,
     purpose: flow.purpose,
     stage: flow.stage,
     expiresAt: new Date(flow.expiresAt).toISOString(),
+    ...(flow.purpose === "registration" ? { email: flow.email } : {}),
     ...(flow.purpose === "change_email" ? { targetEmail: flow.targetEmail } : {}),
-    ...(resendAt ? { resendAt: new Date(resendAt).toISOString() } : {}),
+    ...(mail?.resendAt ? { resendAt: new Date(mail.resendAt).toISOString() } : {}),
+    ...(mail?.emailSent !== undefined && flow.purpose === "registration" ? { emailSent: mail.emailSent } : {}),
   };
 }
 
@@ -97,26 +101,27 @@ export async function createAccountFlow(
       flow.expiresAt,
     );
   await db.batch([
-    ...(input.purpose === "change_email"
-      ? [db.prepare("DELETE FROM account_flow WHERE userId=? AND purpose='change_email'").bind(input.userId)]
+    ...((input.purpose === "change_email" || input.purpose === "legacy_login") && input.userId
+      ? [db.prepare("DELETE FROM account_flow WHERE userId=? AND purpose=?").bind(input.userId, input.purpose)]
       : []),
     insert,
   ]);
   const cookie = ctx.context.createAuthCookie("flow-" + id, { maxAge: 25 * 3600 });
   await ctx.setSignedCookie(cookie.name, token, ctx.context.secret, cookie.attributes);
-  const resendAt = await sendFlowEmail(env, ctx, flow);
-  return flowState(flow, resendAt);
+  return flowState(flow, await sendFlowEmail(env, ctx, flow));
 }
 
 function proofRecipient(flow: AccountFlow) {
   return flow.stage === "awaiting_new_email" ? flow.targetEmail! : flow.email;
 }
 
-function resendTime(db: D1Database, flow: AccountFlow) {
-  return db
-    .prepare("SELECT resendAt FROM account_email_cooldown WHERE recipient=? AND purpose=?")
-    .bind(proofRecipient(flow), flow.purpose)
-    .first<number>("resendAt");
+async function mailStatus(db: D1Database, flow: AccountFlow): Promise<MailStatus> {
+  const row = await db.prepare(`SELECT
+    (SELECT resendAt FROM account_email_cooldown WHERE recipient=? AND purpose=?) AS resendAt,
+    EXISTS(SELECT 1 FROM account_email_proof WHERE flowId=? AND stage=? AND expiresAt>?) AS emailSent`)
+    .bind(proofRecipient(flow), flow.purpose, flow.id, flow.stage, Date.now())
+    .first<{ resendAt: number | null; emailSent: number }>();
+  return { resendAt: row?.resendAt ?? null, emailSent: Boolean(row?.emailSent) };
 }
 
 async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: AccountFlow) {
@@ -165,8 +170,8 @@ async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: Accoun
       .bind(expires, flow.id, flow.stage, tokenHash),
   ]);
   if (!reservation.meta.changes) {
-    const retry = await resendTime(db, flow);
-    if (retry && retry > now) return retry;
+    const status = await mailStatus(db, flow);
+    if (status.resendAt && status.resendAt > now) return status;
     throw missing();
   }
   flow.expiresAt = expires;
@@ -189,7 +194,7 @@ async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: Accoun
     .join("\n\n");
   try {
     const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send({
-      from: env.AUTH_EMAIL_FROM || "CQU Auth <noreply@auth.cqu.moe>",
+      from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>",
       to: recipient,
       subject: purpose,
       text,
@@ -207,7 +212,7 @@ async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: Accoun
       message: "邮件发送失败，请重试",
     });
   }
-  return now + 60_000;
+  return { resendAt: now + 60_000, emailSent: true };
 }
 
 type Proof = { tokenHash: string; proofStage: string; codeHash: string | null; attempts: number };
@@ -231,9 +236,9 @@ export function accountFlows(env: Env): BetterAuthPlugin {
     endpoints: {
       accountFlowStatus: createAuthEndpoint("/flows/:flowId", { method: "GET" }, async (ctx) => {
         const flow = await ownedFlow(env, ctx, ctx.params.flowId);
-        const resendAt = flow.stage.startsWith("awaiting_") ? await resendTime(db, flow) : null;
+        const mail = flow.stage.startsWith("awaiting_") ? await mailStatus(db, flow) : undefined;
         ctx.setHeader("Cache-Control", "no-store");
-        return ctx.json({ data: flowState(flow, resendAt ?? undefined) });
+        return ctx.json({ data: flowState(flow, mail) });
       }),
       resendAccountFlow: createAuthEndpoint("/flows/:flowId/resend", { method: "POST" }, async (ctx) => {
         const flow = await ownedFlow(env, ctx, ctx.params.flowId);
@@ -286,7 +291,7 @@ export function accountFlows(env: Env): BetterAuthPlugin {
             // counts against every code it was compared with, never its link.
             const eligible = "flowId=? AND stage=? AND expiresAt>? AND attempts<5";
             const args = [flow.id, flow.stage, now];
-            const [, matched] = await db.batch([
+            const [, matched] = await db.batch<{ tokenHash: string }>([
               db.prepare(`UPDATE account_email_proof SET attempts=attempts+1 WHERE ${eligible}
                 AND NOT EXISTS(SELECT 1 FROM account_email_proof WHERE ${eligible} AND codeHash=?)`)
                 .bind(...args,...args,codeHash),

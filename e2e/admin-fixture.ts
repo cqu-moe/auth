@@ -1,7 +1,7 @@
 import { surfaceOf } from '@e2e-dev/web';
 import { credentials, expect, secrets } from 'e2e';
 import { authWebEngine } from '../e2e.config';
-import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn, type Fixture } from './auth-fixture';
+import { verifiedAccount, enrollTotp, protectArtifacts, signIn, type Fixture } from './auth-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { turnstileHeaders } from './turnstile.mjs';
 
@@ -47,7 +47,7 @@ export async function identity() {
   const result = await request('/api/v1/auth/get-session');
   if (result.status !== 200 || !result.body?.user) throw new Error('Expected a real authenticated identity');
   await protectArtifacts([result.body.session.token]);
-  return result.body as { user: { id: string; email: string; name: string; role: string; twoFactorEnabled: boolean }; session: { token: string } };
+  return result.body as { user: { id: string; email: string; name: string; role: string; twoFactorEnabled: boolean }; session: { id: string; token: string } };
 }
 
 // A complete admin journey can consume the unchanged 30/60s session-read bucket.
@@ -71,7 +71,7 @@ export function sessionAfterRateLimit(cookies?: Parameters<typeof request>[3]) {
 }
 
 export async function administrator(fixture: Fixture, checkWeak = false) {
-  const account = await createVerifiedAccount(fixture, 'manager', 'managerOtp');
+  const account = await verifiedAccount(fixture, 'manager');
   const promoted = await fetch(`${process.env.AUTH_E2E_CONTROL}/promote-admin`, {
     method: 'POST', body: JSON.stringify({ email: account.username }),
   });
@@ -82,7 +82,9 @@ export async function administrator(fixture: Fixture, checkWeak = false) {
     const denied = await request('/api/v1/admin/users');
     expect({ status: denied.status, code: denied.body.code }).toEqual({ status: 403, code: 'STRONG_AUTH_REQUIRED' });
   }
-  await enrollTotp(fixture, account, { rejectWrong: false });
+  // The administrator journey proves sudo and admin admission itself right
+  // after signing in again, so the enrollment's own relock read is not needed.
+  await enrollTotp(fixture, account, { rejectWrong: false, verifyRelock: false });
   authSecuritySecrets.adminRawSecret = authSecuritySecrets.mfaRawSecret;
   await fixture.screen.getByRole('button', '退出登录', { exact: true }).click();
   await signIn(fixture, account);
@@ -96,7 +98,7 @@ export async function administrator(fixture: Fixture, checkWeak = false) {
 
 export async function newMember(fixture: Fixture, name = 'member') {
   await surface().context().clearCookies();
-  const account = await createVerifiedAccount(fixture, name, `${name}Otp`);
+  const account = await verifiedAccount(fixture, name);
   return { account, cookies: await saveCookies(), ...(await identity()) };
 }
 

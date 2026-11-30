@@ -5,6 +5,7 @@ import { expireCookie, setSessionCookie } from "better-auth/cookies";
 import { symmetricDecrypt } from "better-auth/crypto";
 import { z } from "zod";
 import type { Env } from "../types";
+import { legacyResetChallenge } from "./legacy-login";
 import { recordAuthenticationProof } from "./auth-strength";
 import { securityEvent } from "./security-events";
 import { validateProof, type PasswordSafetyProof } from "./password-login";
@@ -131,17 +132,21 @@ export async function loginRecoveryCodes(env: Env, ctx: GenericEndpointContext) 
     ].includes(ctx.path)
   )
     return;
-  await migrateRecoveryCodes(env, ctx, login.user.id);
+  return deliverPendingRecoveryCodes(env, ctx, login.user.id, ctx.path === "/passkey/verify-authentication");
+}
+
+export async function deliverPendingRecoveryCodes(env: Env, ctx: GenericEndpointContext, userId: string, passkey: boolean) {
+  await migrateRecoveryCodes(env, ctx, userId);
   const pending = await env.DATABASE.prepare("SELECT reason FROM recovery_code_delivery WHERE userId=?")
-    .bind(login.user.id)
+    .bind(userId)
     .first<{ reason: string }>();
-  if (!pending || (pending.reason === "new_passkey" && ctx.path !== "/passkey/verify-authentication")) return;
-  const { codes, statements } = await newRecoveryCodes(env.DATABASE, login.user.id);
+  if (!pending || (pending.reason === "new_passkey" && !passkey)) return;
+  const { codes, statements } = await newRecoveryCodes(env.DATABASE, userId);
   try {
     await env.DATABASE.batch([
       env.DATABASE.prepare(
         "UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM recovery_code_delivery WHERE userId=? AND reason=?) THEN revision ELSE NULL END WHERE id=1",
-      ).bind(login.user.id, pending.reason),
+      ).bind(userId, pending.reason),
       ...statements,
     ]);
   } catch (error) {
@@ -226,7 +231,7 @@ export function recoveryCodes(env: Env, request: Request, revoke: RevokeGrants):
               code: "INVALID_TWO_FACTOR_COOKIE",
               message: "请重新输入密码",
             });
-          await validateProof(
+          if (!await legacyResetChallenge(env, ctx, pending.value)) await validateProof(
             db,
             JSON.parse(pending.passwordLoginProof) as PasswordSafetyProof,
             pending.value,

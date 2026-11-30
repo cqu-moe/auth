@@ -1,8 +1,8 @@
 import { expireLegacyAuthCookies } from "../../services/auth-cookies";
 import { inheritAuthResetRevision } from "../../services/auth-reset-revision";
 import { Hono, type Context } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createAuth } from "../../auth";
-import { handleInvitationSignup } from "../../services/registration-invitations";
 import type { HonoEnv } from "../../types";
 import { AUTH_OPERATIONS } from "../auth-operations.generated";
 import {
@@ -21,6 +21,48 @@ import {
   responseUserId,
   type AuthFlowDescriptor,
 } from "./auth-telemetry";
+import {
+  securityModelOperation,
+  securityModelProblemBody,
+} from "../openapi/security-model";
+
+/**
+ * #123 custom business endpoints speak RFC 9457. Better Auth converts custom
+ * APIError values to its own JSON shape, so adapt only their error responses at
+ * the HTTP boundary and preserve native Better Auth endpoints byte-for-byte.
+ */
+async function securityModelProblemResponse(
+  path: string,
+  method: string,
+  response: Response
+) {
+  const runtimePath = `/api/v1/auth${path}`.replace(/\{([^}]+)\}/g, ":$1");
+  const contract = securityModelOperation(method, runtimePath);
+  if (!contract || contract.native || response.status < 400 || response.status >= 600) return response;
+  const text = await response.clone().text();
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return response;
+  }
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return response;
+  const error = body as Record<string, unknown>;
+  if (typeof error.detail === "string") return new Response(text, response);
+  const code = typeof error.code === "string" ? error.code
+    : response.status === 401 ? "SESSION_REQUIRED" : "INTERNAL_ERROR";
+  const message = typeof error.message === "string" ? error.message
+    : response.status === 401 ? "请登录后继续" : "请求未能完成";
+  const payload = securityModelProblemBody(response.status, code, message);
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "application/problem+json");
+  headers.set("cache-control", "no-store");
+  headers.delete("content-length");
+  return new Response(JSON.stringify(payload), {
+    status: response.status as ContentfulStatusCode,
+    headers,
+  });
+}
 
 async function finishAuthFlowTelemetry(
   c: Context<HonoEnv>,
@@ -58,6 +100,24 @@ async function finishAuthFlowTelemetry(
   );
 }
 
+const legacySecondFactorPaths = new Set(["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"]);
+
+/**
+ * A legacy account that passes its second factor must see the mailbox step
+ * as a successful sign-in attempt. The native endpoint reports the refused
+ * session as an error status; the plugin has already replaced the body, so
+ * only the status still needs to match. Nothing else is rewritten.
+ */
+async function presentLegacyVerification(path: string, response: Response): Promise<Response> {
+  if (!legacySecondFactorPaths.has(path) || response.status === 200 || !response.body) return response;
+  const text = await response.text();
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { return new Response(text, response); }
+  const isMailboxStep = typeof body === "object" && body !== null && "emailVerificationRequired" in body && body.emailVerificationRequired === true;
+  if (!isMailboxStep) return new Response(text, response);
+  return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+}
+
 export function createAuthApi() {
   const router = new Hono<HonoEnv>();
   router.use("*", async (c, next) => {
@@ -79,6 +139,16 @@ export function createAuthApi() {
           turnstileAction
         );
         if (!verification.ok) {
+          const contract = securityModelOperation(operation.method, `/api/v1/auth${operation.path}`);
+          if (contract && !contract.native) {
+            return c.body(
+              JSON.stringify({
+                ...securityModelProblemBody(verification.status, verification.code, verification.message),
+              }),
+              verification.status,
+              { "content-type": "application/problem+json", "cache-control": "no-store" },
+            );
+          }
           return c.json(
             { code: verification.code, message: verification.message },
             verification.status
@@ -106,15 +176,7 @@ export function createAuthApi() {
       const startedAt = Date.now();
       let response: Response;
       try {
-        if (operation.path === "/sign-up/email") {
-          response = await handleInvitationSignup(
-            request,
-            c.env.DATABASE,
-            (forwarded) => auth.handler(forwarded)
-          );
-        } else {
-          response = await auth.handler(request);
-        }
+        response = await auth.handler(request);
       } catch (error) {
         if (descriptor) {
           captureAuthFlowFinished(
@@ -133,6 +195,7 @@ export function createAuthApi() {
         }
         throw error;
       }
+      response = await presentLegacyVerification(operation.path, response);
       if (descriptor) {
         const completion = finishAuthFlowTelemetry(
           c,
@@ -148,7 +211,7 @@ export function createAuthApi() {
           void completion;
         }
       }
-      return response;
+      return securityModelProblemResponse(operation.path, operation.method, response);
     });
   }
 

@@ -1,3 +1,4 @@
+import { deletePendingOAuthCodes } from "./oauth-tokens";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
 import { authResetRevision, batchWithUserUpdate } from "./auth-reset-revision";
@@ -70,6 +71,7 @@ export function administratorRoles(
         needsFactor, userId, userId,
       ),
       db.prepare("DELETE FROM oauthAccessToken WHERE userId = ? OR refreshId IN (SELECT id FROM oauthRefreshToken WHERE userId = ?)").bind(userId, userId),
+      deletePendingOAuthCodes(db, userId),
       db.prepare("UPDATE oauthRefreshToken SET revoked = ? WHERE userId = ? AND revoked IS NULL").bind(now, userId),
       db.prepare("DELETE FROM session WHERE userId = ?").bind(userId),
     ];

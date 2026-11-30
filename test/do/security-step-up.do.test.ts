@@ -9,12 +9,27 @@ it("requires actual current-session password proof before native password change
   headers.set("origin", "http://localhost:8787");
   const post = (path: string, body: unknown) => api.request(`/api/v1/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   const change = () => post("/change-password", { currentPassword: "local-test-password", newPassword: "new-test-password" });
+  const originalCookie = headers.get("cookie")!;
   expect((await change()).status).toBe(403);
   expect((await post("/security/challenge", { password: "wrong-password", purpose: "password" })).ok).toBe(false);
+  // Any personal-sudo purpose unlocks the shared 15-minute window; the
+  // operation itself still requires a password-bearing account.
   expect((await post("/security/challenge", { password: "local-test-password", purpose: "email" })).status).toBe(200);
-  expect((await change()).status).toBe(403);
+  const before = await (await api.request("/api/v1/auth/get-session", { headers })).json<{ session: { id: string }; user: { email: string } }>();
   expect((await post("/security/challenge", { password: "local-test-password", purpose: "password" })).status).toBe(200);
-  expect((await change()).status).toBe(200);
+  const changed = await change();
+  expect(changed.status).toBe(200);
+  // The change replaces the session with an ordinary one and ends sudo.
+  const rotated = (changed.headers as Headers & { getSetCookie(): string[] }).getSetCookie().map(cookie => cookie.split(";")[0]).filter(cookie => !cookie.endsWith("="));
+  expect(rotated.length).toBeGreaterThan(0);
+  headers.set("cookie", rotated.join("; "));
+  const after = await (await api.request("/api/v1/auth/get-session", { headers })).json<{ session: { id: string }; user: { email: string } }>();
+  expect(after).toMatchObject({ user: { email: before.user.email } });
+  expect(after.session.id).not.toBe(before.session.id);
+  expect(await (await api.request("/api/v1/auth/security/status?purpose=password", { headers })).json()).toMatchObject({ verified: false });
+  // The old session is revoked with the old password.
+  const stale = await api.request("/api/v1/auth/get-session", { headers: new Headers({ cookie: originalCookie }) });
+  expect(await stale.json()).toBeNull();
 });
 
 it("requires password plus an existing factor, consumes challenges and recovery codes once, and admits strong admins", async () => {
@@ -27,24 +42,32 @@ it("requires password plus an existing factor, consumes challenges and recovery 
   expect((await api.request("/api/v1/admin/users", { headers })).status).toBe(403);
   expect((await api.request("/api/v1/auth/admin/list-users", { headers })).status).toBe(403);
   expect((await post("/security/challenge", { password: "local-test-password", purpose: "admin" })).status).toBe(403);
-  await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
+  await post("/security/challenge", { password: "local-test-password", purpose: "sudo" });
   const enrollment = await post("/two-factor/enable", { password: "local-test-password" });
   expect(enrollment.status).toBe(200);
-  const factor = await enrollment.json<{ totpURI: string; backupCodes: string[] }>();
+  const factor = await enrollment.json<{ totpURI: string; enrollmentId: string }>();
   const { createOTP } = await import("@better-auth/utils/otp");
   const { base32 } = await import("@better-auth/utils/base32");
   const code = await createOTP(new TextDecoder().decode(base32.decode(new URL(factor.totpURI).searchParams.get("secret")!))).totp();
-  const verified = await post("/two-factor/verify-totp", { code });
+  const verified = await post("/two-factor/verify-totp", { code, enrollmentId: factor.enrollmentId });
   expect(verified.status).toBe(200);
+  const { backupCodes } = await verified.json<{ backupCodes: string[] }>();
+  expect(backupCodes).toHaveLength(10);
   const cookies = (verified.headers as Headers & { getSetCookie(): string[] }).getSetCookie().map(cookie => cookie.split(";")[0]).filter(cookie => !cookie.endsWith("="));
   headers.set("cookie", cookies.join("; "));
+  // The first strong factor replaces the session with an ordinary one: no sudo,
+  // and the session-long administrator admission does not carry over either.
+  expect(await (await api.request("/api/v1/auth/security/status?purpose=sudo", { headers })).json()).toMatchObject({ verified: false, strong: false });
+  expect((await api.request("/api/v1/admin/users", { headers })).status).toBe(403);
+  expect((await api.request("/api/v1/auth/admin/list-users", { headers })).status).toBe(403);
+  await api.reauthenticateAdmin(headers);
   expect((await api.request("/api/v1/admin/users", { headers })).status).toBe(200);
   expect((await api.request("/api/v1/auth/admin/list-users", { headers })).status).toBe(200);
   const { createAuth } = await import("../../src/auth");
   const { env } = await import("cloudflare:test");
   const auth = createAuth(env, new Request("http://localhost:8787"));
   const recoveryRequest = () => auth.handler(new Request("http://localhost:8787/api/v1/auth/two-factor/verify-backup-code", {
-    method: "POST", headers, body: JSON.stringify({ code: factor.backupCodes[0], disableSession: true }),
+    method: "POST", headers, body: JSON.stringify({ code: backupCodes[0], disableSession: true }),
   }));
   const concurrent = await Promise.all([recoveryRequest(), recoveryRequest()]);
   expect(concurrent.filter(response => response.ok)).toHaveLength(1);
@@ -72,9 +95,9 @@ it("requires password plus an existing factor, consumes challenges and recovery 
   const expired = await (await post("/security/challenge", { password: "local-test-password", purpose: "email" })).json<{ challenge: string }>();
   await context.adapter.update({ model: "verification", where: [{ field: "identifier", value: `security-challenge:${expired.challenge}` }], update: { expiresAt: new Date(Date.now() - 1) } });
   expect((await post("/security/complete", { challenge: expired.challenge, method: "totp", code })).status).toBe(401);
-  await context.adapter.update({ model: "verification", where: [{ field: "identifier", value: `security-proof:${current!.session.id}:mfa` }], update: { expiresAt: new Date(Date.now() - 1) } });
+  await context.adapter.update({ model: "verification", where: [{ field: "identifier", value: `security-proof:${current!.session.id}:sudo` }], update: { expiresAt: new Date(Date.now() - 1) } });
   expect((await post("/two-factor/generate-backup-codes", { password: "local-test-password" })).status).toBe(403);
-  // Admin admission survives five-minute operation proof expiry.
+  // Session-long administrator admission is independent of the personal sudo window.
   expect((await api.request("/api/v1/auth/admin/list-users", { headers })).status).toBe(200);
   for (const path of ["/two-factor/send-otp", "/two-factor/verify-otp"]) expect((await post(path, { code: "123456" })).ok).toBe(false);
 });
@@ -104,7 +127,7 @@ it("does not treat remembered-device password login as strong authentication", a
   expect((await api.request("/api/v1/auth/admin/list-users", { headers })).status).toBe(401);
 });
 
-it("keeps the administrator's current session after the UI password change and real TOTP step-up", async () => {
+it("rotates the administrator's session after the UI password change and ends sudo", async () => {
   const api = await createApiFixture();
   const headers = await api.signIn("admin");
   headers.set("origin", "http://localhost:8787");
@@ -131,8 +154,14 @@ it("keeps the administrator's current session after the UI password change and r
     cookies.set(pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1));
   }
   headers.set("cookie", [...cookies].map(([key, value]) => `${key}=${value}`).join("; "));
-  expect(await readSession()).toMatchObject({ session: { id: before.session.id }, user: { id: before.user.id } });
-  expect((await api.request("/api/v1/admin/users", { headers })).status).toBe(200);
+  const after = await readSession();
+  expect(after).toMatchObject({ user: { id: before.user.id, email: before.user.email } });
+  expect(after.session.id).not.toBe(before.session.id);
+  // The replacement session is ordinary: it carries neither sudo nor the
+  // session-long administrator admission of the pre-change session.
+  expect((await api.request("/api/v1/auth/security/status?purpose=sudo", { headers })).status).toBe(200);
+  expect(await (await api.request("/api/v1/auth/security/status?purpose=sudo", { headers })).json()).toMatchObject({ verified: false });
+  expect((await api.request("/api/v1/admin/users", { headers })).status).toBe(403);
   const login = (password: string) => api.request("/api/v1/auth/sign-in/email", { method: "POST", headers: { origin: "http://localhost:8787", "content-type": "application/json" }, body: JSON.stringify({ email: before.user.email, password }) });
   expect((await login("local-test-password")).status).toBe(401);
   expect(await (await login("next-test-password")).json()).toMatchObject({ twoFactorRedirect: true });

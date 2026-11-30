@@ -1,3 +1,4 @@
+import { deletePendingOAuthCodes } from "./oauth-tokens";
 import type { GenericEndpointContext } from "better-auth";
 import { APIError } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
@@ -49,27 +50,28 @@ export async function commitCredentialChange(
           "DELETE FROM oauthAccessToken WHERE userId=? OR refreshId IN (SELECT id FROM oauthRefreshToken WHERE userId=?)",
         )
         .bind(user.id, user.id),
+      deletePendingOAuthCodes(db, user.id),
       db.prepare("DELETE FROM oauthRefreshToken WHERE userId=?").bind(user.id),
       db
         .prepare(
-          "DELETE FROM verification WHERE authUserId=? OR (value=? AND (identifier LIKE 'trust-device-%' OR identifier LIKE '2fa-%'))",
+          "DELETE FROM verification WHERE (authUserId=? AND identifier NOT LIKE 'reset-password:%' AND identifier NOT LIKE 'password-reset-authorization:%') OR (value=? AND (identifier LIKE 'trust-device-%' OR identifier LIKE '2fa-%'))",
         )
         .bind(user.id, user.id),
-      db.prepare("DELETE FROM session WHERE userId=?").bind(user.id),
       db
         .prepare(
-          "INSERT INTO session(id,userId,token,createdAt,updatedAt,expiresAt,ipAddress,userAgent) VALUES(?,?,?,?,?,?,?,?)",
+          `INSERT INTO session(id,userId,token,createdAt,updatedAt,expiresAt,ipAddress,userAgent,browserNoticeMarker)
+           SELECT ?,userId,?,?,?,?,ipAddress,userAgent,browserNoticeMarker FROM session WHERE id=? AND userId=?`,
         )
         .bind(
           fresh.id,
-          user.id,
           fresh.token,
           now.toISOString(),
           now.toISOString(),
           fresh.expiresAt.toISOString(),
-          session.ipAddress ?? null,
-          session.userAgent ?? null,
+          session.id,
+          user.id,
         ),
+      db.prepare("DELETE FROM session WHERE userId=? AND id!=?").bind(user.id, fresh.id),
     );
     await revoke(user.id, ctx.context);
   }

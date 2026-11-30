@@ -2,9 +2,12 @@ import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { authWebEngine } from '../e2e.config';
-import { createVerifiedAccount, signIn, sessionState, protectArtifacts, enrollTotp } from './auth-fixture';
+import { verifiedAccount, signIn, sessionState, protectArtifacts, enrollTotp, unlockPersonalSudo, openSecurityTask, completeAuthenticationDialog, hideRevealedCodes } from './auth-fixture';
+import { registerPasskey, securityOverview, virtualAuthenticator } from './recovery-fixture';
+import { request, responseFor, saveCookies, surface } from './admin-fixture';
 import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture, turnstileHeaders } from './turnstile.mjs';
 import { surfaceOf } from '@e2e-dev/web';
+import { authSecuritySecrets } from './secret-holder';
 
 let unexpected: string[];
 
@@ -23,8 +26,9 @@ beforeEach(async ({ browser }) => {
 
 afterEach(async () => { expect(unexpected).toEqual([]); });
 
-test('profile and email changes persist after reload and the new email can sign in', async ({ app, screen, browser }) => {
-  const account = await createVerifiedAccount({ app, screen, browser }, 'profile', 'profileOtp');
+test('profile persists after reload and the email-change task is locked behind personal sudo', async ({ app, screen, browser }) => {
+  const account = await verifiedAccount({ app, screen, browser }, 'profile');
+  const fixture = { app, screen, browser };
 
   await app.open('/settings');
   await screen.getByRole('button', '修改昵称', { exact: true }).click();
@@ -34,40 +38,63 @@ test('profile and email changes persist after reload and the new email can sign 
   await browser.reload();
   await expect(screen.getByText('资料保存后')).toBeVisible();
 
+  // The legacy bookmark normalizes to the formal task, which the parent gate locks first.
   await app.open('/settings/email');
-  await screen.getByRole('button', '发送验证码', { exact: true }).click();
-  await expect(screen.getByText('验证码已发送，请输入邮件中的 6 位数字。')).toBeVisible();
-  await browser.locator('#current-email-otp').fill(secrets.get('wrongProfileOtp'));
-  await screen.getByRole('button', '验证并继续').click();
-  await expect(screen.getByText('验证码不正确')).toBeVisible();
-  await browser.locator('#current-email-otp').fill(secrets.get('profileOtp'));
-  await screen.getByRole('button', '验证并继续').click();
-  await expect(screen.getByRole('heading', '输入新邮箱', { exact: true })).toBeVisible();
+  await expect(browser).toHaveURL(/\/settings\/security\/email$/);
+  await expect(screen.getByRole('button', '验证身份', { exact: true })).toBeVisible();
+  const deniedOverview = await browser.evaluate(async () => {
+    const response = await fetch('/api/v1/auth/security/overview', { cache: 'no-store' });
+    return { status: response.status, code: (await response.json()).code ?? null };
+  });
+  expect(deniedOverview).toEqual({ status: 403, code: 'SUDO_REQUIRED' });
+  expect((await request('/api/v1/auth/security/email-changes', 'POST', { newEmail: credentials.user('profileNew').username })).status).toBe(403);
 
-  await screen.getByLabel('新邮箱').fill(credentials.user('profileNew').username);
-  await screen.getByRole('button', '发送验证码', { exact: true }).click();
-  await expect(screen.getByRole('heading', '验证身份后继续', { exact: true })).toBeVisible();
-  await screen.getByLabel('当前密码').fill(account.password);
-  await screen.getByRole('button', '验证并继续').click();
-  await expect(screen.getByRole('heading', '验证新邮箱', { exact: true })).toBeVisible();
-  await browser.locator('#new-email-otp').fill(secrets.get('wrongProfileNewOtp'));
-  await screen.getByRole('button', '确认更换邮箱').click();
-  await expect(screen.getByText('验证码不正确')).toBeVisible();
-  await browser.locator('#new-email-otp').fill(secrets.get('profileNewOtp'));
-  await screen.getByRole('button', '确认更换邮箱').click();
-  await expect(screen.getByText('登录邮箱已更新。')).toBeVisible();
+  await screen.getByRole('button', '验证身份', { exact: true }).click();
+  await completeAuthenticationDialog(fixture, account);
+  await expect(screen.getByRole('heading', '登录邮箱', { exact: true })).toBeVisible();
 
-  await app.open('/settings');
-  await expect(await sessionState(browser)).toEqual({ status: 200, email: credentials.user('profileNew').username });
-  await screen.getByRole('button', '退出登录', { exact: true }).click();
-  await expect(browser).toHaveURL(/login/);
-  await signIn({ app, screen, browser }, credentials.user('profileNew'));
-  await expect(browser).toHaveURL(/\/settings/);
-  await expect(await sessionState(browser)).toEqual({ status: 200, email: credentials.user('profileNew').username });
+  // The grant is a fixed fifteen-minute window on this session; a reload inside
+  // it keeps the task unlocked. (The control plane cannot yet expire the sudo
+  // key itself, so the UI re-lock on expiry is not driven from here.)
+  const grant = await request('/api/v1/auth/security/status?purpose=sudo');
+  expect(grant.status).toBe(200);
+  const remaining = Date.parse(grant.body.expiresAt) - Date.now();
+  expect(remaining).toBeGreaterThan(0);
+  expect(remaining).toBeLessThanOrEqual(15 * 60 * 1000);
+  await browser.reload();
+  await expect(browser).toHaveURL(/\/settings\/security\/email$/);
+  await expect(screen.getByRole('heading', '登录邮箱', { exact: true })).toBeVisible();
+
+  // Another browser that independently signs in as the same account holds a
+  // session but no sudo for this account, so it cannot start or read the flow.
+  const otherLogin = await fetch(`${process.env.AUTH_E2E_CONTROL}/real-session`, {
+    method: 'POST', body: JSON.stringify({ email: account.username }),
+  });
+  expect(otherLogin.status).toBe(200);
+  const { cookies: otherCookies } = await otherLogin.json() as { cookies: Array<{ name: string; value: string }> };
+  await protectArtifacts(otherCookies.map(cookie => cookie.value));
+  const stranger = await surfaceOf(authWebEngine)!.context().browser()!.newContext();
+  try {
+    await stranger.addCookies(otherCookies.map(cookie => ({ ...cookie, url: process.env.AUTH_E2E_URL })));
+    const strangerSession = await stranger.request.get(new URL('/api/v1/auth/get-session', process.env.AUTH_E2E_URL!).href);
+    expect((await strangerSession.json()).user.email).toBe(account.username);
+    const strangerStart = await stranger.request.post(new URL('/api/v1/auth/security/email-changes', process.env.AUTH_E2E_URL!).href, {
+      headers: { origin: process.env.AUTH_E2E_URL!, 'content-type': 'application/json' }, data: { newEmail: credentials.user('profileNew').username },
+    });
+    expect(strangerStart.status()).toBe(403);
+    const strangerOverview = await stranger.request.get(new URL('/api/v1/auth/security/overview', process.env.AUTH_E2E_URL!).href);
+    expect(strangerOverview.status()).toBe(403);
+    const strangerRead = await stranger.request.get(new URL('/api/v1/auth/flows/00000000-0000-4000-8000-000000000000', process.env.AUTH_E2E_URL!).href);
+    expect(strangerRead.status()).toBe(400);
+  } finally {
+    await stranger.close();
+  }
+
+  expect(await sessionState(browser)).toEqual({ status: 200, email: account.username });
 });
 
 test('password recovery binds to the opening browser, rejects invalid, expired and reused links, and revokes old sessions', async ({ app, screen, browser }) => {
-  const account = await createVerifiedAccount({ app, screen, browser }, 'reset', 'resetOtp');
+  const account = await verifiedAccount({ app, screen, browser }, 'reset');
   const surface = surfaceOf(authWebEngine)!;
   const context = surface.context();
   const origin = new URL(process.env.AUTH_E2E_URL!).origin;
@@ -84,7 +111,7 @@ test('password recovery binds to the opening browser, rejects invalid, expired a
   const requestReset = async () => {
     await app.open('/recover');
     await screen.getByLabel('邮箱').fill(account.username);
-    await screen.getByRole('button', '发送重置链接').click();
+    await screen.getByRole('button', '发送找回邮件').click();
     await expect(screen.getByRole('heading', '邮件已发送', { exact: true })).toBeVisible();
     return await resetUrl();
   };
@@ -171,7 +198,7 @@ test('password recovery binds to the opening browser, rejects invalid, expired a
 });
 
 test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected at login', async ({ app, screen, browser }) => {
-  const account = await createVerifiedAccount({ app, screen, browser }, 'mfa', 'mfaOtp');
+  const account = await verifiedAccount({ app, screen, browser }, 'mfa');
   await enrollTotp({ app, screen, browser }, account);
 
   await screen.getByRole('button', '退出登录', { exact: true }).click();
@@ -210,7 +237,8 @@ test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected a
 });
 
 test('virtual WebAuthn completes registration, login and step-up while cancellation creates no session', async ({ app, screen, browser }) => {
-  const account = await createVerifiedAccount({ app, screen, browser }, 'passkey', 'passkeyOtp');
+  const account = await verifiedAccount({ app, screen, browser }, 'passkey');
+  const fixture = { app, screen, browser };
   const surface = surfaceOf(authWebEngine)!;
   const cdp = await surface.context().newCDPSession(surface.page());
   await cdp.send('WebAuthn.enable');
@@ -239,17 +267,26 @@ test('virtual WebAuthn completes registration, login and step-up while cancellat
   if (cdpProbe !== 'ok') throw new Error(`CDP WebAuthn capability probe failed: ${cdpProbe}`);
   await cdp.send('WebAuthn.clearCredentials', { authenticatorId: active.authenticatorId });
 
+  await unlockPersonalSudo(fixture, account, '/settings/security/two-factor');
+  await hideRevealedCodes();
   await screen.getByRole('button', '添加 Passkey', { exact: true }).click();
   const editor = screen.getByRole('dialog', '添加 Passkey', { exact: true });
   await editor.getByLabel('名称', { exact: true }).fill('E2E 虚拟密钥');
   const registrationResponsePromise = browser.waitForResponse(/\/api\/v1\/auth\/passkey\/verify-registration($|\?)/);
   await editor.getByRole('button', '添加并保存', { exact: true }).click();
-  await expect(screen.getByRole('heading', '验证身份后继续', { exact: true })).toBeVisible();
-  await screen.getByLabel('当前密码').fill(account.password);
-  await screen.getByRole('button', '验证并继续').click();
   const registrationResponse = await registrationResponsePromise;
-  expect(registrationResponse.status, await registrationResponse.text()).toBe(200);
-  await expect(screen.getByRole('list', '已添加的 Passkey').getByText('E2E 虚拟密钥', { exact: true })).toBeVisible();
+  expect(registrationResponse.status).toBe(200);
+  const registration = await registrationResponse.json<{ backupCodes?: string[]; sessionRotated?: boolean }>();
+  expect({ rotated: registration.sessionRotated, delivered: registration.backupCodes?.length }).toEqual({ rotated: true, delivered: 10 });
+  authSecuritySecrets.mfaBackupCode = registration.backupCodes![0]!;
+  await protectArtifacts(registration.backupCodes!);
+  await expect(screen.getByRole('heading', '保存备用恢复码', { exact: true })).toBeVisible();
+  await screen.getByText('我已保存这些恢复码，知道关闭此页面后将无法再次查看。').click();
+  const deliveryDone = screen.getByRole('button', '完成设置', { exact: true });
+  await expect(deliveryDone).toBeEnabled();
+  await deliveryDone.click();
+  await expect(screen.getByRole('heading', '保存备用恢复码', { exact: true })).toBeHidden();
+  await expect(screen.getByRole('button', '验证身份', { exact: true })).toBeVisible();
   const stored = await cdp.send('WebAuthn.getCredentials', { authenticatorId: active.authenticatorId });
   expect(stored.credentials.length).toBe(1);
 
@@ -279,27 +316,33 @@ test('virtual WebAuthn completes registration, login and step-up while cancellat
   await expect(browser).toHaveURL(/\/settings/);
   expect(await sessionState(browser)).toEqual({ status: 200, email: account.username });
 
-  await app.open('/settings/email');
-  await screen.getByRole('button', '发送验证码', { exact: true }).click();
-  await expect(screen.getByText('验证码已发送，请输入邮件中的 6 位数字。')).toBeVisible();
-  await browser.locator('#current-email-otp').fill(secrets.get('passkeyOtp'));
-  await screen.getByRole('button', '验证并继续').click();
-  await expect(screen.getByRole('heading', '输入新邮箱', { exact: true })).toBeVisible();
-  await screen.getByLabel('新邮箱').fill(credentials.user('passkeyNew').username);
-  await screen.getByRole('button', '发送验证码', { exact: true }).click();
+  // A fresh Passkey session may open personal sudo with the same key.
+  await app.open('/settings/security/two-factor');
+  await expect(screen.getByRole('button', '验证身份', { exact: true })).toBeVisible();
+  await screen.getByRole('button', '验证身份', { exact: true }).click();
   await expect(screen.getByRole('heading', '验证身份后继续', { exact: true })).toBeVisible();
+  // The gate's password step is offered first; the owner may skip straight to the key.
+  await expect(screen.getByLabel('当前密码')).toBeVisible();
+  const stepUp = browser.waitForResponse(/\/api\/v1\/auth\/security\/passkey\/complete$/);
   await screen.getByRole('button', '使用 Passkey 验证').click();
-  await expect(screen.getByRole('heading', '验证新邮箱', { exact: true })).toBeVisible();
+  expect((await stepUp).status).toBe(200);
+  await expect(screen.getByRole('heading', '设置二次验证', { exact: true })).toBeVisible();
+  await expect(screen.getByRole('list', '已添加的 Passkey').getByText('E2E 虚拟密钥', { exact: true })).toBeVisible();
+  const overview = await request('/api/v1/auth/security/overview');
+  expect({ status: overview.status, passkeys: overview.body.data.passkeyCount, totp: overview.body.data.totpEnabled, remaining: overview.body.data.recoveryCodesRemaining })
+    .toEqual({ status: 200, passkeys: 1, totp: false, remaining: 10 });
 });
 
-test('recent authentication and administrator purpose cannot be restored by session renewal', async ({ app, screen, browser }) => {
-  const account = await createVerifiedAccount({ app, screen, browser }, 'recent', 'recentOtp');
+test('personal sudo and administrator purpose cannot be restored by session renewal', async ({ app, screen, browser }) => {
+  const account = await verifiedAccount({ app, screen, browser }, 'recent');
   const denied = await browser.evaluate(async () => {
     const response = await fetch('/api/v1/auth/passkey/generate-register-options');
     const body = await response.json();
     return { status: response.status, code: body?.code ?? null };
   });
-  expect(denied).toEqual({ status: 403, code: 'RECENT_AUTH_REQUIRED' });
+  expect(denied).toEqual({ status: 403, code: 'SUDO_REQUIRED' });
+  const lockedOverview = await request('/api/v1/auth/security/overview');
+  expect({ status: lockedOverview.status, code: lockedOverview.body.code }).toEqual({ status: 403, code: 'SUDO_REQUIRED' });
 
   await enrollTotp({ app, screen, browser }, account);
 
@@ -310,15 +353,20 @@ test('recent authentication and administrator purpose cannot be restored by sess
   const renewed = await browser.evaluate(async () => {
     const session = await fetch('/api/v1/auth/get-session');
     const body = await session.json();
-    const status = await fetch('/api/v1/auth/security/status?purpose=mfa');
+    const status = await fetch('/api/v1/auth/security/status?purpose=sudo');
     const proof = await status.json();
     const sensitive = await fetch('/api/v1/auth/passkey/generate-register-options');
     const rejection = await sensitive.json();
-    return { session: session.status, email: body?.user?.email ?? null, proof, rejection: { status: sensitive.status, code: rejection?.code ?? null } };
+    const overview = await fetch('/api/v1/auth/security/overview', { cache: 'no-store' });
+    return { session: session.status, email: body?.user?.email ?? null, proof,
+      rejection: { status: sensitive.status, code: rejection?.code ?? null }, overview: overview.status };
   });
   expect(renewed).toEqual({
     session: 200, email: account.username,
-    proof: { strong: true, verified: false }, rejection: { status: 403, code: 'RECENT_AUTH_REQUIRED' },
+    // `strong` is recorded only by a completed second-factor *login*. This
+    // session was opened with a password alone, so no admin proof exists yet.
+    proof: { expiresAt: null, methods: ['password', 'totp'], strong: false, verified: false },
+    rejection: { status: 403, code: 'SUDO_REQUIRED' }, overview: 403,
   });
 
   const promotion = await fetch(`${process.env.AUTH_E2E_CONTROL}/promote-admin`, {
@@ -333,13 +381,12 @@ test('recent authentication and administrator purpose cannot be restored by sess
     const body = await response.json();
     return { status: response.status, message: body?.message ?? null };
   });
-  expect(await protectedOperation()).toEqual({ status: 403, message: '请重新验证身份后继续' });
-
-  const strongExpired = await fetch(`${process.env.AUTH_E2E_CONTROL}/expire`, {
-    method: 'POST', body: JSON.stringify({ type: 'recent-auth', email: account.username, purpose: 'strong' }),
-  });
-  expect(strongExpired.status).toBe(204);
+  // The role was granted without a second-factor login, and the first factor
+  // rotated the session. Administrative admission therefore stays closed even
+  // though this is the same signed-in browser that just enrolled the factor.
+  expect(await protectedOperation()).toEqual({ status: 403, message: '管理功能需要强认证' });
   await app.open('/admin');
+  await expect(screen.getByRole('heading', '验证管理身份', { exact: true })).toBeVisible();
   await screen.getByRole('button', '验证并进入', { exact: true }).click();
   await screen.getByLabel('当前密码').fill(account.password);
   await screen.getByRole('button', '验证并继续', { exact: true }).click();
@@ -347,6 +394,30 @@ test('recent authentication and administrator purpose cannot be restored by sess
   await screen.getByRole('button', '验证并继续', { exact: true }).click();
   await expect(screen.getByRole('heading', '用户管理', { exact: true })).toBeVisible();
   expect(await protectedOperation()).toEqual({ status: 404, message: '用户不存在' });
+
+  // Administrative admission is session-long; expiring it closes every admin
+  // page again although the session itself is still renewed.
+  const strongExpired = await fetch(`${process.env.AUTH_E2E_CONTROL}/expire`, {
+    method: 'POST', body: JSON.stringify({ type: 'recent-auth', email: account.username, purpose: 'strong' }),
+  });
+  expect(strongExpired.status).toBe(204);
+  const strongRenewed = await browser.evaluate(async () => {
+    const session = await fetch('/api/v1/auth/get-session');
+    const body = await session.json();
+    const status = await fetch('/api/v1/auth/security/status?purpose=admin');
+    const proof = await status.json();
+    return { session: session.status, email: body?.user?.email ?? null, proof: { strong: proof.strong, verified: proof.verified } };
+  });
+  expect(strongRenewed).toEqual({ session: 200, email: account.username, proof: { strong: false, verified: true } });
+  expect(await protectedOperation()).toEqual({ status: 403, message: '管理功能需要强认证' });
+  await app.open('/admin');
+  await expect(screen.getByRole('heading', '验证管理身份', { exact: true })).toBeVisible();
+  await screen.getByRole('button', '验证并进入', { exact: true }).click();
+  await screen.getByLabel('当前密码').fill(account.password);
+  await screen.getByRole('button', '验证并继续', { exact: true }).click();
+  await browser.locator('#recent-code').fill(secrets.get('mfaTotp'));
+  await screen.getByRole('button', '验证并继续', { exact: true }).click();
+  await expect(screen.getByRole('heading', '用户管理', { exact: true })).toBeVisible();
 
   const adminExpired = await fetch(`${process.env.AUTH_E2E_CONTROL}/expire`, {
     method: 'POST', body: JSON.stringify({ type: 'recent-auth', email: account.username, purpose: 'admin' }),
@@ -371,8 +442,9 @@ test('recent authentication and administrator purpose cannot be restored by sess
 });
 
 test('password change and whole-device logout invalidate restored interactive cookies', async ({ app, screen, browser }) => {
-  const account = await createVerifiedAccount({ app, screen, browser }, 'revoke', 'revokeOtp');
+  const account = await verifiedAccount({ app, screen, browser }, 'revoke');
   const context = surfaceOf(authWebEngine)!.context();
+  const fixture = { app, screen, browser };
   const otherLogin = await fetch(`${process.env.AUTH_E2E_CONTROL}/real-session`, {
     method: 'POST', body: JSON.stringify({ email: account.username }),
   });
@@ -381,13 +453,14 @@ test('password change and whole-device logout invalidate restored interactive co
   const otherSession = cookies.map(cookie => ({ ...cookie, url: process.env.AUTH_E2E_URL }));
   expect(otherSession.length).toBeGreaterThan(0);
 
-  await app.open('/settings/security');
+  await unlockPersonalSudo(fixture, account, '/settings/security/password');
+  await expect(screen.getByRole('heading', '登录密码', { exact: true })).toBeVisible();
+  await browser.locator('#new-password').fill(credentials.user('revokeNew').password);
+  await browser.locator('#repeat-password').fill(credentials.user('revokeNew').password);
+  const changed = responseFor(/\/api\/v1\/auth\/change-password$/, 'POST');
   await screen.getByRole('button', '修改密码', { exact: true }).click();
-  await screen.getByLabel('当前密码').fill(account.password);
-  await screen.getByLabel('新密码').fill(credentials.user('revokeNew').password);
-  await screen.getByLabel('确认新密码').fill(credentials.user('revokeNew').password);
-  await browser.locator('#change-password-form button[type="submit"]').click();
-  await expect(screen.getByText('密码已更新')).toBeVisible();
+  expect((await changed).status).toBe(200);
+  await expect(screen.getByRole('button', '验证身份', { exact: true })).toBeVisible();
   await context.clearCookies();
   await context.addCookies(otherSession);
   await app.open('/settings');
@@ -398,9 +471,11 @@ test('password change and whole-device logout invalidate restored interactive co
   await signIn({ app, screen, browser }, credentials.user('revokeNew'));
   await expect(browser).toHaveURL(/\/settings/);
   const secondSession = await context.cookies();
-  await app.open('/settings/security');
-  await screen.getByRole('button', '查看登录设备').click();
+  await unlockPersonalSudo(fixture, credentials.user('revokeNew'), '/settings/security/devices');
+  await expect(screen.getByRole('heading', '登录设备', { exact: true })).toBeVisible();
+  await expect(browser.locator('#login-devices li')).toHaveCount(2);
   await screen.getByRole('button', '退出全部设备（包括当前设备）').click();
+  await screen.getByRole('button', '确认退出').click();
   await expect(browser).toHaveURL(/login/);
   await context.clearCookies();
   await context.addCookies(secondSession);
@@ -411,7 +486,7 @@ test('password change and whole-device logout invalidate restored interactive co
 
 test('password login under a corpus outage still requires TOTP, then a confirmed breach opens email recovery', async ({ app, screen, browser }) => {
   const fixture = { app, screen, browser };
-  const account = await createVerifiedAccount(fixture, 'mfa', 'mfaOtp');
+  const account = await verifiedAccount(fixture, 'mfa');
   await enrollTotp(fixture, account);
   const corpus = async (mode: string) => {
     const response = await fetch(`${process.env.AUTH_E2E_CONTROL}/password-corpus`, { method: 'POST', body: JSON.stringify({ mode }) });
@@ -440,7 +515,7 @@ test('password login under a corpus outage still requires TOTP, then a confirmed
 });
 
 test('a correct password submitted after the account quota shows a wait and keeps the other browser signed in', async ({ app, screen, browser }) => {
-  const account = await createVerifiedAccount({ app, screen, browser }, 'reset', 'resetOtp');
+  const account = await verifiedAccount({ app, screen, browser }, 'reset');
   const current = surfaceOf(authWebEngine)!.context();
   const context = await current.browser()!.newContext({ storageState: await current.storageState() });
   await current.clearCookies();
@@ -463,4 +538,116 @@ test('a correct password submitted after the account quota shows a wait and keep
     const previous = await context.request.get(new URL('/api/v1/auth/get-session', origin).href);
     expect((await previous.json()).user.email).toBe(account.username);
   } finally { await context.close(); }
+});
+
+test('recovery codes are delivered once, then only the remaining count is readable and regeneration retires the old group', async ({ app, screen, browser }) => {
+  const fixture = { app, screen, browser };
+  const account = await verifiedAccount(fixture, 'recovery');
+  await enrollTotp(fixture, account);
+  const firstGroup = authSecuritySecrets.mfaBackupCode!;
+  // Raw codes never return from the server after the one-time delivery.
+  const overview = await securityOverview(fixture, account);
+  expect(overview.data).toMatchObject({ hasPassword: true, passkeyCount: 0, totpEnabled: true, recoveryCodesRemaining: 10 });
+  expect(JSON.stringify(overview)).not.toContain(firstGroup);
+
+  await openSecurityTask({ app, screen, browser }, '/settings/security/recovery-codes');
+  await hideRevealedCodes();
+  await expect(screen.getByRole('heading', '恢复码', { exact: true })).toBeVisible();
+  await expect(screen.getByText('剩余 10 枚恢复码。重新生成后，所有旧码立即失效。')).toBeVisible();
+  await expect(screen.getByRole('button', '下载恢复码')).toHaveCount(0);
+
+  const regenerated = responseFor(/\/api\/v1\/auth\/two-factor\/generate-backup-codes$/, 'POST');
+  await screen.getByRole('button', '重新生成恢复码').click();
+  const response = await regenerated;
+  expect(response.status).toBe(200);
+  const { backupCodes } = await response.json<{ backupCodes: string[] }>();
+  expect(backupCodes).toHaveLength(10);
+  expect(backupCodes).not.toContain(firstGroup);
+  authSecuritySecrets.mfaBackupCode = backupCodes[0]!;
+  await protectArtifacts(backupCodes);
+  await expect(screen.getByRole('heading', '保存备用恢复码', { exact: true })).toBeVisible();
+  await screen.getByText('我已保存这些恢复码，知道关闭此页面后将无法再次查看。').click();
+  const regeneratedDone = screen.getByRole('button', '完成设置', { exact: true });
+  await expect(regeneratedDone).toBeEnabled();
+  await regeneratedDone.click();
+  await expect(screen.getByRole('heading', '保存备用恢复码', { exact: true })).toBeHidden();
+  await expect(screen.getByText('剩余 10 枚恢复码。重新生成后，所有旧码立即失效。')).toBeVisible();
+
+  // The retired code is refused at login; the fresh one still completes the step.
+  await screen.getByRole('button', '退出登录', { exact: true }).click();
+  await expect(browser).toHaveURL(/login/);
+  await signIn(fixture, account);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
+  await browser.locator('#twoFactorCode').fill(firstGroup);
+  await screen.getByRole('tab', '备用恢复码', { exact: true }).click();
+  await browser.locator('#twoFactorCode').fill(firstGroup);
+  await screen.getByRole('button', '完成验证').click();
+  await expect(screen.getByText('恢复码无效或已使用')).toBeVisible();
+  expect((await sessionState(browser)).email).toBeNull();
+  await browser.locator('#twoFactorCode').fill(secrets.get('mfaBackupCode'));
+  await screen.getByRole('button', '完成验证').click();
+  await expect(browser).toHaveURL(/\/settings\/security\/two-factor$/);
+  // A recovery-code login grants sudo and lands on factor replacement; it also spends one code.
+  const afterUse = await securityOverview(fixture, account);
+  expect(afterUse.data?.recoveryCodesRemaining).toBe(9);
+});
+
+test('recent security activity lists the owner events in order and refuses the list without a session', async ({ app, screen, browser }) => {
+  const fixture = { app, screen, browser };
+  const account = await verifiedAccount(fixture, 'activity');
+  await enrollTotp(fixture, account);
+  await unlockPersonalSudo(fixture, account, '/settings/security/activity');
+  await expect(screen.getByRole('heading', '最近安全记录', { exact: true })).toBeVisible();
+  await expect(screen.getByText('启用了身份验证器', { exact: true })).toBeVisible();
+  const events = await request('/api/v1/auth/security/events');
+  expect(events.status).toBe(200);
+  expect(events.body.data.length).toBeGreaterThanOrEqual(1);
+  expect(events.body.data[0].label).toBe('启用了身份验证器');
+  // Only a new-browser login records an IP; factor enrollment does not.
+  const factorEvents = events.body.data.filter((event: { label: string }) => event.label === '启用了身份验证器');
+  expect(factorEvents.every((event: { ip: string | null }) => event.ip === null)).toBe(true);
+  const browserEvents = events.body.data.filter((event: { label: string }) => event.label === '从新浏览器登录');
+  for (const event of browserEvents) expect(event.ip).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+  const times = events.body.data.map((event: { occurredAt: string }) => Date.parse(event.occurredAt));
+  expect([...times].sort((a, b) => b - a)).toEqual(times);
+  expect(JSON.stringify(events.body)).not.toContain(account.password);
+
+  // Without a session the list and its IPs are refused outright; the event
+  // rows themselves never carry the password or any recovery code.
+  const anonymous = await request('/api/v1/auth/security/events', 'GET', undefined, []);
+  expect({ status: anonymous.status, code: anonymous.body?.code }).toEqual({ status: 401, code: null });
+  expect(JSON.stringify(events.body)).not.toContain(authSecuritySecrets.mfaBackupCode ?? 'no-backup-code-captured');
+});
+
+test('a remotely revoked device loses its session while the current device stays signed in', async ({ app, screen, browser }) => {
+  const fixture = { app, screen, browser };
+  const account = await verifiedAccount(fixture, 'devices');
+  const otherLogin = await fetch(`${process.env.AUTH_E2E_CONTROL}/real-session`, {
+    method: 'POST', body: JSON.stringify({ email: account.username }),
+  });
+  expect(otherLogin.status).toBe(200);
+  const { cookies: otherCookies } = await otherLogin.json() as { cookies: Array<{ name: string; value: string }> };
+  await protectArtifacts(otherCookies.map(cookie => cookie.value));
+  const other = await request('/api/v1/auth/get-session', 'GET', undefined, otherCookies);
+  expect(other.body.user.id).toBeTruthy();
+  await protectArtifacts([other.body.session.token]);
+
+  await unlockPersonalSudo(fixture, account, '/settings/security/devices');
+  await screen.getByRole('button', '查看登录设备').click();
+  await expect(screen.getByRole('button', '退出此设备')).toHaveCount(2);
+  const listed = await request('/api/v1/auth/list-sessions');
+  expect(listed.status).toBe(200);
+  expect(listed.body).toHaveLength(2);
+  expect(listed.body.every((device: object) => !('token' in device))).toBe(true);
+
+  // The other browser's row is the one without the "current device" marker.
+  const revoked = responseFor(/\/api\/v1\/auth\/revoke-session$/, 'POST');
+  const otherRow = browser.locator('#login-devices li:not(:has-text("当前设备"))');
+  await expect(otherRow).toHaveCount(1);
+  await otherRow.getByRole('button', '退出此设备').click();
+  await screen.getByRole('button', '确认退出').click();
+  expect((await revoked).status).toBe(200);
+  await expect(screen.getByRole('button', '退出此设备')).toHaveCount(1);
+  expect((await request('/api/v1/auth/get-session')).body.user.email).toBe(account.username);
+  expect(await request('/api/v1/auth/get-session', 'GET', undefined, otherCookies)).toMatchObject({ status: 200, body: null });
 });

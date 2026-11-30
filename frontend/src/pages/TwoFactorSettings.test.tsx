@@ -42,21 +42,22 @@ describe("two-factor settings page", () => {
     expect(shouldShowEnrollmentBackupCodes("scan", true)).toBe(false);
   });
 
-  it("starts with a password gate and keeps recovery codes hidden", () => {
+  it("relies on the parent sudo gate and keeps recovery codes hidden until they are issued", () => {
     const html = renderToStaticMarkup(
       createElement(
         ThemeProvider,
         null,
         createElement(
           MemoryRouter,
-          { initialEntries: ["/settings/two-factor"] },
+          { initialEntries: ["/settings/security/two-factor"] },
           createElement(TwoFactorSettings)
         )
       )
     );
 
     expect(html).toContain("设置二次验证");
-    expect(html).toContain("当前密码");
+    expect(html).toContain("绑定身份验证器");
+    expect(html).not.toContain("当前密码");
     expect(html).not.toContain("备用恢复码");
   });
 

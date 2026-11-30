@@ -30,14 +30,23 @@ error codes, query parameters, and the authentication gate (`x-auth-gate`) for o
 operation. The base document writes these entries for Better Auth custom-plugin
 endpoints, and the Better Auth merge prefers them over plugin-generated schemas
 while keeping Better Auth's security replacement, operation IDs, and Turnstile
-parameters. New business operations wrap success in `{data}`; Better Auth native
-operations keep their client-readable response. Both report failures as Better
-Auth `APIError` bodies with a documented `code`.
+parameters. New business operations report failures as RFC 9457 Problem Details
+with a documented `code` and a Better Auth compatible `message`. Better Auth
+native operations keep their existing client-readable success and error bodies.
+The HTTP adapter in `src/api/v1/auth.ts` applies the Problem Details conversion
+only to custom business endpoints; Cloudflare does not validate responses.
 
-Entries marked `planned` are reserved by the specification but have no runtime
-handler yet. They appear in every generated artifact with `x-planned: true`, and
-`documentedHttpOperations` is the only inventory that includes them; the runtime
-404/405 fallback and `allowedMethods` keep using `listHttpOperations`.
+New business operations wrap success in `{data}`, except `password-reset/open`,
+which retains its existing flat `{status, expiresAt}` response. Security events
+return `{data, nextCursor}` at the top level. Registration flows may include
+`email` for restoration in the original browser. While awaiting the first email,
+`emailSent` reports whether this application has its own live message when another
+application may hold the shared 60-second mailbox cooldown. Change-email flows may
+include `targetEmail`. These fields are optional and exclusive to their purpose.
+
+`listHttpOperations` is the only source of published paths, for the served
+document, generated artifacts, runtime 404/405 fallback, and `allowedMethods`.
+Contract entries whose runtime route is not mounted do not create OpenAPI paths.
 
 Password, recovery-code, TOTP-secret and session-token fields are `writeOnly` in
 both the complete contract and the Cloudflare projection. The Cloudflare

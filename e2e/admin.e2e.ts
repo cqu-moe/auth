@@ -2,7 +2,7 @@ import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { administrator, newMember, restore, request, setRole, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
-import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn } from './auth-fixture';
+import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn, unlockPersonalSudo } from './auth-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
 import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture } from './turnstile.mjs';
@@ -300,12 +300,14 @@ test('administrator session revocation preserves other devices and user session 
   const other = await request('/api/v1/auth/get-session', 'GET', undefined, otherCookies);
   expect(other.body.user.id).toBe(member.user.id);
   await protectArtifacts([other.body.session.token]);
+  await unlockPersonalSudo(fixture, member.account, '/settings/security/devices');
+  await expect(screen.getByRole('heading', '登录设备', { exact: true })).toBeVisible();
   await screen.getByRole('button', '查看登录设备').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(2);
   const ownSessions = await request('/api/v1/auth/list-sessions');
-  expect(ownSessions.body.every((session: { userId: string }) => session.userId === member.user.id)).toBe(true);
-  const crossOwner = await request('/api/v1/auth/revoke-session', 'POST', { token: admin.session.token });
-  expect(crossOwner.status).toBe(200); // Native non-owner revocation is deliberately a no-op.
+  expect(ownSessions.body.map((session: { id: string }) => session.id).sort()).toEqual([member.session.id, other.body.session.id].sort());
+  const crossOwner = await request('/api/v1/auth/revoke-session', 'POST', { sessionId: admin.session.id });
+  expect(crossOwner.status).toBe(404);
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
   const adminDenial = await request('/api/v1/auth/admin/revoke-user-session', 'POST', { sessionToken: admin.session.token });
   expect(adminDenial.status).toBe(403);
@@ -318,6 +320,8 @@ test('administrator session revocation preserves other devices and user session 
   expect((await request('/api/v1/auth/get-session')).body.user.id).toBe(member.user.id);
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
   await browser.reload();
+  // Sudo survives a reload inside its fixed window, so the list reloads unlocked.
+  await expect(screen.getByRole('button', '查看登录设备')).toBeVisible();
   await screen.getByRole('button', '查看登录设备').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(1);
 });

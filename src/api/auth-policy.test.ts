@@ -22,6 +22,8 @@ describe("deterministic API authentication policy", () => {
     ["POST", "/api/v1/auth/email-otp/check-verification-otp", "session"],
     ["POST", "/api/v1/auth/email-otp/verify-email", "public"],
     ["POST", "/api/v1/auth/email-otp/request-email-change", "session"],
+    ["POST", "/api/v1/auth/security/email-changes", "session"],
+    ["POST", "/api/v1/auth/security/email-changes/:flowId/commit", "session"],
     ["GET", "/api/v1/auth/get-session", "optional-session"],
     ["POST", "/api/v1/auth/sign-in/email", "public"],
     ["POST", "/api/v1/auth/sign-out", "session"],
@@ -60,7 +62,6 @@ describe("deterministic API authentication policy", () => {
   it("characterizes public, optional-session, session, Bearer, client-auth, and admin gates", async () => {
     const fixture = createHttpFixture();
     const passwordLoginToken = "turnstile-password-login";
-    const emailChangeToken = "turnstile-email-change";
     const emailVerificationToken = "turnstile-email-verification";
     fixture.env.TURNSTILE_SECRET = "test-turnstile-secret";
     vi.stubGlobal("fetch", vi.fn(async (_url: unknown, init?: RequestInit) => {
@@ -91,7 +92,7 @@ describe("deterministic API authentication policy", () => {
       expect(await login.json()).toMatchObject({ code: "INVALID_EMAIL_OR_PASSWORD" });
 
       for (const [path, init] of [
-        ["/api/v1/auth/email-otp/request-email-change", { method: "POST", headers: { "content-type": "application/json", [TURNSTILE_TOKEN_HEADER]: emailChangeToken }, body: '{"newEmail":"next@example.test"}' }],
+        ["/api/v1/auth/security/email-changes", { method: "POST", headers: { "content-type": "application/json" }, body: '{"newEmail":"next@example.test"}' }],
         ["/api/v1/auth/admin/ban-user", { method: "POST", headers: { "content-type": "application/json" }, body: '{"userId":"target-user"}' }],
         ["/api/v1/auth/oauth2/userinfo", {}],
       ] as const) {
@@ -118,8 +119,8 @@ describe("deterministic API authentication policy", () => {
           },
           body: JSON.stringify(body),
         }, fixture.env);
-        expect(response.status, path).toBe(403);
-        expect(await response.json(), path).toMatchObject({ code: "CURRENT_EMAIL_OTP_ONLY" });
+        expect(response.status, path).toBe(400);
+        expect(await response.json(), path).toMatchObject({ code: "EMAIL_PROOF_FLOW_REQUIRED" });
       }
     } finally {
       vi.unstubAllGlobals();

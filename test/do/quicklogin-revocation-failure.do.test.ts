@@ -32,7 +32,9 @@ async function securityFixture(path: string) {
   const post = (endpoint: string, body: unknown) => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/${endpoint}`, { method: "POST", headers, body: JSON.stringify(body) }));
   let body: Record<string, unknown> = {};
   let resetIdentifier: string | undefined;
-  if (path === "change-password") {
+  if (path.startsWith("revoke-")) {
+    expect((await withFakeResend(() => post("security/challenge", { password: "old-test-password", purpose: "sudo" }))).status).toBe(200);
+  } else if (path === "change-password") {
     expect((await post("security/challenge", { password: "old-test-password", purpose: "password" })).status).toBe(200);
     body = { currentPassword: "old-test-password", newPassword: "new-test-password", revokeOtherSessions: true };
   } else if (path.startsWith("admin/")) {
