@@ -10,7 +10,7 @@ type WhereValue = string | number | boolean | string[] | Date | number[] | null;
 interface WhereField {
   field: string;
   value: WhereValue;
-  operator?: "eq" | "starts_with";
+  operator?: "eq" | "ne" | "starts_with";
 }
 
 interface RefreshTokenRow extends OAuthTokenRow {
@@ -95,7 +95,8 @@ export async function revokeUserOAuthTokens(
 export async function assertRefreshTokenUserNotBanned(
   adapter: OAuthTokenAdapter,
   refreshToken: unknown,
-  rotationReplayClientId?: string
+  rotationReplayClientId?: string,
+  independentDeviceGrant = false
 ): Promise<void> {
   if (typeof refreshToken !== "string" || refreshToken.length === 0) return;
   const row = await adapter.findOne<RefreshTokenRow>({
@@ -123,20 +124,23 @@ export async function assertRefreshTokenUserNotBanned(
     model: "user",
     where: [{ field: "id", value: row.userId }],
   });
-  const session = row.sessionId ? await adapter.findOne<{ userId: string; expiresAt: Date }>({
+  const session = !independentDeviceGrant && row.sessionId ? await adapter.findOne<{ userId: string; expiresAt: Date }>({
     model: "session", where: [{ field: "id", value: row.sessionId }],
   }) : null;
-  if (user && !isBanned(user) && session?.userId === row.userId && new Date(session.expiresAt).getTime() > Date.now()) return;
+  if (user && !isBanned(user) && (independentDeviceGrant ||
+      session?.userId === row.userId && new Date(session.expiresAt).getTime() > Date.now())) return;
   throw new APIError("BAD_REQUEST", {
     code: "INVALID_GRANT",
     message: "invalid refresh token",
   });
 }
 
-export async function revokeSessionOAuthTokens(adapter: OAuthTokenAdapter, sessionId: string) {
+export async function revokeSessionOAuthTokens(adapter: OAuthTokenAdapter, sessionId: string, quickloginClientId?: string) {
   for (;;) {
     const rows = await adapter.findMany<{ id: string }>({ model: "oauthRefreshToken", where: [
       { field: "sessionId", value: sessionId }, { field: "revoked", value: null },
+      // Native sign-out still revokes this client's non-offline credentials.
+      ...(quickloginClientId ? [{ field: "clientId", operator: "ne" as const, value: quickloginClientId }] : []),
     ], limit: 100 });
     if (!rows.length) return;
     for (const row of rows) await adapter.update({ model: "oauthRefreshToken", where: [{ field: "id", value: row.id }], update: { revoked: new Date() } });

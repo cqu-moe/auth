@@ -234,6 +234,9 @@ it("revokes genuine device OAuth tokens while preserving approved Worker RPC and
   } }, { websiteSession: fixture.websiteSession })).rejects.toBeDefined();
   expect(pendingCode).toBeDefined();
   await expect(verifyQuickloginBearer(install.request(), env)).resolves.toMatchObject({ userId });
+  await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(userId).run();
+  const offline = await install.refresh();
+  await expect(verifyQuickloginBearer(offline.request(), env)).resolves.toMatchObject({ userId });
   const clientId = crypto.randomUUID();
   const adapter = (await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context).adapter;
   await adapter.create({ model: "oauthClient", data: { clientId, clientSecret: await hashOAuthClientSecret("rpc-test-secret"), redirectUris: ["https://schedule.example/callback"], tokenEndpointAuthMethod: "client_secret_basic", metadata: { subsystem: "calendar", rpcMethods: ["getCaps", "cquHarvest"] } } });
@@ -247,6 +250,8 @@ it("revokes genuine device OAuth tokens while preserving approved Worker RPC and
   expect((await reset(userId)).status).toBe(200);
   await expect(verifyQuickloginBearer(install.request(), env)).rejects.toBeDefined();
   await expect(install.refresh()).rejects.toBeDefined();
+  await expect(verifyQuickloginBearer(offline.request(), env)).rejects.toBeDefined();
+  await expect(offline.refresh()).rejects.toBeDefined();
   expect((await fixture.authHandler(pendingCode!)).ok).toBe(false);
   expect(await rpc.getCaps(args)).toMatchObject({ calendar: { sync: true } });
   expect(await rpc.cquHarvest({ ...args, navUrl: "https://my.cqu.edu.cn/workspace/curriculum" })).toMatchObject({ captures: [], fetches: [] });

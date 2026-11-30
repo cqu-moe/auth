@@ -23,6 +23,7 @@ import { resolveCaps, subsystemForAccessToken } from "./services/entitlements";
 import { isolatedAuthCookies } from "./services/auth-cookies";
 import { enforceFirstPartyConsent } from "./services/first-party-consent";
 import { currentDeviceAuthority } from "./services/device-authority";
+import { QuickloginAccountClient, QuickloginAccountClientError } from "./services/quicklogin/account-client";
 import { getCquBinding } from "./services/cqu-binding";
 import { authUrls } from "./auth-config";
 import { DEVICE_SCOPE } from "./services/quicklogin/contracts";
@@ -100,6 +101,16 @@ export function createAuth(env: Env, request: Request) {
   const emailFrom = env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>";
   const urls = authUrls(env.BETTER_AUTH_URL);
   const quickloginConsentReference = createQuickloginConsentReference(env);
+  const revokeDeviceGrants = async (userId: string) => {
+    if (env.QUICKLOGIN_CLIENT_ID) await new QuickloginAccountClient(env).revokeAllGrants(userId);
+  };
+  const oauthAuthority = async (adapter: OAuthTokenAdapter, payload: Record<string, unknown>) => {
+    try { return await currentDeviceAuthority(adapter, payload, env); }
+    catch (error) {
+      if (error instanceof QuickloginAccountClientError && ["FORBIDDEN", "DEVICE_REVOKED"].includes(error.code)) return null;
+      throw error;
+    }
+  };
   const sendEmail = async (
     input: Parameters<Resend["emails"]["send"]>[0] & {
       from: string;
@@ -129,7 +140,10 @@ export function createAuth(env: Env, request: Request) {
           enabled: true,
           revokeSessionsOnPasswordReset: true,
           onPasswordReset: async ({ user }) => {
-            await clearDeviceTrust((await createAuth(env, request).$context).adapter, user.id);
+            const { adapter } = await createAuth(env, request).$context;
+            await revokeDeviceGrants(user.id);
+            await revokeUserOAuthTokens(adapter, user.id);
+            await clearDeviceTrust(adapter, user.id);
           },
           sendResetPassword: async ({ user, url }) => {
             await sendEmail({
@@ -151,11 +165,12 @@ export function createAuth(env: Env, request: Request) {
             delete: {
               before: async (session, context) => {
                 const adapter = context?.context.adapter ?? (await createAuth(env, request).$context).adapter;
-                await revokeSessionOAuthTokens(adapter, session.id);
+                await revokeSessionOAuthTokens(adapter, session.id, env.QUICKLOGIN_CLIENT_ID);
               },
             },
           },
           user: {
+            delete: { before: async (user) => { await revokeDeviceGrants(user.id); } },
             update: {
               // Every ban path (native /admin/ban-user, admin routes, v1 API)
               // funnels through updateUser, so this is the single choke point
@@ -166,6 +181,7 @@ export function createAuth(env: Env, request: Request) {
                   banExpires?: Date | string | null;
                 };
                 if (!context || !isBanned(banned)) return;
+                await revokeDeviceGrants(user.id);
                 await revokeUserOAuthTokens(
                   context.context.adapter as OAuthTokenAdapter,
                   user.id
@@ -182,6 +198,7 @@ export function createAuth(env: Env, request: Request) {
             }
             if (["/change-password", "/security/passkey/change-password"].includes(ctx.path) && !(ctx.context.returned instanceof APIError) && ctx.context.session) {
               const current = ctx.context.session.session;
+              await revokeDeviceGrants(current.userId);
               const sessions = await ctx.context.internalAdapter.listSessions(current.userId);
               await ctx.context.internalAdapter.deleteSessions(sessions.filter(session => session.id !== current.id).map(session => session.token));
               await clearDeviceTrust(ctx.context.adapter, current.userId);
@@ -190,10 +207,23 @@ export function createAuth(env: Env, request: Request) {
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
               await clearDeviceTrust(ctx.context.adapter, ctx.context.session.user.id);
             }
+            if (["/revoke-sessions", "/revoke-other-sessions"].includes(ctx.path) &&
+                !(ctx.context.returned instanceof APIError) && ctx.context.session) {
+              // Independent devices have no current browser session to exempt.
+              await revokeDeviceGrants(ctx.context.session.user.id);
+              if (ctx.path === "/revoke-sessions") await revokeUserOAuthTokens(ctx.context.adapter, ctx.context.session.user.id);
+            }
+            if (["/admin/reset-authentication", "/admin/set-user-password", "/admin/revoke-user-sessions"].includes(ctx.path) &&
+                !(ctx.context.returned instanceof APIError) && ctx.body?.userId != null) {
+              const userId = String(ctx.body.userId);
+              await revokeDeviceGrants(userId);
+              // Recovery already deletes tokens in its revision-fenced D1 transaction.
+              if (ctx.path !== "/admin/reset-authentication") await revokeUserOAuthTokens(ctx.context.adapter, userId);
+            }
             if (ctx.path !== "/oauth2/introspect") return;
             const result = ctx.context.returned as Record<string, unknown> | undefined;
             if (!result || result.active !== true) return;
-            const authority = await currentDeviceAuthority(ctx.context.adapter, result);
+            const authority = await oauthAuthority(ctx.context.adapter, result);
             if (!authority) return ctx.json({ active: false });
             const { user, client } = authority;
             const sub = subsystemForAccessToken({ user, metadata: client.metadata });
@@ -232,19 +262,15 @@ export function createAuth(env: Env, request: Request) {
                 client_id?: unknown;
                 refresh_token?: unknown;
               } | undefined;
-              if (body?.grant_type === "refresh_token") {
-                await assertRefreshTokenUserNotBanned(
-                  ctx.context.adapter,
-                  body?.refresh_token,
-                  env.QUICKLOGIN_CLIENT_ID
-                );
-              }
               try {
-                await assertQuickloginRefreshAllowed(env, ctx.context.adapter, {
+                const independentDeviceGrant = await assertQuickloginRefreshAllowed(env, ctx.context.adapter, {
                   grantType: body?.grant_type,
                   clientId: body?.client_id,
                   refreshToken: body?.refresh_token,
                 });
+                if (body?.grant_type === "refresh_token") await assertRefreshTokenUserNotBanned(
+                  ctx.context.adapter, body.refresh_token, env.QUICKLOGIN_CLIENT_ID, independentDeviceGrant
+                );
               } catch (error) {
                 if (error instanceof QuickloginOAuthError) {
                   throw new APIError("BAD_REQUEST", {
@@ -334,7 +360,7 @@ export function createAuth(env: Env, request: Request) {
             // Check current authority without consuming the same proof twice.
             customUserInfoClaims: async ({ jwt }) => {
               const { adapter } = await createAuth(env, request).$context;
-              if (!(await currentDeviceAuthority(adapter, jwt))) {
+              if (!(await oauthAuthority(adapter, jwt))) {
                 throw new APIError("UNAUTHORIZED", { code: "INVALID_TOKEN", message: "Invalid access token" });
               }
               return {};

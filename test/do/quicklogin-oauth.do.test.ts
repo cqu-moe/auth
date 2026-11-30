@@ -83,7 +83,7 @@ describe("quicklogin OAuth grants", () => {
   });
 
   it.each(["session-ended", "session-expired", "user-banned"])(
-    "rejects cached refresh responses after %s", async (change) => {
+    "retains device renewal across website expiry but rejects a banned user: %s", async (change) => {
       const fixture = await createOAuthFixture(env);
       const install = await authorizeOfficialInstall(fixture, { websiteSession: fixture.websiteSession });
       const rotated = await install.refresh();
@@ -97,8 +97,18 @@ describe("quicklogin OAuth grants", () => {
         await env.DATABASE.prepare('UPDATE user SET banned = 1 WHERE id = ?')
           .bind(fixture.websiteSession.userId).run();
       }
-      await expect(install.refresh()).rejects.toMatchObject({ stage: "refresh" });
-      await expect(rotated.refresh()).rejects.toMatchObject({ stage: "refresh" });
+      if (change === "user-banned") {
+        await expect(install.refresh()).rejects.toMatchObject({ stage: "refresh" });
+        await expect(rotated.refresh()).rejects.toMatchObject({ stage: "refresh" });
+      } else {
+        const replayed = await install.refresh();
+        expect(replayed.request().headers.get("authorization")).toBe(rotated.request().headers.get("authorization"));
+        // A replayed old JWT retains sid; the returned refresh credential replaces it.
+        await expect(verifyQuickloginBearer(replayed.request(), env)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+        const renewed = await replayed.refresh();
+        expect(accessTokenPayload(renewed)).not.toHaveProperty("sid");
+        await expect(verifyQuickloginBearer(renewed.request(), env)).resolves.toBeDefined();
+      }
     }
   );
 

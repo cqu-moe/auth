@@ -39,6 +39,7 @@ export type AccountCommand =
   | { type: "set_device_enabled"; deviceId: string; enabled: boolean; expectedGeneration?: number }
   | { type: "set_master_enabled"; enabled: boolean }
   | { type: "revoke_device"; deviceId: string }
+  | { type: "revoke_all_grants" }
   | { type: "notify_binding_changed" }
   | {
       type: "heartbeat";
@@ -327,30 +328,41 @@ export function reduceAccount(
       eventSeeds.push({ kind: "projection" });
       break;
     }
-    case "revoke_device": {
-      const device = state.devices[command.deviceId];
-      if (!device || device.revokedAt !== null) break;
-      device.enabled = false;
-      device.revokedAt = now;
-      device.generation = increment(device.generation);
-      const grant = state.grants[device.grantId];
-      if (grant) {
+    case "revoke_device":
+    case "revoke_all_grants": {
+      const devices = command.type === "revoke_device" ? [state.devices[command.deviceId]] : Object.values(state.devices);
+      for (const device of devices) {
+        if (!device || device.revokedAt !== null) continue;
+        device.enabled = false;
+        device.revokedAt = now;
+        device.generation = increment(device.generation);
+        const grant = state.grants[device.grantId];
+        if (grant) {
+          grant.state = "revoked";
+          grant.revokedAt = now;
+        }
+        changed = true;
+        eventSeeds.push({
+          kind: "device-notify",
+          deviceId: device.deviceId,
+          generation: device.generation,
+        });
+        eventSeeds.push({
+          kind: "revoke-oauth-family",
+          deviceId: device.deviceId,
+          generation: device.generation,
+          grantId: device.grantId,
+        });
+      }
+      // Include grants whose authorization code has not registered a device yet.
+      if (command.type === "revoke_all_grants") for (const grant of Object.values(state.grants)) {
+        if (grant.state === "revoked") continue;
         grant.state = "revoked";
         grant.revokedAt = now;
+        changed = true;
+        eventSeeds.push({ kind: "revoke-oauth-family", grantId: grant.grantId });
       }
-      changed = true;
-      eventSeeds.push({
-        kind: "device-notify",
-        deviceId: device.deviceId,
-        generation: device.generation,
-      });
-      eventSeeds.push({
-        kind: "revoke-oauth-family",
-        deviceId: device.deviceId,
-        generation: device.generation,
-        grantId: device.grantId,
-      });
-      eventSeeds.push({ kind: "projection" });
+      if (changed) eventSeeds.push({ kind: "projection" });
       break;
     }
     case "heartbeat": {
@@ -452,6 +464,7 @@ export function reduceAccount(
       result = listDevicesFromState(state, now);
       break;
     case "revoke_device":
+    case "revoke_all_grants":
     case "heartbeat":
     case "notify_binding_changed":
       result = undefined;

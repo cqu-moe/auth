@@ -25,7 +25,7 @@ async function verifySignatureAndAuthority(token: string, env: Env) {
     jwksFetch: () => readLocalJwks(env),
   });
   const { adapter } = await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context;
-  if (!(await currentDeviceAuthority(adapter, payload))) throw new Error("DEVICE_AUTHORITY_INACTIVE");
+  if (!(await currentDeviceAuthority(adapter, payload, env))) throw new Error("DEVICE_AUTHORITY_INACTIVE");
   return payload;
 }
 

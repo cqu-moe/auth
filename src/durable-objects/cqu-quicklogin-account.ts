@@ -226,6 +226,9 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
             readNow(payload.now)
           );
           break;
+        case "revoke_all_grants":
+          result = await this.mutate({ type: "revoke_all_grants" }, readNow(payload.now));
+          break;
         case "get_device_authority": {
           const state = await this.readAccount();
           result = getDeviceAuthorityFromState(

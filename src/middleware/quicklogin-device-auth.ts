@@ -28,7 +28,8 @@ export async function verifyQuickloginBearer(request: Request, env: Env): Promis
   let payload: Record<string, unknown>;
   try {
     payload = await verifyAuthAccessTokenRequest(request, env) as Record<string, unknown>;
-  } catch {
+  } catch (error) {
+    if (error instanceof QuickloginAccountClientError && error.code === "DEVICE_REVOKED") fail("DEVICE_REVOKED");
     fail("UNAUTHORIZED");
   }
   const userId = payload.sub;

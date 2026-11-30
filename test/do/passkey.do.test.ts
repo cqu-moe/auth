@@ -145,6 +145,12 @@ it("rejects expired, replayed and cross-session registration, login and step-up 
 it("uses UV Passkey alone for password and factor mutations without weakening the password path", async () => {
   const { authenticator } = await import("./passkey-authenticator");
   const { api, headers, get, post } = await passkeyFixture("admin", true);
+  const { env } = await import("cloudflare:test");
+  const { QuickloginAccountClient } = await import("../../src/services/quicklogin/account-client");
+  const owner = await (await get("/get-session")).json<{ user: { id: string } }>();
+  const accounts = new QuickloginAccountClient(env);
+  const grant = await accounts.createPendingGrant(owner.user.id, env.QUICKLOGIN_CLIENT_ID, Date.now());
+  await accounts.activateGrant(owner.user.id, grant.grantId, Date.now());
   const device = await authenticator();
   const options = await (await get("/passkey/generate-register-options")).json<{ challenge: string }>();
   expect((await post("/passkey/verify-registration", { response: await device.register(options.challenge) })).status).toBe(200);
@@ -156,9 +162,11 @@ it("uses UV Passkey alone for password and factor mutations without weakening th
   };
   await prove("email");
   expect((await change()).status).toBe(403);
+  await expect(accounts.assertGrant(owner.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).resolves.toBeDefined();
   await prove("password");
   expect((await change()).status).toBe(200);
-  const { env } = await import("cloudflare:test"); const { createAuth } = await import("../../src/auth");
+  await expect(accounts.assertGrant(owner.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+  const { createAuth } = await import("../../src/auth");
   const auth = createAuth(env, new Request(env.BETTER_AUTH_URL)); const context = await auth.$context;
   const current = await auth.api.getSession({ headers });
   expect(current).not.toBeNull();

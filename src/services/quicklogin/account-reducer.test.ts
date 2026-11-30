@@ -160,6 +160,121 @@ describe("reduceAccount", () => {
     ]);
   });
 
+  it("revokes every device and grant in one reduction without touching master", () => {
+    const input = state({
+      deviceLimit: 4,
+      devices: {
+        enabled: device({ deviceId: "enabled", grantId: "grant-enabled", generation: 3 }),
+        paused: device({
+          deviceId: "paused",
+          grantId: "grant-paused",
+          enabled: false,
+          enabledAt: null,
+          disabledReason: "user",
+          generation: 5,
+        }),
+        revoked: device({ deviceId: "revoked", grantId: "grant-revoked", revokedAt: NOW - 500, generation: 9 }),
+      },
+      grants: {
+        "grant-enabled": grant({ grantId: "grant-enabled", deviceId: "enabled" }),
+        "grant-paused": grant({ grantId: "grant-paused", deviceId: "paused" }),
+        "grant-revoked": grant({ grantId: "grant-revoked", deviceId: "revoked", state: "revoked", revokedAt: NOW - 500 }),
+        "grant-pending": grant({ grantId: "grant-pending", deviceId: null, state: "pending", expiresAt: NOW + 60_000 }),
+        "grant-unregistered": grant({ grantId: "grant-unregistered", deviceId: null }),
+      },
+    });
+
+    const result = reduce(input, { type: "revoke_all_grants" });
+
+    expect(result.state.masterEnabled).toBe(true);
+    expect(result.state.deviceLimit).toBe(4);
+    expect(result.state.devices.enabled).toMatchObject({ enabled: false, revokedAt: NOW, generation: 4 });
+    expect(result.state.devices.paused).toMatchObject({ enabled: false, revokedAt: NOW, generation: 6 });
+    expect(result.state.devices.revoked).toMatchObject({ revokedAt: NOW - 500, generation: 9 });
+    expect(Object.fromEntries(
+      Object.entries(result.state.grants).map(([id, record]) => [id, record.state])
+    )).toEqual({
+      "grant-enabled": "revoked",
+      "grant-paused": "revoked",
+      "grant-revoked": "revoked",
+      "grant-pending": "revoked",
+      "grant-unregistered": "revoked",
+    });
+    expect(result.state.grants["grant-pending"]).toMatchObject({ revokedAt: NOW, expiresAt: NOW + 60_000 });
+    expect(result.state.grants["grant-unregistered"]).toMatchObject({ revokedAt: NOW, deviceId: null });
+    expect(input.devices.enabled.revokedAt).toBeNull();
+    expect(input.grants["grant-pending"].state).toBe("pending");
+  });
+
+  it("emits one notify and one family revocation per live device, plus orphan grants, only once", () => {
+    const input = state({
+      devices: {
+        first: device({ deviceId: "first", grantId: "grant-first" }),
+        second: device({ deviceId: "second", grantId: "grant-second", generation: 7 }),
+      },
+      grants: {
+        "grant-first": grant({ grantId: "grant-first", deviceId: "first" }),
+        "grant-second": grant({ grantId: "grant-second", deviceId: "second" }),
+        "grant-pending": grant({ grantId: "grant-pending", deviceId: null, state: "pending", expiresAt: NOW + 60_000 }),
+      },
+    });
+
+    const result = reduce(input, { type: "revoke_all_grants" });
+    const repeated = reduce(result.state, { type: "revoke_all_grants" }, NOW + 1_000);
+
+    const revocations = result.events.filter((event) => event.kind === "revoke-oauth-family");
+    expect(revocations.map((event) => event.grantId).sort()).toEqual([
+      "grant-first",
+      "grant-pending",
+      "grant-second",
+    ]);
+    expect(revocations.find((event) => event.grantId === "grant-second")).toMatchObject({ deviceId: "second", generation: 8 });
+    expect(revocations.find((event) => event.grantId === "grant-pending")).not.toHaveProperty("deviceId");
+    expect(revocations.find((event) => event.grantId === "grant-pending")).not.toHaveProperty("generation");
+    expect(result.events.filter((event) => event.kind === "device-notify").map((event) => [event.deviceId, event.generation])).toEqual([
+      ["first", 2],
+      ["second", 8],
+    ]);
+    expect(result.events.filter((event) => event.kind === "projection")).toHaveLength(1);
+    expect(result.state.revision).toBe(input.revision + 1);
+
+    expect(repeated.events).toEqual([]);
+    expect(repeated.state.revision).toBe(result.state.revision);
+    expect(repeated.state.devices.second.generation).toBe(8);
+    expect(repeated.state.grants["grant-pending"].revokedAt).toBe(NOW);
+  });
+
+  it("keeps single-device revocation scoped and idempotent", () => {
+    const input = state({
+      devices: {
+        first: device({ deviceId: "first", grantId: "grant-first" }),
+        second: device({ deviceId: "second", grantId: "grant-second" }),
+      },
+      grants: {
+        "grant-first": grant({ grantId: "grant-first", deviceId: "first" }),
+        "grant-second": grant({ grantId: "grant-second", deviceId: "second" }),
+        "grant-pending": grant({ grantId: "grant-pending", deviceId: null, state: "pending", expiresAt: NOW + 60_000 }),
+      },
+    });
+
+    const result = reduce(input, { type: "revoke_device", deviceId: "first" });
+    const repeated = reduce(result.state, { type: "revoke_device", deviceId: "first" }, NOW + 1_000);
+
+    expect(result.state.devices.first).toMatchObject({ revokedAt: NOW, generation: 2 });
+    expect(result.state.devices.second).toMatchObject({ revokedAt: null, generation: 1, enabled: true });
+    expect(result.state.grants["grant-first"].state).toBe("revoked");
+    expect(result.state.grants["grant-second"].state).toBe("active");
+    expect(result.state.grants["grant-pending"].state).toBe("pending");
+    expect(result.events.map((event) => event.kind)).toEqual([
+      "device-notify",
+      "revoke-oauth-family",
+      "projection",
+    ]);
+    expect(result.events.find((event) => event.kind === "revoke-oauth-family")?.grantId).toBe("grant-first");
+    expect(repeated.events).toEqual([]);
+    expect(repeated.state.revision).toBe(result.state.revision);
+  });
+
   it("reduces quota to zero without changing master and never auto-enables on increase", () => {
     const reduced = reduce(state(), { type: "apply_quota", limit: 0 });
 
