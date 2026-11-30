@@ -140,8 +140,14 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
       let body = ''; for await (const chunk of req) body += chunk;
       const request = JSON.parse(body);
       if (request?.type === 'reset-token' && /^[A-Za-z0-9_-]+$/.test(request.token ?? '')) {
-        const result = await db.prepare("UPDATE verification SET \"expiresAt\"='2000-01-01T00:00:00.000Z', createdAt='1999-12-31T23:30:00.000Z' WHERE identifier=?")
-          .bind(`reset-password:${request.token}`).run();
+        const identifier = `reset-password:${request.token}`;
+        // Model the passage of the whole reset window, including this email's shorter resend interval.
+        const [result] = await db.batch([
+          db.prepare("UPDATE verification SET \"expiresAt\"='2000-01-01T00:00:00.000Z', createdAt='1999-12-31T23:30:00.000Z' WHERE identifier=?")
+            .bind(identifier),
+          db.prepare("UPDATE account_email_cooldown SET resendAt=0 WHERE purpose='password_reset' AND reservation=(SELECT id FROM verification WHERE identifier=?)")
+            .bind(identifier),
+        ]);
         if (!result.meta.changes) res.writeHead(404).end(); else res.writeHead(204).end();
       } else if (request?.type === 'recent-auth' && /^[^@\s]+@example\.test$/.test(request.email ?? '') &&
           ['password', 'email', 'mfa', 'sudo', 'admin', 'strong'].includes(request.purpose)) {
