@@ -9117,6 +9117,55 @@
         "security": [],
         "parameters": [
           {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_description",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "id",
             "in": "path",
             "required": true,
@@ -9232,6 +9281,55 @@
         "operationId": "post_api_v1_auth_callback_id",
         "security": [],
         "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error_description",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "id",
             "in": "path",
@@ -11290,7 +11388,24 @@
         "description": "Get the current session",
         "operationId": "get_api_v1_auth_get_session",
         "security": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "disableCookieCache",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "description": "Disable cookie cache and fetch session from database"
+            }
+          },
+          {
+            "name": "disableRefresh",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "description": "Disable session refresh. Useful for checking session status, without updating the session"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -12660,6 +12775,161 @@
         "summary": "POST auth /oauth2/authorize"
       }
     },
+    "/api/v1/auth/oauth2/client/rotate-keys": {
+      "post": {
+        "tags": [
+          "Oauth-provider"
+        ],
+        "description": "Replaces the signing keys of a private_key_jwt client. The request is authenticated by a client assertion signed with one of the client's current keys and addressed to this endpoint. Keys left out of the new set stop verifying at once.",
+        "operationId": "post_api_v1_auth_oauth2_client_rotate_keys",
+        "security": [
+          {
+            "oauthClientAuth": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "client_assertion": {
+                    "type": "string"
+                  },
+                  "client_assertion_type": {
+                    "type": "string"
+                  },
+                  "jwks": {
+                    "type": "object",
+                    "properties": {
+                      "keys": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      }
+                    },
+                    "required": [
+                      "keys"
+                    ]
+                  }
+                },
+                "required": [
+                  "client_assertion",
+                  "client_assertion_type",
+                  "jwks"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "POST auth /oauth2/client/rotate-keys"
+      }
+    },
     "/api/v1/auth/oauth2/client/rotate-secret": {
       "post": {
         "tags": [
@@ -12852,14 +13122,22 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "redirect_uri": {
+                    "redirect": {
+                      "type": "boolean",
+                      "description": "Always true. Indicates the caller should redirect to `url`.",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "url": {
                       "type": "string",
-                      "format": "uri",
-                      "description": "The URI to redirect to, either with an authorization code or an error"
+                      "format": "uri-reference",
+                      "description": "The absolute or relative URI to redirect to next."
                     }
                   },
                   "required": [
-                    "redirect_uri"
+                    "redirect",
+                    "url"
                   ]
                 }
               }
@@ -13004,20 +13282,28 @@
         },
         "responses": {
           "200": {
-            "description": "Consent processed successfully",
+            "description": "Authorization flow continued successfully",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "redirect_uri": {
+                    "redirect": {
+                      "type": "boolean",
+                      "description": "Always true. Indicates the caller should redirect to `url`.",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "url": {
                       "type": "string",
-                      "format": "uri",
-                      "description": "The URI to redirect to, either with an authorization code or an error"
+                      "format": "uri-reference",
+                      "description": "The absolute or relative URI to redirect to next."
                     }
                   },
                   "required": [
-                    "redirect_uri"
+                    "redirect",
+                    "url"
                   ]
                 }
               }
@@ -13759,7 +14045,36 @@
         "description": "RP-Initiated Logout endpoint. Accepts standard logout parameters through GET or an application/x-www-form-urlencoded POST body, plus JSON for Better Auth generated-client calls. Requests without a usable id_token_hint may require explicit OP confirmation.",
         "operationId": "get_api_v1_auth_oauth2_end_session",
         "security": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id_token_hint",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "post_logout_redirect_uri",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Logout completed, or an HTML confirmation page was returned for browser navigation. A redirect is used only for an exact registered post_logout_redirect_uri.",
@@ -13893,7 +14208,36 @@
         "description": "RP-Initiated Logout endpoint. Accepts standard logout parameters through GET or an application/x-www-form-urlencoded POST body, plus JSON for Better Auth generated-client calls. Requests without a usable id_token_hint may require explicit OP confirmation.",
         "operationId": "post_api_v1_auth_oauth2_end_session",
         "security": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "id_token_hint",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "post_logout_redirect_uri",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": false,
           "content": {
@@ -18370,7 +18714,15 @@
         "description": "Reset the password for a user",
         "operationId": "post_api_v1_auth_reset_password",
         "security": [],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {

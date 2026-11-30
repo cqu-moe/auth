@@ -120,7 +120,9 @@ it("rejects expired, replayed and cross-session registration, login and step-up 
   headers.set("cookie", `${secondCookie}; ${challengeCookie}`);
   await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
   const crossedRegistration = await post("/passkey/verify-registration", { response: await (await authenticator()).register(pending.challenge) });
-  expect(crossedRegistration.status).toBe(403);
+  expect(crossedRegistration.status).toBe(401);
+  expect(await crossedRegistration.json()).toMatchObject({ code: "SESSION_REQUIRED" });
+  expect(await (await get("/passkey/list-user-passkeys")).json()).toHaveLength(1);
   headers.set("cookie", sourceCookie);
   // Concurrent delivery of the same native login assertion has one winner.
   await post("/sign-out", {});

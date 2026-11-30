@@ -1542,6 +1542,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/oauth2/client/rotate-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * POST auth /oauth2/client/rotate-keys
+         * @description Replaces the signing keys of a private_key_jwt client. The request is authenticated by a client assertion signed with one of the client's current keys and addressed to this endpoint. Keys left out of the new set stop verifying at once.
+         */
+        post: operations["post_api_v1_auth_oauth2_client_rotate_keys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/oauth2/client/rotate-secret": {
         parameters: {
             query?: never;
@@ -8960,7 +8980,15 @@ export interface operations {
     };
     get_api_v1_auth_callback_id: {
         parameters: {
-            query?: never;
+            query?: {
+                code?: string;
+                error?: string;
+                device_id?: string;
+                error_description?: string;
+                state?: string;
+                user?: string;
+                iss?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -9039,7 +9067,15 @@ export interface operations {
     };
     post_api_v1_auth_callback_id: {
         parameters: {
-            query?: never;
+            query?: {
+                code?: string;
+                error?: string;
+                device_id?: string;
+                error_description?: string;
+                state?: string;
+                user?: string;
+                iss?: string;
+            };
             header?: never;
             path: {
                 id: string;
@@ -10304,7 +10340,10 @@ export interface operations {
     };
     get_api_v1_auth_get_session: {
         parameters: {
-            query?: never;
+            query?: {
+                disableCookieCache?: boolean;
+                disableRefresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11037,6 +11076,95 @@ export interface operations {
             };
         };
     };
+    post_api_v1_auth_oauth2_client_rotate_keys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    client_assertion: string;
+                    client_assertion_type: string;
+                    jwks: {
+                        keys: {
+                            [key: string]: unknown;
+                        }[];
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     post_api_v1_auth_oauth2_client_rotate_secret: {
         parameters: {
             query?: never;
@@ -11149,10 +11277,15 @@ export interface operations {
                 content: {
                     "application/json": {
                         /**
-                         * Format: uri
-                         * @description The URI to redirect to, either with an authorization code or an error
+                         * @description Always true. Indicates the caller should redirect to `url`.
+                         * @enum {boolean}
                          */
-                        redirect_uri: string;
+                        redirect: true;
+                        /**
+                         * Format: uri-reference
+                         * @description The absolute or relative URI to redirect to next.
+                         */
+                        url: string;
                     };
                 };
             };
@@ -11242,7 +11375,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Consent processed successfully */
+            /** @description Authorization flow continued successfully */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11250,10 +11383,15 @@ export interface operations {
                 content: {
                     "application/json": {
                         /**
-                         * Format: uri
-                         * @description The URI to redirect to, either with an authorization code or an error
+                         * @description Always true. Indicates the caller should redirect to `url`.
+                         * @enum {boolean}
                          */
-                        redirect_uri: string;
+                        redirect: true;
+                        /**
+                         * Format: uri-reference
+                         * @description The absolute or relative URI to redirect to next.
+                         */
+                        url: string;
                     };
                 };
             };
@@ -11662,7 +11800,12 @@ export interface operations {
     };
     get_api_v1_auth_oauth2_end_session: {
         parameters: {
-            query?: never;
+            query?: {
+                id_token_hint?: string;
+                client_id?: string;
+                post_logout_redirect_uri?: string;
+                state?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11757,7 +11900,12 @@ export interface operations {
     };
     post_api_v1_auth_oauth2_end_session: {
         parameters: {
-            query?: never;
+            query?: {
+                id_token_hint?: string;
+                client_id?: string;
+                post_logout_redirect_uri?: string;
+                state?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14405,7 +14553,9 @@ export interface operations {
     };
     post_api_v1_auth_reset_password: {
         parameters: {
-            query?: never;
+            query?: {
+                token?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

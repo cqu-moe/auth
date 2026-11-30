@@ -213,16 +213,6 @@ export function createAuth(env: Env, request: Request) {
             await enforceFirstPartyConsent(ctx);
             await enforceAuthenticationStrength(ctx);
             await enforcePasskeyRegistration(ctx);
-            if (ctx.path === "/email-otp/change-email") {
-              const session = await getSessionFromCtx(ctx);
-              if (session) {
-                const newEmail = String(ctx.body?.newEmail ?? "").trim().toLowerCase();
-                const challenge = await ctx.context.internalAdapter.findVerificationValue(`change-email-otp-${session.user.email.toLowerCase()}-${newEmail}`);
-                if ((challenge as { authUserId?: string } | null)?.authUserId !== session.user.id) {
-                  throw new APIError("BAD_REQUEST", { message: "请重新请求邮箱验证码" });
-                }
-              }
-            }
             if (ctx.path === "/passkey/generate-register-options") return { context: { query: ctx.query } };
             if (ctx.path === "/two-factor/enable" && ctx.body?.method === "otp") {
               throw new APIError("FORBIDDEN", { message: "邮箱验证码不能作为第二因子" });

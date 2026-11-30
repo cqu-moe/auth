@@ -1,20 +1,11 @@
 import { writeFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { getEndpoints } from "better-auth/api";
-import { createAuth } from "../src/auth";
-import type { Env } from "../src/types";
+import { createTestAuth } from "../src/test-utils/auth";
 
-const database = new DatabaseSync(":memory:");
-const env = {
-  DATABASE: database,
-  BETTER_AUTH_URL: "https://auth.cqu.moe",
-  BETTER_AUTH_SECRET: "local-generation-secret-not-for-production",
-  AUTH_RESEND_API_KEY: "re_local_generation",
-} as unknown as Env;
+const { auth, database } = createTestAuth({ origin: "https://auth.cqu.moe" });
 
 async function main() {
 try {
-  const auth = createAuth(env, new Request("https://auth.cqu.moe"));
   const { api } = getEndpoints(await auth.$context, auth.options);
   const operations = Object.values(api)
     .filter((endpoint) => endpoint.path && !endpoint.options.metadata?.SERVER_ONLY)

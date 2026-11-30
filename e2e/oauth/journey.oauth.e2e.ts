@@ -135,7 +135,7 @@ test('OAuth S256 authorization, DPoP, refresh and one-device revocation preserve
 
   const negative = await appJson('/negative', { body: JSON.stringify({ email: account.username }) });
   expect(negative.firstExchange).toEqual({ status: 200, issued: true, tokenType: 'dpop' });
-  expect(negative.wrongVerifier).toEqual({ status: 401, error: 'invalid_request', rejected: true });
+  expect(negative.wrongVerifier).toEqual({ status: 400, error: 'invalid_grant', rejected: true });
   for (const name of ['wrongCallback', 'replay']) {
     expect(negative[name]).toEqual({ status: 400, error: 'invalid_grant', rejected: true });
   }
