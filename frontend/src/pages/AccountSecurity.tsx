@@ -28,7 +28,7 @@ export function PersonalSudoGate() {
     if (!session) return;
     const abort = new AbortController();
     let timer = 0;
-    const lock = () => setGrant(null);
+    const lock = () => setGrant({ session, expires: 0 });
     (async () => {
       const response = await fetch("/api/v1/auth/security/status?purpose=sudo", { cache: "no-store", signal: abort.signal });
       const result = await response.json();
@@ -56,7 +56,8 @@ export function PersonalSudoGate() {
   if (location.pathname === root && (oldTab || new URLSearchParams(location.search).get("devices") === "1")) {
     return <Navigate replace to={root + "/" + (oldTab ?? "devices")} />;
   }
-  if (session && grant?.session === session && grant.expires > Date.now()) return <Outlet />;
+  if (!session || grant?.session !== session) return <Layout><p role="status">正在检查验证状态…</p></Layout>;
+  if (grant.expires > Date.now()) return <Outlet />;
   return <Layout><PageHeader title="账号安全" description="查看账号安全设置前，请重新验证身份。验证后 15 分钟内可以管理此账号。" />
     {error && <p role="alert">{error}</p>}
     <Button disabled={busy} onClick={async () => {

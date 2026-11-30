@@ -161,6 +161,24 @@ it("keeps the ordinary settings entry on the account page", async () => {
   expect(quickloginProps).not.toHaveBeenCalled();
 });
 
+it("waits for a restored sudo grant before offering another challenge", async () => {
+  const previousFetch = globalThis.fetch;
+  let finishStatus!: (response: Response) => void;
+  const pendingStatus = new Promise<Response>(resolve => { finishStatus = resolve; });
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes("/security/status") ? pendingStatus : previousFetch(input, init));
+
+  await renderSettings("/settings/security");
+  expect(container.textContent).toContain("正在检查验证状态");
+  expect(container.querySelector("button")).toBeNull();
+  expect(actionLink("登录设备")).toBeUndefined();
+
+  await act(async () => {
+    finishStatus(Response.json({ verified: true, expiresAt: new Date(Date.now() + 900_000).toISOString() }));
+  });
+  expect(actionLink("登录设备")?.getAttribute("href")).toBe("/settings/security/devices");
+});
+
 it("updates the single document title during navigation without including query data", async () => {
   await renderSettings("/settings/security");
   expect(document.title).toBe("账号安全 · CQU Auth");

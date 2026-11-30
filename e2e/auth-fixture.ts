@@ -137,9 +137,6 @@ export async function unlockPersonalSudo(
   const taskLink = path === '/settings/security'
     ? fixture.screen.getByRole('navigation', '账号安全', { exact: true })
     : fixture.screen.getByRole('link', '返回账号安全', { exact: true });
-  // The gate first renders locked while its status request is in flight, so a
-  // single early "visible" reading is not final. Record which state settled,
-  // then act on it with an actionability-waiting click instead of re-probing.
   const gate: { state: 'locked' | 'task' } = { state: 'task' };
   await expect.poll(async () => {
     const [locked, shown] = await Promise.all([unlock.isVisible().catch(() => false), taskLink.isVisible().catch(() => false)]);
