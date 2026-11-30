@@ -11,7 +11,7 @@ import EntryLayout from "../components/EntryLayout";
 import Login from "./Login";
 import Register from "./Register";
 import Recover from "./Recover";
-import VerifyEmail from "./VerifyEmail";
+import EmailProof from "./EmailProof";
 import { LegacyResetRedirect } from "../App";
 
 // ThemeProvider 监听系统主题偏好，node/jsdom 测试环境没有 matchMedia。
@@ -78,7 +78,7 @@ let root: Root;
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-location>{location.pathname + location.search}</output>;
+  return <output data-location>{location.pathname + location.search + location.hash}</output>;
 }
 
 async function renderPage(element: React.ReactElement, entry: string) {
@@ -267,7 +267,7 @@ describe("authentication continuation links", () => {
         <ThemeProvider>
           <MemoryRouter initialEntries={[entry]}>
             <Routes>
-              <Route path="/reset-password/confirm" element={<LegacyResetRedirect confirm />} />
+              <Route path="/reset-password/confirm" element={<LegacyResetRedirect />} />
               <Route path="/recover" element={<span>recover</span>} />
             </Routes>
             <LocationProbe />
@@ -279,37 +279,34 @@ describe("authentication continuation links", () => {
     const location = container.querySelector("[data-location]")?.textContent ?? "";
     expect(location).toContain("/recover");
     expect(location).toContain(`redirect=${encodeURIComponent("/cqu/bind")}`);
-    expect(location).toContain("token=legacy-token");
+    expect(location).toContain("#token=legacy-token");
   });
 });
 
-describe("VerifyEmail return handling", () => {
-  it("refetches the session when the original tab becomes active and cleans up", async () => {
-    await renderPage(createElement(VerifyEmail), withRedirectParam("/verify-email", binding));
-    window.dispatchEvent(new Event("focus"));
-    await Promise.resolve();
-    expect(authMocks.refetch).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("重新发送验证码");
-
-    act(() => root.unmount());
-    window.dispatchEvent(new Event("focus"));
-    await Promise.resolve();
-    expect(authMocks.refetch).toHaveBeenCalledTimes(1);
-    root = createRoot(container);
-  });
-
-  it("preserves the binding target when signing out from verification", async () => {
-    await renderPage(createElement(VerifyEmail), withRedirectParam("/verify-email", binding));
-    const signOut = Array.from(container.querySelectorAll("button"))
-      .find((button) => button.textContent === "退出当前账户");
-    await act(async () => {
-      signOut?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      await Promise.resolve();
-    });
-    expect(container.querySelector("[data-location]")?.textContent).toBe(withRedirectParam("/login", binding));
+describe("email proof confirmation", () => {
+  it.each([true, false])("only offers confirmation in the owning registration browser (%s)", async (ownsFlow) => {
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      Response.json({ data: String(input).endsWith("/preview")
+        ? { purpose: "registration", canConfirm: ownsFlow }
+        : { flowId: "application", stage: "email_verified" } }));
+    try {
+      await renderPage(createElement(EmailProof), "/verify-email#token=fixture-proof");
+      expect(request).toHaveBeenCalledTimes(1);
+      const confirm = Array.from(container.querySelectorAll("button")).find(element => element.textContent === "确认");
+      if (ownsFlow) {
+        expect(confirm).toBeDefined();
+        await act(async () => confirm!.click());
+        expect(anchor("返回原任务")?.getAttribute("href")).toBe("/login?registration=application");
+      } else {
+        expect(confirm).toBeUndefined();
+        expect(container.textContent).toContain("填回发起注册的页面");
+        expect(request).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      request.mockRestore();
+    }
   });
 });
-
 
 it("keeps the selected email and return target while a registration waits for proof", async () => {
   const data = {purpose:"registration",stage:"awaiting_email",email:"new@example.test",flowId:"pending"};

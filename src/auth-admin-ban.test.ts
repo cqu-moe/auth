@@ -1,4 +1,4 @@
-import * as passwordReset from "./services/password-reset";
+import * as breachApi from "./services/pwned-passwords";
 import { symmetricDecrypt } from "better-auth/crypto";
 import { createOTP } from "@better-auth/utils/otp";
 import { createHistoricalAccount, createTestAuth } from "./test-utils/auth";
@@ -16,7 +16,7 @@ vi.mock("resend", () => ({
 }));
 
 function authForTest() {
-  vi.spyOn(passwordReset, "passwordIsCompromised").mockResolvedValue(false);
+  vi.spyOn(breachApi, "passwordIsCompromised").mockResolvedValue(false);
   return createTestAuth();
 }
 

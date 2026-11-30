@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Input, Label } from "@cqu-moe/ui";
 import { startRegistration } from "@simplewebauthn/browser";
 import PassportStep from "../components/PassportStep";
 import ResendFlowEmail from "../components/ResendFlowEmail";
-import { requestPasskeyRecovery, securityRequest } from "../lib/security-request";
+import { requestPasskeyRecovery, securityRequest, SecurityRequestError } from "../lib/security-request";
 import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
@@ -35,7 +35,10 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
         setResendAt(data.resendAt);
         if (data.stage === "awaiting_email") timer = setTimeout(refresh, 3000);
       } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "无法读取申请");
+        if (active) {
+          if (e instanceof SecurityRequestError && e.code === "FLOW_EXPIRED") setStage("expired");
+          setError(e instanceof Error ? e.message : "无法读取申请");
+        }
       }
     };
     void refresh();
@@ -71,6 +74,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
         navigate(withRedirectParam("/login", redirect), { replace: true });
       }
     } catch (e) {
+      if (e instanceof SecurityRequestError && e.code === "FLOW_EXPIRED") setStage("expired");
       setError(e instanceof Error ? e.message : "找回失败，请重试");
     } finally {
       setBusy(false);
@@ -122,6 +126,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
           </Button>
         )}
       </form>
+      {id && error && <Link className="text-link" to={withRedirectParam("/recover", redirect)}>重新开始找回</Link>}
       <p className="mt-4">
         无法使用恢复码？联系 <a href="mailto:support@cqu.moe">support@cqu.moe</a> 申诉。
       </p>

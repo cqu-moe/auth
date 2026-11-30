@@ -2,7 +2,8 @@ import { defineRequestState } from "@better-auth/core/context";
 import type { GenericEndpointContext } from "better-auth";
 import { APIError } from "better-auth/api";
 import type { Env } from "../types";
-import { issuePasswordReset, passwordIsCompromised } from "./password-reset";
+import { issuePasswordReset } from "./password-reset";
+import { passwordIsCompromised } from "./pwned-passwords";
 
 const gracePeriod = 7 * 24 * 60 * 60 * 1000;
 type Credential = { id: string; userId: string; passwordVersion: number; passwordExposed: number; passwordCleanAt: number | null };

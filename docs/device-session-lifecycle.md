@@ -69,11 +69,12 @@ introspection is an authenticated server-to-server authority check.
   Revoke-other-sessions also ends all independent device grants: none is implicitly
   identified with the current website session. Device trust and pending second-factor
   login records are removed.
-- Password change requires purpose-bound recent authentication. The password path
-  verifies the existing password and configured second factor; the Passkey path
-  accepts server-verified UV without a password. Both preserve the current
-  session, end other sessions and remove existing device trust. Both also revoke
-  every old QuickLogin grant, including the device used to change the password.
+- Changing a password requires personal sudo. The password path verifies the
+  existing password and configured second factor. The Passkey path accepts a
+  user-verified assertion. A successful change revokes all old central sessions
+  and OAuth renewal credentials, including old QuickLogin grants, and issues a
+  fresh ordinary session to the current browser. Adding or deleting a password
+  has the same session effects.
 - Password reset ends old sessions, OAuth renewal and device trust, while keeping
   registered MFA/Passkeys. The next login must still satisfy those factors.
 - Administrator password replacement, account recovery and account ban explicitly

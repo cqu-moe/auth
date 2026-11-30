@@ -10,7 +10,7 @@ import {
 import { z } from "zod";
 import type { Env } from "../types";
 import { createAccountFlow, ownedFlow, type AccountFlow } from "./account-flows";
-import { checkNewPassword } from "./account-password";
+import { checkNewPassword } from "./password-policy";
 import { parsePresetItems, isInvitationRequired, isManualOnlyEntitlementItem } from "./entitlements";
 import { assertGenericEntitlementWriteAllowed } from "./quicklogin/quota-admin";
 import { newRecoveryCodes } from "./recovery-codes";

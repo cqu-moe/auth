@@ -39,16 +39,17 @@ export function PersonalSudoGate() {
         timer = window.setTimeout(lock, expires - Date.now());
       } else lock();
     })().catch(() => { if (!abort.signal.aborted) { lock(); setError("无法读取验证状态，请重试"); } });
+    const end = () => { abort.abort(); window.clearTimeout(timer); lock(); };
     const resume = () => { if (!document.hidden) recheck(); };
     window.addEventListener("pageshow", recheck);
     document.addEventListener("visibilitychange", resume);
-    window.addEventListener("auth:sudo-ended", lock);
+    window.addEventListener("auth:sudo-ended", end);
     return () => {
       abort.abort();
       window.clearTimeout(timer);
       window.removeEventListener("pageshow", recheck);
       document.removeEventListener("visibilitychange", resume);
-      window.removeEventListener("auth:sudo-ended", lock);
+      window.removeEventListener("auth:sudo-ended", end);
     };
   }, [session, version, recheck]);
 

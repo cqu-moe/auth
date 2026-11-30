@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APIError } from "better-auth/api";
-import { passwordIsCompromised, sha1Hex } from "./password-reset";
+import { passwordIsCompromised, sha1Hex } from "./pwned-passwords";
 
 const RANGE_URL = "https://api.pwnedpasswords.com/range/";
 // SHA-1("password1234567890") = C1CD2 0DA5452C0D370794759CD151058AC189F2C

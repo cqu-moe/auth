@@ -1,4 +1,4 @@
-import * as passwordReset from "./services/password-reset";
+import * as breachApi from "./services/pwned-passwords";
 import { createHistoricalAccount, createTestAuth } from "./test-utils/auth";
 import { provePassword } from "./test-utils/auth-strength";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -17,7 +17,7 @@ vi.mock("resend", () => ({
 }));
 
 function authForTest() {
-  vi.spyOn(passwordReset, "passwordIsCompromised").mockResolvedValue(false);
+  vi.spyOn(breachApi, "passwordIsCompromised").mockResolvedValue(false);
   return createTestAuth();
 }
 

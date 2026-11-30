@@ -1,4 +1,4 @@
-import { checkNewPassword } from "./account-password";
+import { checkNewPassword } from "./password-policy";
 import { clearRecoveryCodes } from "./recovery-codes";
 import { securityEvent } from "./security-events";
 import type { Env } from "../types";

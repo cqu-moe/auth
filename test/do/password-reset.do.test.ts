@@ -15,7 +15,6 @@ const COMPROMISED_PASSWORD = "password1234567890";
 const COMPROMISED_PREFIX = "C1CD2";
 const COMPROMISED_SUFFIX = "0DA5452C0D370794759CD151058AC189F2C";
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
-const RESEND_INTERVAL_MS = 60 * 1000;
 
 beforeAll(async () => applyD1Migrations(env.DATABASE, env.TEST_MIGRATIONS));
 beforeEach(async () => {
@@ -50,6 +49,7 @@ function jsonHeaders(extra: Record<string, string> = {}) {
 function stubExternalServices() {
   const mails: Array<{ to: string; subject: string; text: string; html: string }> = [];
   const hibp = { unavailable: false, hang: false, calls: [] as string[] };
+  const delivery = { fail: false };
   const siteverify = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
   const redeemedNonces = new Set<string>();
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -63,6 +63,7 @@ function stubExternalServices() {
       return Response.json({ success: valid, action: valid ? token![1] : undefined, hostname: valid ? token![2] : undefined, "error-codes": valid ? [] : ["invalid-input-response"] });
     }
     if (url.origin === "https://api.resend.com" && url.pathname === "/emails") {
+      if (delivery.fail) return Response.json({ name: "server_error", message: "fixture unavailable" }, { status: 503 });
       mails.push(await request.json() as (typeof mails)[number]);
       return Response.json({ id: crypto.randomUUID() });
     }
@@ -82,6 +83,7 @@ function stubExternalServices() {
   });
   return {
     mails,
+    delivery,
     hibp,
     restore: () => fetchSpy.mockRestore(),
   };
@@ -193,6 +195,22 @@ describe("password reset link lifecycle", () => {
     }
   });
 
+  it("lets the owner retry immediately when a reset email could not be delivered", async () => {
+    const api = await createApiFixture();
+    const { session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      external.delivery.fail = true;
+      expect((await requestReset(api, session.user.email)).status).toBe(503);
+      expect(await env.DATABASE.prepare("SELECT id FROM verification WHERE value=? AND identifier LIKE 'reset-password:%'").bind(session.user.id).first()).toBeNull();
+      external.delivery.fail = false;
+      expect((await requestReset(api, session.user.email)).status).toBe(200);
+      expect(external.mails).toHaveLength(1);
+    } finally {
+      external.restore();
+    }
+  });
+
   it("enforces the 60 second resend cooldown per email, then keeps earlier links valid", async () => {
     const api = await createApiFixture();
     const { userHeaders, session } = await verifiedUser(api);
@@ -204,8 +222,8 @@ describe("password reset link lifecycle", () => {
       expect(external.mails).toHaveLength(1);
 
       // A cooldown is anchored to the last accepted send, not the attempt.
-      await env.DATABASE.prepare("UPDATE verification SET createdAt = ? WHERE identifier LIKE 'reset-password:%'")
-        .bind(new Date(Date.now() - RESEND_INTERVAL_MS - 1000).toISOString()).run();
+      await env.DATABASE.prepare("UPDATE account_email_cooldown SET resendAt=? WHERE recipient=? AND purpose='password_reset'")
+        .bind(Date.now() - 1000, session.user.email).run();
       const third = await requestReset(api, session.user.email, "192.0.2.13");
       expect(third.status).toBe(200);
       expect(external.mails).toHaveLength(2);
@@ -218,6 +236,7 @@ describe("password reset link lifecycle", () => {
       expect(reset.status, await reset.clone().text()).toBe(200);
       expect(await (await workerRequest("/api/v1/auth/get-session", { headers: userHeaders })).json()).toBeNull();
 
+      expect((await requestReset(api, session.user.email, "192.0.2.18")).status).toBe(429);
       // The second link was invalidated by the successful reset.
       const lateOpen = await workerRequest("/api/v1/auth/password-reset/open", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": "192.0.2.15" }), body: JSON.stringify({ token: secondToken }) });
       expect(lateOpen.status).toBe(401);
@@ -343,8 +362,8 @@ describe("password reset link lifecycle", () => {
     try {
       await requestReset(api, session.user.email);
       // A second link is issued after the cooldown, as a user resending would get.
-      await env.DATABASE.prepare("UPDATE verification SET createdAt = ? WHERE identifier LIKE 'reset-password:%'")
-        .bind(new Date(Date.now() - RESEND_INTERVAL_MS - 1000).toISOString()).run();
+      await env.DATABASE.prepare("UPDATE account_email_cooldown SET resendAt=? WHERE recipient=? AND purpose='password_reset'")
+        .bind(Date.now() - 1000, session.user.email).run();
       await requestReset(api, session.user.email, "192.0.2.24");
       const [firstToken, secondToken] = external.mails.map(mail => tokenFrom(resetUrlFrom(mail)));
       const [firstOpener, secondOpener] = await Promise.all([
@@ -485,8 +504,8 @@ describe("password reset link lifecycle", () => {
     const external = stubExternalServices();
     try {
       await requestReset(api, session.user.email);
-      await env.DATABASE.prepare("UPDATE verification SET createdAt = ? WHERE identifier LIKE 'reset-password:%'")
-        .bind(new Date(Date.now() - RESEND_INTERVAL_MS - 1000).toISOString()).run();
+      await env.DATABASE.prepare("UPDATE account_email_cooldown SET resendAt=? WHERE recipient=? AND purpose='password_reset'")
+        .bind(Date.now() - 1000, session.user.email).run();
       await requestReset(api, session.user.email, "192.0.2.32");
       const [firstToken, secondToken] = external.mails.map(mail => tokenFrom(resetUrlFrom(mail)));
       // The browser opens the first link, then presents the second link's token with the first cookie.

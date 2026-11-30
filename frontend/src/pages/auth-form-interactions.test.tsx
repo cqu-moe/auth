@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupUi, click, renderUi, setInputValue, submit } from "../lib/api/quicklogin.testbots";
 import Register from "./Register";
 import Recover from "./Recover";
-import SecuritySection from "../components/SecuritySection";
+import SecurityPassword from "./SecurityPassword";
 
 const authMocks = vi.hoisted(() => ({
   signUp: vi.fn(),
@@ -21,6 +21,7 @@ const authMocks = vi.hoisted(() => ({
 
 vi.mock("../lib/auth-client", () => ({
   authClient: {
+    useSession: () => ({ data: { user: { role: "user" } } }),
     signUp: { email: authMocks.signUp },
     requestPasswordReset: authMocks.requestPasswordReset,
     resetPassword: authMocks.resetPassword,
@@ -219,39 +220,28 @@ describe("authentication form interactions", () => {
     }
   });
 
-  it("focuses invalid security fields, delays confirmation feedback, and recovers from a thrown password change", async () => {
-    const container = await renderPage(<SecuritySection twoFactorEnabled={false} />);
-    await click(container.querySelector('[aria-label="修改密码"]')!);
-    const form = container.querySelector<HTMLFormElement>("#change-password-form")!;
-
-    await submit(form);
-    const currentPassword = container.querySelector<HTMLInputElement>("#currentPassword")!;
-    expect(currentPassword.getAttribute("aria-invalid")).toBe("true");
-    expect(currentPassword.getAttribute("aria-describedby")).toBe("current-password-error");
-    expect(document.activeElement?.id).toBe("currentPassword");
-
-    await setInputValue(currentPassword, "old-password");
-    await setInputValue(container.querySelector<HTMLInputElement>("#newPassword")!, "new-password-123");
-    const confirmPassword = container.querySelector<HTMLInputElement>("#confirmNewPassword")!;
-    await setInputValue(confirmPassword, "n");
-    expect(container.querySelector("#confirm-password-error")).toBeNull();
-    await blur(confirmPassword);
-    expect(container.querySelector("#confirm-password-error")?.textContent).toBe("两次输入的新密码不一致");
-    await setInputValue(confirmPassword, "new-password-123");
-    expect(container.querySelector("#confirm-password-error")).toBeNull();
-
-    const rejection = deferredRejection();
-    authMocks.changePassword.mockReset();
-    authMocks.changePassword.mockImplementationOnce(() => rejection.promise);
-    await submitTwice(form);
-    expect(authMocks.changePassword).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      rejection.reject(new Error("network failed"));
-      await Promise.resolve();
+  it("keeps mismatched passwords out of the security API and permits retry after a failed change", async () => {
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input).endsWith("/security/overview")) return Response.json({ data: {
+        hasPassword: true, allowedActions: ["change_password"], disabledReasons: {}, sudoMethod: "password",
+      } });
+      return Response.json({ message: "暂时无法改密" }, { status: 503 });
     });
-    expect(container.textContent).toContain("network failed");
-    expect(loadingButton(form).getAttribute("aria-busy")).toBe("false");
-    expect(currentPassword.value).toBe("old-password");
+    try {
+      const container = await renderPage(<SecurityPassword />);
+      const form = container.querySelector<HTMLFormElement>("form")!;
+      await setInputValue(container.querySelector<HTMLInputElement>("#new-password")!, "new-password-123");
+      const repeat = container.querySelector<HTMLInputElement>("#repeat-password")!;
+      await setInputValue(repeat, "different");
+      await submit(form);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("两次输入的密码不一致");
+      expect(request).toHaveBeenCalledTimes(1);
+      await setInputValue(repeat, "new-password-123");
+      await submit(form);
+      expect(container.querySelector('[role="alert"]')?.textContent).toBe("暂时无法改密");
+      expect(form.querySelector("button")?.disabled).toBe(false);
+    } finally {
+      request.mockRestore();
+    }
   });
 });

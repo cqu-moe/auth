@@ -1,3 +1,4 @@
+import { checkNewPassword } from "./password-policy";
 import { deletePendingOAuthCodes } from "./oauth-tokens";
 import { securityEvent } from "./security-events";
 import type { Env } from "../types";
@@ -33,40 +34,9 @@ function resetCookie(ctx: CookieContext, maxAge: number) {
   return createCookie(AUTHORIZATION_COOKIE, { ...createCookie("session_token").attributes, maxAge });
 }
 
-export async function sha1Hex(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/**
- * HIBP Pwned Passwords k-anonymity range lookup. Only the first five SHA-1
- * characters leave the Worker; the candidate password itself is never sent.
- */
-export async function passwordIsCompromised(password: string): Promise<boolean> {
-  const hash = await sha1Hex(password);
-  const prefix = hash.slice(0, 5).toUpperCase();
-  const suffix = hash.slice(5).toUpperCase();
-  let entries: string[];
-  try {
-    const response = await fetch(`https://api.pwnedpasswords.com/range/${prefix}`, {
-      headers: { "user-agent": "CQU-Auth-Password-Check", "Add-Padding": "true" },
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) throw new Error(`HIBP responded ${response.status}`);
-    entries = (await response.text()).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  } catch {
-    // Timeouts, network failures and non-2xx responses all mean "not checked".
-    throw unavailable();
-  }
-  if (!entries.length || entries.some(entry => !/^[0-9A-F]{35}:[0-9]+$/.test(entry))) throw unavailable();
-  return entries.some(entry => entry.startsWith(suffix + ":") && Number(entry.slice(36)) > 0);
-}
-
 type ResetVerification = { id?: string; identifier: string; value: string; expiresAt: Date };
 
-function unavailable() {
-  return new APIError("SERVICE_UNAVAILABLE", { code: "PASSWORD_CHECK_UNAVAILABLE", message: "密码安全检测暂不可用，请稍后重试或使用 Passkey 登录" });
-}
+
 
 async function findLiveReset(ctx: { context: { internalAdapter: { findVerificationValue(id: string): Promise<ResetVerification | null> } } }, token: string) {
   const verification = await ctx.context.internalAdapter.findVerificationValue(resetIdentifier(token));
@@ -110,29 +80,35 @@ export async function issuePasswordReset(db: D1Database, ctx: GenericEndpointCon
   const token = generateId(24);
   const created = new Date(now).toISOString();
   const expires = new Date(now + PASSWORD_RESET_TOKEN_TTL_SECONDS * 1000).toISOString();
-  const earliest = new Date(now - PASSWORD_RESET_RESEND_SECONDS * 1000).toISOString();
-  // Select and reserve the per-account send slot in the same D1 statement.
-  const issued = await db.prepare(`INSERT INTO verification
-    (id, identifier, value, expiresAt, createdAt, updatedAt, authUserId)
-    SELECT ?, ?, u.id, ?, ?, ?, u.id FROM user u
-    WHERE u.id = ? AND u.email = ? AND u.emailVerified = 1
-      AND EXISTS (SELECT 1 FROM account WHERE userId = u.id AND providerId = 'credential' AND password IS NOT NULL)
-      AND NOT EXISTS (SELECT 1 FROM verification WHERE value = u.id
-        AND identifier LIKE 'reset-password:%' AND julianday(createdAt) > julianday(?))`)
-    .bind(crypto.randomUUID(), resetIdentifier(token), expires, created, created, user.id, user.email, earliest).run();
+  const id = crypto.randomUUID();
+  const [issued] = await db.batch([
+    db.prepare(`INSERT INTO verification (id,identifier,value,expiresAt,createdAt,updatedAt,authUserId)
+      SELECT ?,?,u.id,?,?,?,u.id FROM user u
+      WHERE u.id=? AND u.email=? AND u.emailVerified=1
+        AND EXISTS(SELECT 1 FROM account WHERE userId=u.id AND providerId='credential' AND password IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM account_email_cooldown WHERE recipient=u.email AND purpose='password_reset' AND resendAt>?)`)
+      .bind(id, resetIdentifier(token), expires, created, created, user.id, user.email, now),
+    db.prepare(`INSERT INTO account_email_cooldown(recipient,purpose,reservation,resendAt)
+      SELECT ?,'password_reset',?,? WHERE EXISTS(SELECT 1 FROM verification WHERE id=?)
+      ON CONFLICT(recipient,purpose) DO UPDATE SET reservation=excluded.reservation,resendAt=excluded.resendAt`)
+      .bind(user.email, id, now + PASSWORD_RESET_RESEND_SECONDS * 1000, id),
+  ]);
   if (!issued.meta.changes) {
-    const latest = await db.prepare("SELECT max(createdAt) AS sent FROM verification WHERE value = ? AND identifier LIKE 'reset-password:%'")
-      .bind(user.id).first<{ sent: string | null }>();
-    if (!latest?.sent) return 0;
-    const remaining = Math.max(1, Math.ceil((Date.parse(latest.sent) - now) / 1000) + PASSWORD_RESET_RESEND_SECONDS);
-    return remaining;
+    const resendAt = await db.prepare("SELECT resendAt FROM account_email_cooldown WHERE recipient=? AND purpose='password_reset'")
+      .bind(user.email).first<number>("resendAt");
+    return Math.max(0, Math.ceil(((resendAt ?? now) - now) / 1000));
   }
   const callbackURL = encodeURIComponent(redirectTo || "/recover");
   const url = `${ctx.context.baseURL}/reset-password/${token}?callbackURL=${callbackURL}`;
-  await ctx.context.runInBackgroundOrAwait(send(
-    { user, url, token },
-    ctx.request,
-  ));
+  try {
+    await send({ user, url, token }, ctx.request);
+  } catch {
+    await db.batch([
+      db.prepare("DELETE FROM verification WHERE id=?").bind(id),
+      db.prepare("DELETE FROM account_email_cooldown WHERE recipient=? AND purpose='password_reset' AND reservation=?").bind(user.email, id),
+    ]);
+    throw new APIError("SERVICE_UNAVAILABLE", { code: "EMAIL_DELIVERY_FAILED", message: "邮件发送失败，请重试" });
+  }
   return 0;
 }
 
@@ -225,9 +201,6 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
         const token = ctx.body.token || ctx.query?.token || (bound && bound.split(":")[0]);
         if (!token) throw new APIError("BAD_REQUEST", { code: "INVALID_TOKEN", message: "重置链接无效或已过期，请重新申请" });
         const { newPassword } = ctx.body;
-        if (Array.from(newPassword).length < 15) throw new APIError("BAD_REQUEST", { code: "PASSWORD_TOO_SHORT", message: "新密码至少需要 15 个字符" });
-        if (newPassword.length > ctx.context.password.config.maxPasswordLength) throw new APIError("BAD_REQUEST", { code: "PASSWORD_TOO_LONG", message: "新密码过长" });
-
         const verification = await findLiveReset(ctx, token);
         const nonce = await findAuthorization(ctx, token);
         if (!nonce) throw new APIError("UNAUTHORIZED", { code: "PASSWORD_RESET_OPEN_REQUIRED", message: "请先在打开邮件的浏览器中继续重置密码" });
@@ -240,9 +213,7 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
         await requireCredentialPassword(ctx, user.id);
         // The same checks and effects apply whether or not the candidate equals
         // the current password; a compliant current password is simply allowed.
-        if (await passwordIsCompromised(newPassword)) {
-          throw new APIError("BAD_REQUEST", { code: "PASSWORD_COMPROMISED", message: "该密码已出现在泄露数据库中，请更换密码" });
-        }
+        await checkNewPassword(ctx, newPassword);
         const hashedPassword = await ctx.context.password.hash(newPassword);
         const userId = user.id;
         const expected = await authResetRevision(db, request);

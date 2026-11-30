@@ -340,9 +340,9 @@ export function accountFlows(env: Env): BetterAuthPlugin {
           const updated = await db
             .prepare(
               `UPDATE account_flow SET stage=?,expiresAt=? WHERE id=? AND stage=? AND expiresAt>unixepoch('subsec')*1000
-        AND EXISTS(SELECT 1 FROM account_email_proof WHERE tokenHash=? AND flowId=? AND stage=? AND expiresAt>unixepoch('subsec')*1000)`,
+        AND EXISTS(SELECT 1 FROM account_email_proof WHERE tokenHash=? AND flowId=? AND stage=? AND expiresAt>unixepoch('subsec')*1000 AND (?=0 OR attempts<5))`,
             )
-            .bind(nextStage, expires, flow.id, flow.stage, proofHash, flow.id, flow.stage)
+            .bind(nextStage, expires, flow.id, flow.stage, proofHash, flow.id, flow.stage, "token" in ctx.body ? 0 : 1)
             .run();
           if (!updated.meta.changes) throw missing();
           flow.stage = nextStage;

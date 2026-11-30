@@ -16980,13 +16980,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Turnstile verification is unavailable */
+            /** @description Policy error: EMAIL_DELIVERY_FAILED; Turnstile verification is unavailable */
             503: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "EMAIL_DELIVERY_FAILED";
+                        message: string;
+                    } | {
                         /** @constant */
                         code: "TURNSTILE_UNAVAILABLE";
                         message: string;
@@ -17024,7 +17029,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_COMPROMISED, EMAIL_NOT_VERIFIED, PASSWORD_NOT_SET */
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, EMAIL_NOT_VERIFIED, PASSWORD_NOT_SET */
             400: {
                 headers: {
                     "Cache-Control"?: "no-store";
@@ -17034,6 +17039,10 @@ export interface operations {
                     "application/json": {
                         /** @constant */
                         code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
                         message: string;
                     } | {
                         /** @constant */
@@ -20045,7 +20054,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_COMPROMISED, FLOW_EXPIRED */
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, FLOW_EXPIRED */
             400: {
                 headers: {
                     "Cache-Control"?: "no-store";
@@ -20055,6 +20064,10 @@ export interface operations {
                     "application/json": {
                         /** @constant */
                         code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
                         message: string;
                     } | {
                         /** @constant */

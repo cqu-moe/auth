@@ -103,14 +103,14 @@ function DocumentTitle() {
 }
 
 /** Old reset emails still land here; hand the token to /recover without granting anything. */
-export function LegacyResetRedirect({ confirm }: { confirm: boolean }) {
+export function LegacyResetRedirect() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token");
   const redirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
   const target = withRedirectParam("/recover", redirect);
   // Only the hand-off matters; /recover still requires an explicit continue before any write.
-  const next = token ? `${target}${target.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : "/recover";
-  return <Navigate to={confirm || token ? next : "/recover"} replace />;
+  const next = token ? `${target}#token=${encodeURIComponent(token)}` : target;
+  return <Navigate to={next} replace />;
 }
 
 function PostHogLifecycle() {
@@ -154,8 +154,8 @@ export default function App() {
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<LoginAlias />} />
                 <Route path="/recover" element={<Recover />} />
-                <Route path="/reset-password" element={<LegacyResetRedirect confirm={false} />} />
-                <Route path="/reset-password/confirm" element={<LegacyResetRedirect confirm />} />
+                <Route path="/reset-password" element={<LegacyResetRedirect />} />
+                <Route path="/reset-password/confirm" element={<LegacyResetRedirect />} />
                 
                 <Route path="/two-factor" element={<LoginAlias />} />
               </Route>

@@ -33,6 +33,7 @@ type Schema = Record<string, unknown>;
 const isoDateTime: Schema = { type: "string", format: "date-time" };
 const nonEmptyString: Schema = { type: "string", minLength: 1 };
 const writeOnlyPassword: Schema = { type: "string", writeOnly: true };
+const newPassword: Schema = { ...writeOnlyPassword, minLength: 15 };
 const writeOnlyCodes: Schema = {
   type: "array", writeOnly: true, items: { type: "string", minLength: 1 },
 };
@@ -354,13 +355,13 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     request: object({
       name: nonEmptyString,
       email: { type: "string", format: "email" },
-      password: writeOnlyPassword,
+      password: newPassword,
       flowId: nonEmptyString,
       invitationCode: { type: "string", pattern: "^[A-Z0-9]{8}$" },
     }, ["name", "email", "password", "flowId"]),
     success: object({ token: { type: ["string", "null"], enum: [null] }, user: { $ref: "#/components/schemas/AuthUser" } }),
     errors: {
-      "400": ["PASSWORD_TOO_SHORT", "PASSWORD_COMPROMISED", "FLOW_EXPIRED"],
+      "400": ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_COMPROMISED", "FLOW_EXPIRED"],
       "403": ["ORIGINAL_BROWSER_REQUIRED"],
       "409": ["EMAIL_UNAVAILABLE", "INVITATION_REQUIRED", "INVALID_INVITATION"],
       "422": ["USER_ALREADY_EXISTS"],
@@ -475,6 +476,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     errors: {
       "400": ["RESET_PASSWORD_DISABLED"],
       "429": ["PASSWORD_RESET_RATE_LIMITED"],
+      "503": ["EMAIL_DELIVERY_FAILED"],
     },
   },
   {
@@ -484,12 +486,12 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       { name: "token", in: "query", required: false, schema: { type: "string" } },
     ],
     request: object({
-      newPassword: writeOnlyPassword,
+      newPassword,
       token: { type: "string" },
     }, ["newPassword"]),
     success: object({ status: { type: "boolean" } }),
     errors: {
-      "400": ["PASSWORD_TOO_SHORT", "PASSWORD_COMPROMISED", "EMAIL_NOT_VERIFIED", "PASSWORD_NOT_SET"],
+      "400": ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_COMPROMISED", "EMAIL_NOT_VERIFIED", "PASSWORD_NOT_SET"],
       "401": ["INVALID_TOKEN", "PASSWORD_RESET_OPEN_REQUIRED"],
       "503": ["PASSWORD_CHECK_UNAVAILABLE"],
     },
@@ -561,7 +563,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     method: "POST", path: "/api/v1/auth/change-password", auth: "session+sudo", native: true,
     summary: "Set or change the password inside personal sudo",
     request: object({
-      newPassword: writeOnlyPassword,
+      newPassword,
       currentPassword: writeOnlyPassword,
       revokeOtherSessions: { type: "boolean" },
     }, ["newPassword"]),
@@ -580,7 +582,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "POST", path: "/api/v1/auth/security/passkey/change-password", auth: "session+passkey-sudo", native: true,
     summary: "Set the first password or change the existing one with Passkey sudo",
-    request: object({ newPassword: writeOnlyPassword }, ["newPassword"]),
+    request: object({ newPassword }, ["newPassword"]),
     success: object({
       status: { type: "boolean" },
       user: { $ref: "#/components/schemas/AuthUser" },

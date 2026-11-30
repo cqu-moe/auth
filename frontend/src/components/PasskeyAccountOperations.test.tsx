@@ -4,13 +4,14 @@ import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider } from "@cqu-moe/ui";
 import { click, cleanupUi, renderUi, setInputValue, submit } from "../lib/api/quicklogin.testbots";
-import { ChangePasswordEditor } from "./SecuritySection";
+import SecurityPassword from "../pages/SecurityPassword";
 import TwoFactorSettings from "../pages/TwoFactorSettings";
 import RecoveryCodes from "../pages/RecoveryCodes";
 
 const state = vi.hoisted(() => ({ enabled: true, refetch: vi.fn(async () => undefined) }));
 vi.mock("../lib/auth-client", () => ({ authClient: {
   useSession: () => ({ data: { user: { twoFactorEnabled: state.enabled, role: "user" } }, refetch: state.refetch }),
+  getSession: async () => ({}),
   passkey: { listUserPasskeys: async () => ({ data: [], error: null }) },
 } }));
 vi.mock("@simplewebauthn/browser", () => ({ startAuthentication: vi.fn(async () => ({ id: "own-key", response: {} })) }));
@@ -43,18 +44,18 @@ it("offers an independent Passkey path for password changes without sending a pa
   const submitted: Array<{ path: string; body: Record<string, unknown> }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = recordRequest(submitted, input, init);
-    if (path === "security/passkey/options") return Response.json({ challengeId: "one-use", options: { challenge: "webauthn" } });
-    if (path === "security/passkey/complete") return Response.json({ verified: true });
+    if (path === "security/overview") return Response.json({ data: {
+      hasPassword: true, allowedActions: ["change_password"], disabledReasons: {}, sudoMethod: "passkey",
+    } });
     return Response.json({ status: true });
   });
-  const container = await render(createElement(ChangePasswordEditor, { onCancel: () => undefined, onSuccess: () => undefined }));
-  await click(await button(container, "使用 Passkey"));
+  const container = await render(createElement(SecurityPassword));
+  await button(container, "修改密码");
   expect(container.querySelector('input[autocomplete="current-password"]')).toBeNull();
-  await setInputValue(container.querySelector<HTMLInputElement>("#newPassword")!, "new-password-123456");
-  await setInputValue(container.querySelector<HTMLInputElement>("#confirmNewPassword")!, "new-password-123456");
+  await setInputValue(container.querySelector<HTMLInputElement>("#new-password")!, "new-password-123456");
+  await setInputValue(container.querySelector<HTMLInputElement>("#repeat-password")!, "new-password-123456");
   await submit(container.querySelector("form")!);
-  await vi.waitFor(() => expect(submitted.map(({ path }) => path)).toEqual(["security/passkey/options", "security/passkey/complete", "security/passkey/change-password"]));
-  expect(submitted[0].body).toEqual({ purpose: "password" });
+  await vi.waitFor(() => expect(submitted.map(({ path }) => path)).toEqual(["security/overview", "security/passkey/change-password"]));
   expect(submitted.every(({ body }) => !("password" in body) && !("currentPassword" in body))).toBe(true);
 });
 

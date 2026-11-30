@@ -9913,7 +9913,8 @@
                 "properties": {
                   "newPassword": {
                     "type": "string",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "currentPassword": {
                     "type": "string",
@@ -24255,23 +24256,51 @@
             "description": "Internal Server Error. This is a problem with the server that you cannot fix."
           },
           "503": {
-            "description": "Turnstile verification is unavailable",
+            "description": "Policy error: EMAIL_DELIVERY_FAILED; Turnstile verification is unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "required": [
-                    "code",
-                    "message"
-                  ],
-                  "properties": {
-                    "code": {
-                      "const": "TURNSTILE_UNAVAILABLE"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "EMAIL_DELIVERY_FAILED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
                     },
-                    "message": {
-                      "type": "string"
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "const": "TURNSTILE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             }
@@ -24312,7 +24341,8 @@
                 "properties": {
                   "newPassword": {
                     "type": "string",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "token": {
                     "type": "string"
@@ -24344,7 +24374,7 @@
             }
           },
           "400": {
-            "description": "Policy error: PASSWORD_TOO_SHORT, PASSWORD_COMPROMISED, EMAIL_NOT_VERIFIED, PASSWORD_NOT_SET",
+            "description": "Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, EMAIL_NOT_VERIFIED, PASSWORD_NOT_SET",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -24367,6 +24397,22 @@
                         "code": {
                           "type": "string",
                           "const": "PASSWORD_TOO_SHORT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "PASSWORD_TOO_LONG"
                         },
                         "message": {
                           "type": "string"
@@ -27886,7 +27932,8 @@
                 "properties": {
                   "newPassword": {
                     "type": "string",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   }
                 }
               }
@@ -30854,7 +30901,8 @@
                   },
                   "password": {
                     "type": "string",
-                    "writeOnly": true
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "flowId": {
                     "type": "string",
@@ -30901,7 +30949,7 @@
             }
           },
           "400": {
-            "description": "Policy error: PASSWORD_TOO_SHORT, PASSWORD_COMPROMISED, FLOW_EXPIRED",
+            "description": "Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, FLOW_EXPIRED",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -30924,6 +30972,22 @@
                         "code": {
                           "type": "string",
                           "const": "PASSWORD_TOO_SHORT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "PASSWORD_TOO_LONG"
                         },
                         "message": {
                           "type": "string"

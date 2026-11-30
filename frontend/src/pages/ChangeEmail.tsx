@@ -52,7 +52,7 @@ export default function ChangeEmail() {
   return (
     <SecurityPage title="登录邮箱">
       {error && <p role="alert">{error}</p>}
-      {id && flow && (
+      {flow && flow.flowId === id && (
         <section className="space-y-4">
           <p>
             {flow.stage === "awaiting_old_email"

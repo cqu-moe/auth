@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestAuth, cookieFromHeaders, TEST_AUTH_ORIGIN } from "./test-utils/auth";
 import { softwareAuthenticator } from "./test-utils/webauthn";
-import * as passwordReset from "./services/password-reset";
+import * as breachApi from "./services/pwned-passwords";
 import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/server";
 
 const sendEmail = vi.hoisted(() => vi.fn(async () => ({ data: { id: "mail-1" }, error: null })));
@@ -17,7 +17,7 @@ const studentPreset = JSON.stringify([{ subsystem: "calendar", capability: "sync
 type Fixture = ReturnType<typeof createTestAuth>;
 
 function fixture() {
-  vi.spyOn(passwordReset, "passwordIsCompromised").mockResolvedValue(false);
+  vi.spyOn(breachApi, "passwordIsCompromised").mockResolvedValue(false);
   const created = createTestAuth();
   created.database.exec("INSERT INTO entitlement_config(key,value) VALUES ('invitation_required','0')");
   // A preset that exists only for this test, so a seeded one is never shadowed.
@@ -136,7 +136,7 @@ describe("verified email registration", () => {
     expect(short.status).toBe(400);
     expect(((await short.json()) as { code: string }).code).toBe("PASSWORD_TOO_SHORT");
 
-    const breachCheck = vi.mocked(passwordReset.passwordIsCompromised);
+    const breachCheck = vi.mocked(breachApi.passwordIsCompromised);
     breachCheck.mockResolvedValue(true);
     const exposed = await completePassword(auth, { ...flow, email });
     expect(exposed.status).toBe(400);

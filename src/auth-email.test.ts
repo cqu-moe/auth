@@ -62,7 +62,6 @@ describe("Auth email sender configuration", () => {
   });
 
   it("reports password reset delivery failure when Resend returns an error", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
       if (input !== "https://api.resend.com/emails" || init.method !== "POST") {
         throw new Error("Unexpected outbound request during Auth email test");
@@ -89,15 +88,9 @@ describe("Auth email sender configuration", () => {
         headers: { "content-type": "application/json", origin: TEST_AUTH_ORIGIN },
         body: JSON.stringify({ email: "resend-failure@example.com" }),
       }));
-      expect(reset.status).toBe(200);
-      expect(consoleError).toHaveBeenCalledTimes(1);
-      expect(consoleError.mock.calls[0]?.[1]).toBeInstanceOf(Error);
-      expect(consoleError.mock.calls[0]?.[1]).toHaveProperty(
-        "message",
-        "Resend email delivery failed: invalid sender",
-      );
+      expect(reset.status).toBe(503);
+      expect(await reset.json()).toMatchObject({ code: "EMAIL_DELIVERY_FAILED" });
     } finally {
-      consoleError.mockRestore();
       fixture.close();
     }
   });
