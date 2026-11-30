@@ -10782,7 +10782,10 @@ export interface operations {
     post_api_v1_auth_flows_flowId_resend: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Cloudflare Turnstile token for this action */
+                "x-turnstile-token": string;
+            };
             path: {
                 flowId: string;
             };
@@ -10812,7 +10815,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10820,6 +10823,10 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    } | {
+                        /** @enum {unknown} */
+                        code: "TURNSTILE_REQUIRED" | "TURNSTILE_FAILED";
+                        message: string;
                     };
                 };
             };
@@ -10853,6 +10860,19 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Turnstile verification is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "TURNSTILE_UNAVAILABLE";
+                        message: string;
                     };
                 };
             };

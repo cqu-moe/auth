@@ -70,7 +70,8 @@ function addPathParameters(path: string, item: Record<string, any>) {
 }
 
 function addTurnstileContract(path: string, item: Record<string, any>) {
-  const action = TURNSTILE_ACTIONS[path as keyof typeof TURNSTILE_ACTIONS];
+  const template = path.replace(/\{(\w+)\}/g, ":$1");
+  const action = TURNSTILE_ACTIONS[template as keyof typeof TURNSTILE_ACTIONS];
   if (!action || !item.post) return;
   const parameters = Array.isArray(item.post.parameters) ? item.post.parameters : [];
   if (!parameters.some((parameter: any) => parameter?.in === "header" && parameter?.name === TURNSTILE_TOKEN_HEADER)) {

@@ -109,9 +109,11 @@ export const OAUTH_CLIENT_SCOPES = [
 ];
 export const OAUTH_SCOPES = [...OAUTH_CLIENT_SCOPES, DEVICE_SCOPE];
 
-const currentEmailOtpPaths = new Set([
+const supersededEmailProofs = new Set([
   "/email-otp/send-verification-otp",
   "/email-otp/check-verification-otp",
+  "/email-otp/verify-email",
+  "/send-verification-email",
 ]);
 
 export function createAuth(env: Env, request: Request) {
@@ -283,6 +285,9 @@ export function createAuth(env: Env, request: Request) {
             });
           }),
           before: createAuthMiddleware(async (ctx) => {
+            if (supersededEmailProofs.has(ctx.path)) {
+              throw new APIError("BAD_REQUEST",{code:"EMAIL_PROOF_FLOW_REQUIRED",message:"请在注册或登录页面重新申请邮箱验证"});
+            }
             if (["/change-email","/email-otp/request-email-change","/email-otp/change-email"].includes(ctx.path)) {
               throw new APIError("BAD_REQUEST",{code:"EMAIL_CHANGE_FLOW_REQUIRED",message:"请在账号安全设置中发起邮箱换绑"});
             }
@@ -300,9 +305,6 @@ export function createAuth(env: Env, request: Request) {
             if (ctx.path === "/two-factor/enable" && ctx.body?.method === "otp") {
               throw new APIError("FORBIDDEN", { message: "邮箱验证码不能作为第二因子" });
             }
-            // Return the override: assigning ctx.body alone does not update the native endpoint context.
-            // Our after hook revokes other sessions while keeping this session and its proof intact.
-            if (ctx.path === "/change-password") return { context: { body: { ...ctx.body, revokeOtherSessions: false } } };
             // Our authorization-code policy has no confidential OIDC exception.
             const authorizationQuery = { ...ctx.query, ...ctx.body };
             if (ctx.path === "/oauth2/authorize" &&
@@ -354,20 +356,7 @@ export function createAuth(env: Env, request: Request) {
                 }
               }
             }
-            if (!currentEmailOtpPaths.has(ctx.path)) return { context: { body: ctx.body, query: ctx.query } };
-            const session = await getSessionFromCtx(ctx);
-            const body = ctx.body as { email?: string; type?: string } | undefined;
-            const matchesCurrentEmail =
-              session &&
-              body?.type === "email-verification" &&
-              body.email?.trim().toLowerCase() === session.user.email.toLowerCase();
-
-            if (!matchesCurrentEmail) {
-              throw new APIError("FORBIDDEN", {
-                code: "CURRENT_EMAIL_OTP_ONLY",
-                message: "只能向当前登录邮箱发送或校验验证码",
-              });
-            }
+            return { context: { body: ctx.body, query: ctx.query } };
           }),
         },
         emailVerification: {

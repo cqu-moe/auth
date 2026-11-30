@@ -6,7 +6,6 @@ import { turnstileHeaders } from '../turnstile.mjs';
 export async function prepareSchoolAdmin(runtime) {
   const password='Synthetic-only-123!';
   const account=await prepareAccount(runtime,{email:'school-admin@example.test',password});
-  await runtime.db.prepare("UPDATE user SET role='superAdmin' WHERE id=?").bind(account.userId).run();
   const jar=new Map();
   async function request(path,body,method='POST') {
     const response=await fetch(`${runtime.origin}/api/v1${path}`,{method,signal:AbortSignal.timeout(15000),
@@ -22,9 +21,8 @@ export async function prepareSchoolAdmin(runtime) {
   const {createOTP}=await import('@better-auth/utils/otp');
   const {base32}=await import('@better-auth/utils/base32');
   const secret=new TextDecoder().decode(base32.decode(new URL(enrollment.totpURI).searchParams.get('secret')));
-  await request('/auth/two-factor/verify-totp',{code:await createOTP(secret).totp()});
-  const proof=await request('/auth/security/status',undefined,'GET');
-  if(proof.strong!==true) throw new Error('Synthetic admin strong admission missing');
+  await request('/auth/two-factor/verify-totp',{enrollmentId:enrollment.enrollmentId,code:await createOTP(secret).totp()});
+  await runtime.db.prepare("UPDATE user SET role='superAdmin' WHERE id=?").bind(account.userId).run();
   async function ensureRecentAdmin() {
     const proof=await request('/auth/security/status?purpose=admin',undefined,'GET');
     if(proof.verified===true) return;
@@ -34,6 +32,7 @@ export async function prepareSchoolAdmin(runtime) {
     });
     if(completed.verified!==true) throw new Error('Synthetic admin recent proof missing');
   }
+  await ensureRecentAdmin();
   return {
     async entitlement(userId,enabled) {
       await ensureRecentAdmin();

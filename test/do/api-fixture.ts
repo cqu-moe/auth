@@ -50,7 +50,8 @@ function protectedTurnstileAction(path: string, origin: URL, method: string) {
   const pathname = new URL(path, origin).pathname;
   const prefix = "/api/v1/auth";
   if (!pathname.startsWith(prefix)) return undefined;
-  return TURNSTILE_ACTIONS[pathname.slice(prefix.length) as keyof typeof TURNSTILE_ACTIONS];
+  const operation = pathname.slice(prefix.length).replace(/^\/flows\/[^/]+\/resend$/, "/flows/:flowId/resend");
+  return TURNSTILE_ACTIONS[operation as keyof typeof TURNSTILE_ACTIONS];
 }
 
 export function withTurnstileToken(

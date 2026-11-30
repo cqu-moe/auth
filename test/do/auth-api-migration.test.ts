@@ -94,7 +94,7 @@ describe("Better Auth v1 migration", () => {
     }
   });
 
-  it("keeps the OTP rate-limit bucket canonical and rejects its legacy path", async () => {
+  it("rate-limits retired email OTP requests and rejects the legacy API prefix", async () => {
     const fixture = await createApiFixture();
     try {
       const headers = await fixture.signIn("user");
@@ -117,7 +117,7 @@ describe("Better Auth v1 migration", () => {
       for (const path of paths) {
         statuses.push((await fixture.request(path, { method: "POST", headers, body })).status);
       }
-      expect(statuses).toEqual([200, 200, 200, 429]);
+      expect(statuses).toEqual([400, 400, 400, 429]);
       expect((await fixture.request("/api/auth/email-otp/send-verification-otp", {
         method: "POST", headers, body,
       })).status).toBe(404);

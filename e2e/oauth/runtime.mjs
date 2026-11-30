@@ -20,7 +20,6 @@ async function prepareRecoveryAdmin(runtime, remember) {
   const email = 'oauth-recovery-admin@example.test';
   const password = 'Synthetic-only-123!';
   const account = await runtime.prepare({ email, password });
-  await runtime.db.prepare("UPDATE user SET role='superAdmin' WHERE id=?").bind(account.userId).run();
   const jar = new Map();
   async function request(path, body, method = 'POST') {
     let response;
@@ -52,11 +51,13 @@ async function prepareRecoveryAdmin(runtime, remember) {
   await request('/auth/sign-in/email', { email, password });
   await request('/auth/security/challenge', { password, purpose: 'mfa' });
   const enrollment = await request('/auth/two-factor/enable', { password });
-  await remember(enrollment.totpURI, ...enrollment.backupCodes);
+  await remember(enrollment.totpURI);
   const { createOTP } = await import('@better-auth/utils/otp');
   const { base32 } = await import('@better-auth/utils/base32');
   const secret = new TextDecoder().decode(base32.decode(new URL(enrollment.totpURI).searchParams.get('secret')));
-  await request('/auth/two-factor/verify-totp', { code: await createOTP(secret).totp() });
+  const verified = await request('/auth/two-factor/verify-totp', { enrollmentId: enrollment.enrollmentId, code: await createOTP(secret).totp() });
+  await remember(...verified.backupCodes);
+  await runtime.db.prepare("UPDATE user SET role='superAdmin' WHERE id=?").bind(account.userId).run();
   const challenge = await request('/auth/security/challenge', { password, purpose: 'admin' });
   await remember(challenge.challenge);
   await request('/auth/security/complete', { challenge: challenge.challenge, method: 'totp', code: await createOTP(secret).totp() });

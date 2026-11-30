@@ -12,4 +12,8 @@ CREATE TABLE account_email_proof (
   attempts INTEGER NOT NULL DEFAULT 0, issuedAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL
 );
 CREATE INDEX account_proof_flow ON account_email_proof(flowId,stage,issuedAt);
-CREATE INDEX account_proof_send ON account_email_proof(recipient,purpose,issuedAt);
+CREATE TABLE account_email_cooldown (
+  recipient TEXT NOT NULL, purpose TEXT NOT NULL, reservation TEXT NOT NULL, resendAt INTEGER NOT NULL,
+  PRIMARY KEY(recipient,purpose)
+);
+CREATE INDEX account_email_cooldown_expiry ON account_email_cooldown(resendAt);

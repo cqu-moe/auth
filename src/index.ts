@@ -28,6 +28,7 @@ export default {
   async scheduled(controller, env) {
     await maintainSecurityEvents(env, controller.scheduledTime);
     await env.DATABASE.prepare("DELETE FROM account_flow WHERE expiresAt<=?").bind(controller.scheduledTime).run();
+    await env.DATABASE.prepare("DELETE FROM account_email_cooldown WHERE resendAt<=?").bind(controller.scheduledTime).run();
     const legacy = await env.DATABASE.prepare("SELECT userId FROM twoFactor WHERE backupCodes<>'' AND backupCodes<>'[]' LIMIT 20").all<{userId:string}>();
     if (legacy.results.length) {
       const context = await createAuth(env,new Request(env.BETTER_AUTH_URL)).$context;

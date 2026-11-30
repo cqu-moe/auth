@@ -119,10 +119,11 @@ export function authenticationStrength(env: Env, verifyFactor: (headers: Headers
         const row = await ctx.context.internalAdapter.consumeVerificationValue(`security-challenge:${ctx.body.challenge}`);
         if (!row || row.expiresAt.getTime() <= Date.now()) throw new APIError("UNAUTHORIZED", { message: "验证已过期，请重新输入密码" });
         const challenge = JSON.parse(row.value) as { userId: string; sessionId: string; purpose: SecurityPurpose; safety?: PasswordSafetyProof };
-        if (challenge.userId !== session.user.id || challenge.sessionId !== session.session.id || !session.user.twoFactorEnabled) throw new APIError("UNAUTHORIZED", { message: "验证会话不匹配" });
+        if (challenge.userId !== session.user.id || challenge.sessionId !== session.session.id ||
+            (ctx.body.method === "totp" && !session.user.twoFactorEnabled)) throw new APIError("UNAUTHORIZED", { message: "验证会话不匹配" });
         if (challenge.safety) await validateProof(env.DATABASE, challenge.safety, session.user.id);
         await verifyFactor(new Headers(ctx.headers), ctx.body.method, ctx.body.code);
-        await recordAuthenticationProof(ctx.context, session, challenge.purpose, true);
+        await recordAuthenticationProof(ctx.context, session, challenge.purpose, true, ctx.body.method === "backup-code" ? "recovery-code" : "password");
         return ctx.json({ verified: true });
       }),
       securityOverview: createAuthEndpoint("/security/overview", { method: "GET", use: [sessionMiddleware] }, async ctx => {

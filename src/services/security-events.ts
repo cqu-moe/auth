@@ -24,60 +24,142 @@ export const eventKinds = {
 } as const;
 
 type EventKind = keyof typeof eventKinds;
-export type SecurityEventInput = { userId: string; actorId?: string; email: string; type: EventKind; detail?: string; browserName?: string; ip?: string };
-type StoredEvent = { id: string; type: EventKind; createdAt: string; recipient: string | null; detail: string | null; browserName: string | null };
+export type SecurityEventInput = {
+  userId: string;
+  actorId?: string;
+  email: string;
+  type: EventKind;
+  detail?: string;
+  browserName?: string;
+  ip?: string;
+};
+type StoredEvent = {
+  id: string;
+  type: EventKind;
+  createdAt: string;
+  recipient: string | null;
+  detail: string | null;
+  browserName: string | null;
+};
 const cutoff = (now: number) => new Date(now - 90 * 86400_000).toISOString();
 
 export function securityEvent(env: Env, input: SecurityEventInput) {
   const id = crypto.randomUUID();
-  const statement = env.DATABASE.prepare(`INSERT INTO account_security_event
+  const statement = env.DATABASE.prepare(
+    `INSERT INTO account_security_event
     (id, targetId, actorId, type, outcome, createdAt, recipient, detail, browserName, ip)
-    VALUES (?, ?, ?, ?, 'success', ?, ?, ?, ?, ?)`).bind(id, input.userId, input.actorId ?? input.userId,
-    input.type, new Date(Date.now()).toISOString(), input.email, input.detail ?? null, input.browserName ?? null, input.ip ?? null);
+    VALUES (?, ?, ?, ?, 'success', ?, ?, ?, ?, ?)`,
+  ).bind(
+    id,
+    input.userId,
+    input.actorId ?? input.userId,
+    input.type,
+    new Date(Date.now()).toISOString(),
+    input.email,
+    input.detail ?? null,
+    input.browserName ?? null,
+    input.ip ?? null,
+  );
   return { id, statement, notify: () => deliverEvent(env, id) };
 }
 
 async function deliverEvent(env: Env, id: string) {
   try {
-    const event = await env.DATABASE.prepare("SELECT id,type,createdAt,recipient,detail,browserName FROM account_security_event WHERE id=?").bind(id).first<StoredEvent>();
+    const event = await env.DATABASE.prepare(
+      "SELECT id,type,createdAt,recipient,detail,browserName FROM account_security_event WHERE id=?",
+    )
+      .bind(id)
+      .first<StoredEvent>();
     if (!event?.recipient) return;
     const [label, page] = eventKinds[event.type];
     const address = new URL("/settings/security/" + page, env.BETTER_AUTH_URL).href;
-    const text = [label, "时间 " + event.createdAt, event.browserName && "浏览器 " + event.browserName, event.detail,
-      event.type !== "email_changed" && "查看账号安全设置 " + address, "如需申诉，请联系 support@cqu.moe。"].filter(Boolean).join("\n\n");
-    const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send({
-      from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>", to: event.recipient,
-      subject: "账号安全提醒 · " + label, text,
-    }, { idempotencyKey: "account-security/" + id });
-    if (!error) await env.DATABASE.prepare("UPDATE account_security_event SET recipient=NULL WHERE id=?").bind(id).run();
+    const text = [
+      label,
+      "时间 " + event.createdAt,
+      event.browserName && "浏览器 " + event.browserName,
+      event.detail,
+      event.type !== "email_changed" && "查看账号安全设置 " + address,
+      "如需申诉，请联系 support@cqu.moe。",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send(
+      {
+        from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>",
+        to: event.recipient,
+        subject: "账号安全提醒 · " + label,
+        text,
+      },
+      { idempotencyKey: "account-security/" + id },
+    );
+    if (!error)
+      await env.DATABASE.prepare("UPDATE account_security_event SET recipient=NULL WHERE id=?")
+        .bind(id)
+        .run();
   } catch {
     // The event and the pending recipient stay in D1 until delivery succeeds.
   }
 }
 
 export async function maintainSecurityEvents(env: Env, now = Date.now()) {
-  await env.DATABASE.prepare("DELETE FROM account_security_event WHERE createdAt <= ?").bind(cutoff(now)).run();
-  const pending = await env.DATABASE.prepare("SELECT id FROM account_security_event WHERE recipient IS NOT NULL ORDER BY createdAt,id LIMIT 40").all<{id: string}>();
+  await env.DATABASE.prepare("DELETE FROM account_security_event WHERE createdAt <= ?")
+    .bind(cutoff(now))
+    .run();
+  const pending = await env.DATABASE.prepare(
+    "SELECT id FROM account_security_event WHERE recipient IS NOT NULL ORDER BY createdAt,id LIMIT 40",
+  ).all<{ id: string }>();
   for (const row of pending.results) await deliverEvent(env, row.id);
 }
 
 export function securityActivity(env: Env): BetterAuthPlugin {
-  return { id: "account-security-activity", endpoints: {
-    securityEvents: createAuthEndpoint("/security/events", {
-      method: "GET", use: [sessionMiddleware], query: z.object({ cursor: z.string().max(128).optional(), limit:z.coerce.number().int().min(1).max(100).default(30) }),
-    }, async ctx => {
-      ctx.setHeader("Cache-Control", "no-store");
-      const owner = ctx.context.session.user.id;
-      const cursor = ctx.query?.cursor;
-      const limit = ctx.query?.limit ?? 30;
-      const after = cursor && await env.DATABASE.prepare("SELECT createdAt,id FROM account_security_event WHERE id=? AND targetId=?")
-        .bind(cursor, owner).first<{createdAt: string; id: string}>();
-      if (cursor && !after) throw new APIError("BAD_REQUEST", { code: "INVALID_CURSOR", message: "分页位置已失效，请刷新" });
-      const rows = await env.DATABASE.prepare(`SELECT id,type,createdAt AS occurredAt,actorId,targetId,detail,browserName,ip
-        FROM account_security_event WHERE targetId=? AND createdAt>? AND (createdAt,id)<(?,?) ORDER BY createdAt DESC,id DESC LIMIT ?`)
-        .bind(owner, cutoff(Date.now()), after ? after.createdAt : "9999", after ? after.id : "",limit+1).all<{id:string; type:EventKind}>();
-      const data = rows.results.slice(0,limit).map(row => ({...row, label: eventKinds[row.type][0]}));
-      return ctx.json({ data, nextCursor: rows.results.length > limit ? data[data.length - 1].id : null });
-    }),
-  } };
+  return {
+    id: "account-security-activity",
+    endpoints: {
+      securityEvents: createAuthEndpoint(
+        "/security/events",
+        {
+          method: "GET",
+          use: [sessionMiddleware],
+          query: z.object({
+            cursor: z.string().max(128).optional(),
+            limit: z.coerce.number().int().min(1).max(100).default(30),
+          }),
+        },
+        async (ctx) => {
+          ctx.setHeader("Cache-Control", "no-store");
+          const owner = ctx.context.session.user.id;
+          const cursor = ctx.query?.cursor;
+          const limit = ctx.query?.limit ?? 30;
+          const after =
+            cursor &&
+            (await env.DATABASE.prepare(
+              "SELECT createdAt,id FROM account_security_event WHERE id=? AND targetId=?",
+            )
+              .bind(cursor, owner)
+              .first<{ createdAt: string; id: string }>());
+          if (cursor && !after)
+            throw new APIError("BAD_REQUEST", { code: "INVALID_CURSOR", message: "分页位置已失效，请刷新" });
+          const rows = await env.DATABASE.prepare(
+            `SELECT id,type,createdAt AS occurredAt,actorId,targetId,detail,browserName,ip
+        FROM account_security_event WHERE targetId=? AND createdAt>? AND (createdAt,id)<(?,?) ORDER BY createdAt DESC,id DESC LIMIT ?`,
+          )
+            .bind(
+              owner,
+              cutoff(Date.now()),
+              after ? after.createdAt : "9999",
+              after ? after.id : "",
+              limit + 1,
+            )
+            .all<{ id: string; type: EventKind }>();
+          const data = rows.results
+            .slice(0, limit)
+            .map((row) => ({ ...row, label: eventKinds[row.type][0] }));
+          return ctx.json({
+            data,
+            nextCursor: rows.results.length > limit ? data[data.length - 1].id : null,
+          });
+        },
+      ),
+    },
+  };
 }

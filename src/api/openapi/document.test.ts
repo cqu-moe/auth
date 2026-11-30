@@ -202,7 +202,7 @@ describe("complete API document", () => {
       expect(paths["/api/v1/auth/sign-up/email"].post.requestBody.content["application/json"].schema.properties.code)
         .toMatchObject({ type: "string", pattern: "^[A-Z0-9]{8}$" });
       for (const [suffix] of Object.entries(TURNSTILE_ACTIONS)) {
-        const operation = paths[`/api/v1/auth${suffix}`].post;
+        const operation = paths[`/api/v1/auth${suffix.replace(/:(\w+)/g, "{$1}")}`].post;
         expect(operation.parameters, suffix).toContainEqual({
           name: TURNSTILE_TOKEN_HEADER,
           in: "header",

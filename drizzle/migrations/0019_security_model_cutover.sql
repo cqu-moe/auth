@@ -5,7 +5,8 @@ DELETE FROM oauthAccessToken WHERE NOT EXISTS(SELECT 1 FROM auth_model_cutover W
 DELETE FROM oauthRefreshToken WHERE NOT EXISTS(SELECT 1 FROM auth_model_cutover WHERE version=1);
 DELETE FROM session WHERE NOT EXISTS(SELECT 1 FROM auth_model_cutover WHERE version=1);
 DELETE FROM verification WHERE NOT EXISTS(SELECT 1 FROM auth_model_cutover WHERE version=1)
-  AND (identifier LIKE 'security-%' OR identifier LIKE '2fa-%' OR identifier LIKE 'trust-device-%');
+  AND (identifier LIKE 'security-%' OR identifier LIKE '2fa-%' OR identifier LIKE 'trust-device-%'
+    OR CASE WHEN json_valid(value) THEN json_extract(value,'$.type')='authorization_code' ELSE 0 END);
 DELETE FROM twoFactor WHERE verified=0 AND NOT EXISTS(SELECT 1 FROM auth_model_cutover WHERE version=1);
 UPDATE auth_reset_revision SET revision=revision+1 WHERE id=1 AND NOT EXISTS(SELECT 1 FROM auth_model_cutover WHERE version=1);
 INSERT OR IGNORE INTO auth_model_cutover(version,appliedAt) VALUES(1,strftime('%Y-%m-%dT%H:%M:%fZ','now'));

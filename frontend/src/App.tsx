@@ -31,7 +31,6 @@ const SecurityActivity = lazy(() => import("./pages/SecurityActivity"));
 const Recover = lazy(() => import("./pages/Recover"));
 const OAuthAuthorize = lazy(() => import("./pages/OAuthAuthorize"));
 const EmailProof = lazy(() => import("./pages/EmailProof"));
-const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
 
 const SettingsCqu = lazy(() => import("./pages/Settings").then(module => ({ default: module.SettingsCqu })));
 const ChangeEmail = lazy(() => import("./pages/ChangeEmail"));
@@ -133,7 +132,7 @@ export default function App() {
           <Route element={<EntryLayout />}>
             <Route index element={<Home />} />
             <Route element={<PassportAuthLayout />}>
-              <Route path="/verify-email" element={window.location.hash.startsWith("#token=") ? <EmailProof /> : <VerifyEmail />} />
+              <Route path="/verify-email" element={<EmailProof />} />
               <Route element={<EmailVerificationGate><Outlet /></EmailVerificationGate>}>
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<LoginAlias />} />

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createAuth } from "../../src/auth";
 import { createApiFixture } from "./api-fixture";
 
@@ -117,35 +117,18 @@ it("completes password plus TOTP login and invalidates the signed-out session", 
   expect(await fixture.request("/api/v1/auth/get-session", { headers }).then(r => r.json())).toBeNull();
 });
 
-it("rejects expired email codes and prunes expired verification rows in D1", async () => {
+it("requires a browser-bound flow even for an existing legacy email verification code", async () => {
   const fixture = await createApiFixture();
   const headers = await fixture.signIn("user");
-  const session = await fixture.request("/api/v1/auth/get-session", { headers }).then(r => r.json() as Promise<{ user: { email: string } }>);
-  headers.set("content-type", "application/json");
-  headers.set("origin", env.BETTER_AUTH_URL);
-  let otp = "";
-  const outbound = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const request = input instanceof Request ? input : new Request(input, init);
-    expect(new URL(request.url).hostname).toBe("api.resend.com");
-    const { text } = await request.json() as { text: string };
-    otp = text.match(/\n\n(\d{6})\n\n/)![1];
-    return Response.json({ id: "test-mail" });
-  });
-  async function post(path: string, body: unknown) {
-    const req = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) });
-    return createAuth(env, req).handler(req);
+  const { user } = await (await fixture.request("/api/v1/auth/get-session", {headers})).json<{user:{email:string}}>();
+  headers.set("origin",env.BETTER_AUTH_URL);
+  headers.set("content-type","application/json");
+  const otp = "123456";
+  await env.DATABASE.prepare("INSERT INTO verification(id,identifier,value,expiresAt,createdAt,updatedAt) VALUES(?,?,?,?,?,?)")
+    .bind(crypto.randomUUID(),"email-verification-otp-"+user.email,otp+":0",new Date(Date.now()+60_000).toISOString(),new Date().toISOString(),new Date().toISOString()).run();
+  for (const suffix of ["send-verification-otp","check-verification-otp","verify-email"]) {
+    const response = await fixture.request("/api/v1/auth/email-otp/"+suffix,{method:"POST",headers,body:JSON.stringify({email:user.email,type:"email-verification",otp})});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({code:"EMAIL_PROOF_FLOW_REQUIRED"});
   }
-  try {
-    const payload = { email: session.user.email, type: "email-verification" };
-    expect((await post("/email-otp/send-verification-otp", payload)).status).toBe(200);
-    expect(otp).toMatch(/^\d{6}$/);
-    expect((await post("/email-otp/check-verification-otp", { ...payload, otp })).status).toBe(200);
-    // Model persisted expiry rather than mocking the provider's verification.
-    await env.DATABASE.prepare("UPDATE verification SET expiresAt = ?").bind(new Date(Date.now() - 1_000).toISOString()).run();
-    const expired = await post("/email-otp/check-verification-otp", { ...payload, otp });
-    expect(expired.status).toBe(400);
-    expect(await expired.json()).toMatchObject({ code: "OTP_EXPIRED" });
-    // The cleanup/storage contract itself needs a D1 observation.
-    expect(await env.DATABASE.prepare("SELECT COUNT(*) AS count FROM verification WHERE expiresAt < ?").bind(new Date().toISOString()).first("count")).toBe(0);
-  } finally { outbound.mockRestore(); }
 });

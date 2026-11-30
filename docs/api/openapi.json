@@ -11805,6 +11805,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-turnstile-token",
+            "in": "header",
+            "required": true,
+            "description": "Cloudflare Turnstile token for this action",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
           }
         ],
         "responses": {
@@ -11848,16 +11859,38 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "TURNSTILE_REQUIRED",
+                            "TURNSTILE_FAILED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
                     }
-                  }
+                  ]
                 }
               }
             },
-            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid."
           },
           "404": {
             "content": {
@@ -11903,6 +11936,28 @@
               }
             },
             "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          },
+          "503": {
+            "description": "Turnstile verification is unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "const": "TURNSTILE_UNAVAILABLE"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "summary": "POST auth /flows/{flowId}/resend"
