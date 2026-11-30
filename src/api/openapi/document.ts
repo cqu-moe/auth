@@ -312,6 +312,15 @@ function responsesFor(
     );
   }
   if (hasJsonBody) responses["415"] = problemResponse("Unsupported request media type");
+  if (operation.path === "/api/v1/admin/users/:id" && operation.method === "PATCH") {
+    responses["401"] = problemResponse("Not authenticated");
+    responses["403"] = problemResponse("Administrator permission or recent strong authentication required");
+    responses["409"] = problemResponse(
+      "Target lacks a strong factor for management, or another state conflict",
+      "ADMIN_STRONG_FACTOR_REQUIRED"
+    );
+    responses["500"] = problemResponse("Revocation or server failure; role unchanged");
+  }
   return responses;
 }
 

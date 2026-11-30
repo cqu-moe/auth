@@ -282,6 +282,10 @@ export const AUTH_OPERATIONS = [
   },
   {
     "method": "POST",
+    "path": "/password-reset/open"
+  },
+  {
+    "method": "POST",
     "path": "/refresh-token"
   },
   {

@@ -5,7 +5,8 @@ import { applyD1Migrations, createExecutionContext, env, SELF } from "cloudflare
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { createAuth } from "../../src/auth";
-import { authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
+import { withFakeResend } from "./api-fixture";
+import { authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
 
 beforeAll(async () => applyD1Migrations(env.DATABASE, env.TEST_MIGRATIONS));
 beforeEach(async () => {
@@ -159,7 +160,11 @@ describe("interactive device lifetime", () => {
     const args = { userId, clientId: "background-test", clientSecret: "background-secret" };
     expect(await rpc.getCaps(args)).toMatchObject({ calendar: { sync: true } });
     await ctx.internalAdapter.createVerificationValue({ identifier: "reset-password:recover-test", value: userId, expiresAt: new Date(Date.now() + 600000) });
-    expect((await json("/reset-password", { token: "recover-test", newPassword: "new-test-password" })).status).toBe(200);
+    const opener = await openPasswordReset(fixture.authHandler, "recover-test");
+    const reset = await withFakeResend(() => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/reset-password`, {
+      method: "POST", headers: opener, body: JSON.stringify({ token: "recover-test", newPassword: "new-test-password" }),
+    })));
+    expect(reset.status, await reset.clone().text()).toBe(200);
     await expect(install.refresh()).rejects.toMatchObject({ status: 400 });
     expect(await rpc.getCaps(args)).toMatchObject({ calendar: { sync: true } });
     const login = await json("/sign-in/email", { email: user!.email, password: "new-test-password" }, rememberedCookie);

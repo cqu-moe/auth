@@ -4,7 +4,7 @@ import { makeSignature } from "better-auth/crypto";
 import { createAuth } from "../../src/auth";
 import { verifyQuickloginBearer } from "../../src/middleware/quicklogin-device-auth";
 import { QuickloginAccountClient } from "../../src/services/quicklogin/account-client";
-import { accessTokenPayload, authorizeOfficialInstall, createOAuthFixture } from "./quicklogin-oauth-fixture";
+import { accessTokenPayload, authorizeOfficialInstall, createOAuthFixture, openPasswordReset } from "./quicklogin-oauth-fixture";
 import { createApiFixture, withFakeResend } from "./api-fixture";
 import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { verifyAuthAccessToken } from "../../src/services/auth-access-token";
@@ -112,7 +112,9 @@ it.each(["change-password", "reset-password", "admin/set-user-password", "admin/
     } else if (path === "reset-password") {
       await withFakeResend(() => createAuth(env, new Request(env.BETTER_AUTH_URL)).api.requestPasswordReset({ body: { email: `${userId}@example.com` } }));
       const reset = await env.DATABASE.prepare("SELECT identifier FROM verification WHERE value = ? AND identifier LIKE 'reset-password:%'").bind(userId).first<{ identifier: string }>();
-      response = await post(path, new Headers({ origin: env.BETTER_AUTH_URL, "content-type": "application/json" }), { token: reset!.identifier.slice("reset-password:".length), newPassword: "new-test-password" });
+      const token = reset!.identifier.slice("reset-password:".length);
+      const opener = await openPasswordReset(fixture.authHandler, token);
+      response = await withFakeResend(() => post(path, opener, { token, newPassword: "new-test-password" }));
     } else {
       const headers = await freshHeaders(userId);
       expect((await post("security/challenge", headers, { password: "old-test-password", purpose: "password" })).status).toBe(200);

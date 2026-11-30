@@ -10,9 +10,9 @@ import { withRedirectParam } from "../lib/post-login-redirect";
 import EntryLayout from "../components/EntryLayout";
 import Login from "./Login";
 import Register from "./Register";
-import ResetPassword from "./ResetPassword";
-import ResetPasswordConfirm from "./ResetPasswordConfirm";
+import Recover from "./Recover";
 import VerifyEmail from "./VerifyEmail";
+import { LegacyResetRedirect } from "../App";
 
 // ThemeProvider 监听系统主题偏好，node/jsdom 测试环境没有 matchMedia。
 vi.stubGlobal("matchMedia", (query: string) => ({
@@ -153,7 +153,7 @@ describe("authentication continuation links", () => {
     expect(container.textContent).toContain("继续使用重庆大学课表");
     await selectEmail();
     expect(container.querySelector("nav a")?.getAttribute("href")).toBe("/");
-    expect(anchor("忘记密码？")?.getAttribute("href")).toBe(withRedirectParam("/reset-password", binding));
+    expect(anchor("忘记密码？")?.getAttribute("href")).toBe(withRedirectParam("/recover", binding));
 
     await act(async () => root.unmount());
     root = createRoot(container);
@@ -167,11 +167,11 @@ describe("authentication continuation links", () => {
     await renderPage(createElement(Login), "/login");
     expect(container.textContent).not.toContain("继续使用重庆大学课表");
     await selectEmail();
-    expect(anchor("忘记密码？")?.getAttribute("href")).toBe("/reset-password");
+    expect(anchor("忘记密码？")?.getAttribute("href")).toBe("/recover");
   });
 
-  it("uses the nested binding target for the password reset callback and return link", async () => {
-    await renderPage(createElement(ResetPassword), withRedirectParam("/reset-password", binding));
+  it("sends the reset request to /recover with the nested binding target as the callback", async () => {
+    await renderPage(createElement(Recover), withRedirectParam("/recover", binding));
     setInput("#email", "user@example.com");
     await act(async () => {
       container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -180,26 +180,106 @@ describe("authentication continuation links", () => {
 
     expect(authMocks.requestPasswordReset).toHaveBeenCalledWith({
       email: "user@example.com",
-      redirectTo: withRedirectParam("/reset-password/confirm", binding),
+      redirectTo: withRedirectParam("/recover", binding),
     }, expect.objectContaining({ headers: expect.any(Object) }));
     expect(anchor("返回登录")?.getAttribute("href")).toBe(withRedirectParam("/login", binding));
   });
 
-  it("returns a successful password reset to login with the nested target", async () => {
-    const entry = `${withRedirectParam("/reset-password/confirm", binding)}&token=test-token`;
-    await renderPage(createElement(ResetPasswordConfirm), entry);
-    setInput("#password", "password-123");
-    setInput("#confirmPassword", "password-123");
+  it("requires an explicit continue on the opening browser before showing the new-password form", async () => {
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
+    try {
+      const entry = `${withRedirectParam("/recover", binding)}&token=test-token`;
+      await renderPage(createElement(Recover), entry);
+      // Reading the link only shows the continue step; no password form yet.
+      expect(container.querySelector("form")).toBeNull();
+      expect(openFetch).not.toHaveBeenCalled();
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="继续"]')?.click();
+        await Promise.resolve();
+      });
+      expect(openFetch).toHaveBeenCalledWith("/api/v1/auth/password-reset/open", expect.objectContaining({ method: "POST" }));
+      expect(container.querySelector("form")).not.toBeNull();
+
+      setInput("#password", "correct-horse-battery-staple-125");
+      setInput("#confirmPassword", "correct-horse-battery-staple-125");
+      await act(async () => {
+        container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+
+      expect(authMocks.resetPassword).toHaveBeenCalledWith({
+        newPassword: "correct-horse-battery-staple-125",
+      });
+      expect(container.querySelector("[data-location]")?.textContent).toBe(withRedirectParam("/login", binding));
+    } finally {
+      openFetch.mockRestore();
+    }
+  });
+
+  it("rejects a password shorter than 15 characters beside the field", async () => {
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
+    try {
+      await renderPage(createElement(Recover), "/recover?token=test-token");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="继续"]')?.click();
+        await Promise.resolve();
+      });
+      setInput("#password", "password-123");
+      setInput("#confirmPassword", "password-123");
+      await act(async () => {
+        container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      expect(container.querySelector("#password-error")?.textContent).toBe("新密码至少需要 15 个字符");
+      expect(authMocks.resetPassword).not.toHaveBeenCalled();
+    } finally {
+      openFetch.mockRestore();
+    }
+  });
+
+  it("shows a compromised candidate beside the field without leaving the form", async () => {
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
+    authMocks.resetPassword.mockResolvedValueOnce({ error: { code: "PASSWORD_COMPROMISED", message: "该密码已出现在泄露数据库中，请更换密码", status: 400, statusText: "Bad Request" } } as never);
+    try {
+      await renderPage(createElement(Recover), "/recover?token=test-token");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="继续"]')?.click();
+        await Promise.resolve();
+      });
+      setInput("#password", "password1234567890");
+      setInput("#confirmPassword", "password1234567890");
+      await act(async () => {
+        container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      expect(container.querySelector("#password-error")?.textContent).toBe("该密码已出现在泄露数据库中，请更换密码");
+      expect(container.querySelector("[data-location]")?.textContent).toBe("/recover");
+    } finally {
+      openFetch.mockRestore();
+    }
+  });
+
+  it("hands legacy reset addresses to /recover with the token and keeps the nested target", async () => {
+    const entry = `${withRedirectParam("/reset-password/confirm", binding)}&token=legacy-token`;
     await act(async () => {
-      container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      root.render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/reset-password/confirm" element={<LegacyResetRedirect confirm />} />
+              <Route path="/recover" element={<span>recover</span>} />
+            </Routes>
+            <LocationProbe />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
       await Promise.resolve();
     });
-
-    expect(authMocks.resetPassword).toHaveBeenCalledWith({
-      newPassword: "password-123",
-      token: "test-token",
-    });
-    expect(container.querySelector("[data-location]")?.textContent).toBe(withRedirectParam("/login", binding));
+    const location = container.querySelector("[data-location]")?.textContent ?? "";
+    expect(location).toContain("/recover");
+    expect(location).toContain(`redirect=${encodeURIComponent("/cqu/bind")}`);
+    expect(location).toContain("token=legacy-token");
   });
 });
 

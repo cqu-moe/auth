@@ -1,5 +1,6 @@
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
+import { administratorRoles, adminFactorRemovalGuard } from "./services/admin-roles";
 import { authDatabase } from "./services/auth-reset-revision";
 import { passkeyAccountOperations } from "./services/passkey-account-operations";
 import {
@@ -11,6 +12,7 @@ import {
   verifiedPasskey,
 } from "./services/passkey";
 import { authenticationStrength, enforceAuthenticationStrength, recordAuthenticationProof } from "./services/auth-strength";
+import { passwordReset } from "./services/password-reset";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { withCloudflare, type CloudflareGeolocation } from "better-auth-cloudflare";
@@ -136,7 +138,7 @@ export function createAuth(env: Env, request: Request) {
     secret: env.BETTER_AUTH_SECRET,
     ...withCloudflare(
       {
-        d1Native: authDatabase(env.DATABASE, request),
+        d1Native: authDatabase(env.DATABASE, request, adminFactorRemovalGuard),
         cf: (request.cf ?? {}) as CloudflareGeolocation,
         autoDetectIpAddress: true,
       },
@@ -210,6 +212,11 @@ export function createAuth(env: Env, request: Request) {
               const sessions = await ctx.context.internalAdapter.listSessions(current.userId);
               await ctx.context.internalAdapter.deleteSessions(sessions.filter(session => session.id !== current.id).map(session => session.token));
               await clearDeviceTrust(ctx.context.adapter, current.userId);
+              // An active password change retires every pending email reset link.
+              await ctx.context.adapter.deleteMany({
+                model: "verification",
+                where: [{ field: "value", value: current.userId }, { field: "identifier", operator: "starts_with", value: "reset-password:" }],
+              });
             }
             if (["/revoke-sessions", "/revoke-other-sessions"].includes(ctx.path) &&
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
@@ -342,11 +349,17 @@ export function createAuth(env: Env, request: Request) {
         ],
         plugins: [
           deviceRevocation,
+          administratorRoles(
+            env.DATABASE,
+            request,
+            revokeDeviceGrants,
+          ),
           administratorRecovery(env.DATABASE, request, revokeDeviceGrants),
           verifiedPasskey(env.BETTER_AUTH_URL),
           passkeyLogin(),
           passkeyStepUp(env.BETTER_AUTH_URL),
           passkeyAccountOperations(),
+          passwordReset(env.DATABASE, request, revokeDeviceGrants),
           authenticationStrength((headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
           admin({
             ac,

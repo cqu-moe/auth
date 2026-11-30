@@ -26,7 +26,7 @@ const AUTH_POLICIES = new Map<string, AuthPolicyKind>([
     "GET /error", "POST /get-access-token", "GET /jwks",
     "GET /oauth2/authorize", "POST /oauth2/authorize", "GET /oauth2/end-session", "POST /oauth2/end-session", "GET /oauth2/public-client",
     "POST /oauth2/public-client-prelogin", "POST /oauth2/register", "GET /ok",
-    "POST /refresh-token", "POST /request-password-reset", "POST /reset-password",
+    "POST /password-reset/open", "POST /refresh-token", "POST /request-password-reset", "POST /reset-password",
     "GET /reset-password/:token", "POST /send-verification-email",
     "POST /entry", "POST /sign-in/email", "POST /sign-in/social", "POST /sign-up/email",
   ]),

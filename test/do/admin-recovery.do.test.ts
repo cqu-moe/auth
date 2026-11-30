@@ -57,6 +57,8 @@ async function recoveryFixture() {
   targetHeaders.set("cf-connecting-ip", `192.0.2.${++fixtureNumber}`);
   targetHeaders.set("origin", env.BETTER_AUTH_URL); targetHeaders.set("content-type", "application/json");
   const target = await (await api.request("/api/v1/auth/get-session", { headers: targetHeaders })).json() as { user: { id: string; email: string }; session: { id: string } };
+  // A signed-in account's mailbox is verified; reset links require it.
+  await env.DATABASE.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").bind(target.user.id).run();
   const reset = (userId = target.user.id) => api.request("/api/v1/auth/admin/reset-authentication", { method: "POST", headers: admin, body: JSON.stringify({ userId }) });
   return { api, admin, actor, target, targetHeaders, reset };
 }
@@ -135,10 +137,16 @@ it("invalidates registered Passkeys and pending assertions, registrations, and p
   expect(resetRequest.status).toBe(200);
   const token = await env.DATABASE.prepare("SELECT identifier FROM verification WHERE value = ? AND identifier LIKE 'reset-password:%'").bind(target.user.id).first<{ identifier: string }>();
   expect(token).not.toBeNull();
+  // Bind a browser to the link while it is still live, so the later refusal is about the link itself.
+  const opener = new Headers({ "content-type": "application/json", origin: env.BETTER_AUTH_URL });
+  const opened = await api.request("/api/v1/auth/password-reset/open", { method: "POST", headers: opener, body: JSON.stringify({ token: token!.identifier.slice("reset-password:".length) }) });
+  expect(opened.status).toBe(200);
+  absorbCookies(opener, opened);
   expect((await reset()).status).toBe(200);
   expect((await post("/passkey/verify-authentication", { response: assertion })).ok).toBe(false);
   expect((await api.request("/api/v1/auth/passkey/verify-registration", { method: "POST", headers: registrationHeaders, body: JSON.stringify({ response: await pendingKey.register(pendingChallenge.challenge) }) })).ok).toBe(false);
-  expect((await post("/reset-password", { token: token!.identifier.slice("reset-password:".length), newPassword: "old-reset-password123" })).ok).toBe(false);
+  const late = await api.request("/api/v1/auth/reset-password", { method: "POST", headers: opener, body: JSON.stringify({ token: token!.identifier.slice("reset-password:".length), newPassword: "old-reset-password123" }) });
+  expect(late.status).toBe(401);
   expect((await env.DATABASE.prepare("SELECT id FROM passkey WHERE userId = ?").bind(target.user.id).all()).results).toEqual([]);
 });
 

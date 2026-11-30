@@ -3,7 +3,7 @@ import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { authWebEngine } from '../e2e.config';
 import { createVerifiedAccount, signIn, sessionState, protectArtifacts, enrollTotp } from './auth-fixture';
-import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture } from './turnstile.mjs';
+import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture, turnstileHeaders } from './turnstile.mjs';
 import { surfaceOf } from '@e2e-dev/web';
 
 let unexpected: string[];
@@ -66,34 +66,38 @@ test('profile and email changes persist after reload and the new email can sign 
   await expect(await sessionState(browser)).toEqual({ status: 200, email: credentials.user('profileNew').username });
 });
 
-test('password recovery rejects invalid, expired and reused links and revokes old sessions', async ({ app, screen, browser }) => {
+test('password recovery binds to the opening browser, rejects invalid, expired and reused links, and revokes old sessions', async ({ app, screen, browser }) => {
   const account = await createVerifiedAccount({ app, screen, browser }, 'reset', 'resetOtp');
   const surface = surfaceOf(authWebEngine)!;
   const context = surface.context();
+  const origin = new URL(process.env.AUTH_E2E_URL!).origin;
   const oldCookies = await context.cookies();
-  const resetUrl = async () => {
+  const resetUrl = async (previous?: string) => {
     for (let attempt = 0; attempt < 50; attempt++) {
       const response = await fetch(`${process.env.AUTH_E2E_CONTROL}/mail?email=${encodeURIComponent(account.username)}`);
       const mail = await response.json() as { resetUrl?: string };
-      if (mail.resetUrl) return mail.resetUrl;
+      if (mail.resetUrl && mail.resetUrl !== previous) return mail.resetUrl;
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     throw new Error('Application reset email was not delivered');
   };
   const requestReset = async () => {
-    await app.open('/reset-password');
+    await app.open('/recover');
     await screen.getByLabel('邮箱').fill(account.username);
     await screen.getByRole('button', '发送重置链接').click();
     await expect(screen.getByRole('heading', '邮件已发送', { exact: true })).toBeVisible();
     return await resetUrl();
   };
   const tokenFrom = (url: string) => /\/reset-password\/([^?]+)/.exec(new URL(url).pathname + new URL(url).search)?.[1];
+  const newPassword = credentials.user('resetNew').password;
 
-  await app.open('/reset-password/confirm?token=invalid.token.value');
-  await browser.locator('#password').fill(credentials.user('resetNew').password);
-  await browser.locator('#confirmPassword').fill(credentials.user('resetNew').password);
-  await screen.getByRole('button', '重置密码').click();
-  await expect(screen.getByText('Invalid token')).toBeVisible();
+  await app.open('/recover?token=invalid.token.value');
+  await expect(screen.getByRole('heading', '继续重置密码', { exact: true })).toBeVisible();
+  // Merely opening the link shows no password form.
+  await expect(browser.locator('#password')).toHaveCount(0);
+  await screen.getByRole('button', '继续', { exact: true }).click();
+  await expect(screen.getByText('链接无效')).toBeVisible();
+  await expect(browser.locator('#password')).toHaveCount(0);
 
   const expiredUrl = await requestReset();
   const expiredToken = tokenFrom(expiredUrl);
@@ -106,11 +110,41 @@ test('password recovery rejects invalid, expired and reused links and revokes ol
   await expect(browser).toHaveURL(/error=INVALID_TOKEN/);
   await expect(screen.getByText('链接无效')).toBeVisible();
 
-  const validUrl = await requestReset();
-  await surface.page().goto(validUrl, { waitUntil: 'commit' });
-  await expect(browser).toHaveURL(/token=/);
-  await browser.locator('#password').fill(credentials.user('resetNew').password);
-  await browser.locator('#confirmPassword').fill(credentials.user('resetNew').password);
+  // The second context requests the link. The first context opens the mail.
+  const requester = await context.browser()!.newContext();
+  let validUrl: string;
+  let validToken: string;
+  try {
+    const requestPath = '/api/v1/auth/request-password-reset';
+    const sent = await requester.request.post(new URL(requestPath, origin).href, {
+      headers: { origin, ...turnstileHeaders(requestPath, origin) },
+      data: { email: account.username, redirectTo: '/recover' },
+    });
+    expect(sent.status()).toBe(200);
+    validUrl = await resetUrl(expiredUrl);
+    validToken = tokenFrom(validUrl)!;
+    if (!validToken) throw new Error('Captured reset link had no token');
+    await surface.page().goto(validUrl, { waitUntil: 'commit' });
+    await expect(browser.locator('#password')).toHaveCount(0);
+    await screen.getByRole('button', '继续', { exact: true }).click();
+    await expect(screen.getByRole('heading', '设置新密码')).toBeVisible();
+    const strangerPage = await requester.newPage();
+    await strangerPage.goto(new URL('/recover', origin).href);
+    const refused = await strangerPage.evaluate(async token => {
+      const response = await fetch('/api/v1/auth/reset-password', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, newPassword: 'stranger-candidate-password-125' }),
+      });
+      return { status: response.status, body: await response.json() as { code?: string } };
+    }, validToken);
+    expect(refused).toMatchObject({ status: 401, body: { code: 'PASSWORD_RESET_OPEN_REQUIRED' } });
+  } finally {
+    await requester.close();
+  }
+
+  await browser.reload();
+  await expect(screen.getByRole('heading', '设置新密码')).toBeVisible();
+  await browser.locator('#password').fill(newPassword);
+  await browser.locator('#confirmPassword').fill(newPassword);
   await screen.getByRole('button', '重置密码').click();
   await expect(browser).toHaveURL(/login/);
   await context.clearCookies();
@@ -125,17 +159,15 @@ test('password recovery rejects invalid, expired and reused links and revokes ol
   await browser.locator('#password').fill(account.password);
   await screen.getByRole('button', '登录', { exact: true }).click();
   await expect(browser.locator('#login-error')).toBeVisible();
-  await browser.locator('#password').fill(credentials.user('resetNew').password);
+  await browser.locator('#password').fill(newPassword);
   await screen.getByRole('button', '重试登录', { exact: true }).click();
   await expect(browser).toHaveURL(/\/settings/);
 
-  const reusedToken = tokenFrom(validUrl);
-  if (!reusedToken) throw new Error('Captured reset link had no token');
-  await surface.page().goto(new URL(`/reset-password/confirm?token=${encodeURIComponent(reusedToken)}`, process.env.AUTH_E2E_URL).href, { waitUntil: 'commit' });
-  await browser.locator('#password').fill(credentials.user('resetNew').password);
-  await browser.locator('#confirmPassword').fill(credentials.user('resetNew').password);
-  await screen.getByRole('button', '重置密码').click();
-  await expect(screen.getByText('Invalid token')).toBeVisible();
+  // The used link cannot be replayed even in the browser that opened it.
+  await surface.page().goto(new URL(`/recover?token=${encodeURIComponent(validToken)}`, origin).href, { waitUntil: 'commit' });
+  await screen.getByRole('button', '继续', { exact: true }).click();
+  await expect(screen.getByText('链接无效')).toBeVisible();
+  await expect(browser.locator('#password')).toHaveCount(0);
 });
 
 test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected at login', async ({ app, screen, browser }) => {

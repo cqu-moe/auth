@@ -167,7 +167,8 @@ export default function Login() {
           <div className="flex items-center justify-between">
             <Label htmlFor="password">密码</Label>
             <Link
-              to={withRedirectParam("/reset-password", postLoginRedirect)}
+              to={withRedirectParam("/recover", postLoginRedirect)}
+              state={{ email }}
               className="text-sm text-link hover:underline"
             >
               忘记密码？

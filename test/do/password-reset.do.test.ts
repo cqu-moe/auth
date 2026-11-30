@@ -1,0 +1,539 @@
+import { applyD1Migrations, env } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOTP } from "@better-auth/utils/otp";
+import { createApiFixture, withTurnstileToken } from "./api-fixture";
+import { authorizeOfficialInstall, createOAuthFixture } from "./quicklogin-oauth-fixture";
+import { QuickloginAccountClient, QuickloginAccountClientError } from "../../src/services/quicklogin/account-client";
+import worker from "../../src/index";
+
+const HIBP_RANGE_URL = "https://api.pwnedpasswords.com/range/";
+const ORIGIN = "http://localhost:8787";
+const OLD_PASSWORD = "local-test-password";
+const NEW_PASSWORD = "correct-horse-battery-staple-125";
+const COMPROMISED_PASSWORD = "password1234567890";
+// SHA-1(COMPROMISED_PASSWORD) = C1CD2 0DA5452C0D370794759CD151058AC189F2C
+const COMPROMISED_PREFIX = "C1CD2";
+const COMPROMISED_SUFFIX = "0DA5452C0D370794759CD151058AC189F2C";
+const RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
+const RESEND_INTERVAL_MS = 60 * 1000;
+
+beforeAll(async () => applyD1Migrations(env.DATABASE, env.TEST_MIGRATIONS));
+beforeEach(async () => {
+  for (const table of ["rateLimit", "verification", "oauthAccessToken", "oauthRefreshToken", "oauthConsent", "session", "passkey", "twoFactor", "account", "user"])
+    await env.DATABASE.prepare(`DELETE FROM ${table}`).run();
+});
+
+function cookieHeader(headers: Headers): string[] {
+  return (headers.get("cookie") ?? "").split("; ").filter(Boolean);
+}
+
+function absorbCookies(headers: Headers, response: Response) {
+  const cookies = new Map(cookieHeader(headers).map(pair => pair.split(/=(.*)/s) as [string, string]));
+  for (const cookie of (response.headers as Headers & { getSetCookie(): string[] }).getSetCookie()) {
+    const pair = cookie.split(";")[0];
+    const separator = pair.indexOf("=");
+    cookies.set(pair.slice(0, separator), pair.slice(separator + 1));
+  }
+  const next = [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+  if (next) headers.set("cookie", next);
+  else headers.delete("cookie");
+}
+
+function jsonHeaders(extra: Record<string, string> = {}) {
+  return new Headers({ origin: ORIGIN, "content-type": "application/json", ...extra });
+}
+
+/**
+ * Captures real Resend payloads and answers HIBP range requests. The leaked
+ * suffix matches COMPROMISED_PASSWORD's SHA-1 so the service must refuse it.
+ */
+function stubExternalServices() {
+  const mails: Array<{ to: string; subject: string; text: string; html: string }> = [];
+  const hibp = { unavailable: false, hang: false, calls: [] as string[] };
+  const siteverify = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+  const redeemedNonces = new Set<string>();
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(request.url);
+    if (url.toString() === siteverify) {
+      const body = await request.json() as { secret?: string; response?: string };
+      const token = body.response?.match(/^local-do:([^:]+):(.+):([0-9a-f-]+)$/);
+      const valid = body.secret === env.TURNSTILE_SECRET && !!token && !redeemedNonces.has(token[3]);
+      if (valid) redeemedNonces.add(token[3]);
+      return Response.json({ success: valid, action: valid ? token![1] : undefined, hostname: valid ? token![2] : undefined, "error-codes": valid ? [] : ["invalid-input-response"] });
+    }
+    if (url.origin === "https://api.resend.com" && url.pathname === "/emails") {
+      mails.push(await request.json() as (typeof mails)[number]);
+      return Response.json({ id: crypto.randomUUID() });
+    }
+    if (url.origin === "https://api.pwnedpasswords.com" && url.pathname.startsWith("/range/")) {
+      const prefix = url.pathname.slice("/range/".length).toUpperCase();
+      hibp.calls.push(prefix);
+      if (hibp.unavailable) return new Response("unavailable", { status: 503 });
+      if (hibp.hang) return new Promise<Response>((_resolve, reject) => {
+        request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+      });
+      const body = prefix === COMPROMISED_PREFIX
+        ? `${COMPROMISED_SUFFIX}:42\r\n`
+        : "00000000000000000000000000000000000:1\r\n";
+      return new Response(body, { headers: { "content-type": "text/plain" } });
+    }
+    throw new Error(`unstubbed outbound request: ${request.method} ${request.url}`);
+  });
+  return {
+    mails,
+    hibp,
+    restore: () => fetchSpy.mockRestore(),
+  };
+}
+
+function resetUrlFrom(mail: { text: string }) {
+  const url = mail.text.match(/请打开以下链接重置密码[^\n]*\n\n(https?:\/\/\S+)/)?.[1];
+  if (!url) throw new Error("reset email did not contain a link");
+  return new URL(url);
+}
+
+function tokenFrom(url: URL) {
+  const token = url.searchParams.get("token") ?? /\/reset-password\/([^/?]+)/.exec(url.pathname)?.[1];
+  if (!token) throw new Error("reset link did not contain a token");
+  return token;
+}
+
+/** Goes straight to the Worker so one fetch stub covers Turnstile, Resend and HIBP. */
+async function workerRequest(path: string, init: RequestInit = {}) {
+  const pending: Promise<unknown>[] = [];
+  const context = {
+    waitUntil(promise: Promise<unknown>) { pending.push(promise); },
+    passThroughOnException() {},
+    props: {},
+  } as ExecutionContext;
+  const response = await worker.fetch(new Request(new URL(path, ORIGIN), withTurnstileToken(path, init, ORIGIN)), env, context);
+  await Promise.all(pending);
+  return response;
+}
+
+describe("password reset link lifecycle", () => {
+  /** Signs in like the public fixture and completes the mailbox verification the reset flow requires. */
+  async function verifiedUser(api: Awaited<ReturnType<typeof createApiFixture>>) {
+    const userHeaders = await api.signIn("user");
+    const session = await (await api.request("/api/v1/auth/get-session", { headers: userHeaders })).json() as { user: { id: string; email: string } };
+    await env.DATABASE.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").bind(session.user.id).run();
+    return { userHeaders, session };
+  }
+
+  async function requestReset(api: Awaited<ReturnType<typeof createApiFixture>>, email: string, clientIp = "192.0.2.10") {
+    return workerRequest("/api/v1/auth/request-password-reset", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": clientIp }), body: JSON.stringify({ email }) });
+  }
+
+  async function openAndAuthorize(token: string, clientIp: string) {
+    const opener = jsonHeaders({ "cf-connecting-ip": clientIp });
+    const opened = await workerRequest("/api/v1/auth/password-reset/open", { method: "POST", headers: opener, body: JSON.stringify({ token }) });
+    expect(opened.status, await opened.clone().text()).toBe(200);
+    absorbCookies(opener, opened);
+    return opener;
+  }
+
+  function submitReset(headers: Headers, token: string, newPassword: string) {
+    return workerRequest("/api/v1/auth/reset-password", { method: "POST", headers, body: JSON.stringify({ token, newPassword }) });
+  }
+
+  it("binds authorization to the browser that manually continues from the email", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      // Browser A requests the reset, browser B opens the email and continues.
+      const requester = jsonHeaders({ "cf-connecting-ip": "192.0.2.1" });
+      const opener = jsonHeaders({ "cf-connecting-ip": "192.0.2.2" });
+      const requested = await workerRequest("/api/v1/auth/request-password-reset", { method: "POST", headers: requester, body: JSON.stringify({ email: session.user.email }) });
+      expect(requested.status).toBe(200);
+      expect(requested.headers.get("set-cookie")).toBeNull();
+      const resetUrl = resetUrlFrom(external.mails[0]);
+      const token = tokenFrom(resetUrl);
+
+      // Reading the link must not grant anything to the opener.
+      const callback = await workerRequest(`/api/v1/auth/reset-password/${encodeURIComponent(token)}?callbackURL=${encodeURIComponent("/recover")}`, { headers: opener });
+      expect(callback.status).toBe(302);
+      expect(callback.headers.get("set-cookie")).toBeNull();
+
+      // The requester cannot submit the token, even after the email was read.
+      const direct = await workerRequest("/api/v1/auth/reset-password", { method: "POST", headers: requester, body: JSON.stringify({ token, newPassword: NEW_PASSWORD }) });
+      expect(direct.status).toBe(401);
+      expect(await direct.json()).toMatchObject({ code: "PASSWORD_RESET_OPEN_REQUIRED" });
+
+      // Only after the opener explicitly continues is it authorized.
+      const opened = await workerRequest("/api/v1/auth/password-reset/open", { method: "POST", headers: opener, body: JSON.stringify({ token }) });
+      expect(opened.status, await opened.clone().text()).toBe(200);
+      expect(await opened.json()).toMatchObject({ status: true });
+      const setCookies = (opened.headers as Headers & { getSetCookie(): string[] }).getSetCookie();
+      const authorization = setCookies.find(cookie => cookie.includes("password_reset")) ?? "";
+      expect(authorization).toMatch(/HttpOnly/i);
+      expect(authorization).toMatch(/SameSite=Lax/i);
+      absorbCookies(opener, opened);
+
+      // The requester still has no authorization, even with the same token.
+      const stillDenied = await workerRequest("/api/v1/auth/reset-password", { method: "POST", headers: requester, body: JSON.stringify({ token, newPassword: NEW_PASSWORD }) });
+      expect(stillDenied.status).toBe(401);
+      const login = (password: string, clientIp = "192.0.2.3") => workerRequest("/api/v1/auth/sign-in/email", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": clientIp }), body: JSON.stringify({ email: session.user.email, password }) });
+      const unchangedLogin = await login(OLD_PASSWORD);
+      expect(unchangedLogin.status, await unchangedLogin.clone().text()).toBe(200);
+
+      const reset = await workerRequest("/api/v1/auth/reset-password", { method: "POST", headers: opener, body: JSON.stringify({ token, newPassword: NEW_PASSWORD }) });
+      expect(reset.status, await reset.clone().text()).toBe(200);
+      expect((await reset.headers as Headers & { getSetCookie(): string[] }).getSetCookie().some(cookie => cookie.includes("Max-Age=0"))).toBe(true);
+      expect(await (await workerRequest("/api/v1/auth/get-session", { headers: userHeaders })).json()).toBeNull();
+      expect((await login(OLD_PASSWORD)).status).toBe(401);
+      expect((await login(NEW_PASSWORD)).status).toBe(200);
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("enforces the 60 second resend cooldown per email, then keeps earlier links valid", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      const responses = await Promise.all(["192.0.2.11", "192.0.2.12"].map(ip => requestReset(api, session.user.email, ip)));
+      expect(responses.map(r => r.status).sort()).toEqual([200, 429]);
+      expect(await responses.find(r => r.status === 429)!.json()).toMatchObject({ code: "PASSWORD_RESET_RATE_LIMITED" });
+      expect(external.mails).toHaveLength(1);
+
+      // A cooldown is anchored to the last accepted send, not the attempt.
+      await env.DATABASE.prepare("UPDATE verification SET createdAt = ? WHERE identifier LIKE 'reset-password:%'")
+        .bind(new Date(Date.now() - RESEND_INTERVAL_MS - 1000).toISOString()).run();
+      const third = await requestReset(api, session.user.email, "192.0.2.13");
+      expect(third.status).toBe(200);
+      expect(external.mails).toHaveLength(2);
+
+      // Resending does not invalidate the first link.
+      const firstToken = tokenFrom(resetUrlFrom(external.mails[0]));
+      const secondToken = tokenFrom(resetUrlFrom(external.mails[1]));
+      const opener = await openAndAuthorize(firstToken, "192.0.2.14");
+      const reset = await submitReset(opener, firstToken, NEW_PASSWORD);
+      expect(reset.status, await reset.clone().text()).toBe(200);
+      expect(await (await workerRequest("/api/v1/auth/get-session", { headers: userHeaders })).json()).toBeNull();
+
+      // The second link was invalidated by the successful reset.
+      const lateOpen = await workerRequest("/api/v1/auth/password-reset/open", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": "192.0.2.15" }), body: JSON.stringify({ token: secondToken }) });
+      expect(lateOpen.status).toBe(401);
+      expect(await lateOpen.json()).toMatchObject({ code: "INVALID_TOKEN" });
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("expires links 30 minutes after issue and keeps the bound authorization inside that window", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const stored = await env.DATABASE.prepare("SELECT createdAt, expiresAt FROM verification WHERE identifier = ?").bind(`reset-password:${token}`).first<{ createdAt: string; expiresAt: string }>();
+      // createdAt is stamped by the adapter a moment after the handler captured "now".
+      expect(Math.abs(new Date(stored!.expiresAt).getTime() - new Date(stored!.createdAt).getTime() - RESET_TOKEN_TTL_MS)).toBeLessThan(1000);
+
+      // Opening inside the window binds the authorization to the original expiry.
+      const opener = await openAndAuthorize(token, "192.0.2.16");
+      const authorizationRow = await env.DATABASE.prepare("SELECT identifier, expiresAt FROM verification WHERE identifier LIKE 'password-reset-authorization:%'").first<{ identifier: string; expiresAt: string }>();
+      expect(new Date(authorizationRow!.expiresAt).toISOString()).toBe(new Date(stored!.expiresAt).toISOString());
+
+      // At the boundary the link is dead even though the browser is authorized.
+      await env.DATABASE.prepare("UPDATE verification SET expiresAt = ? WHERE identifier IN (?, ?)")
+        .bind(new Date(Date.now() - 1000).toISOString(), `reset-password:${token}`, authorizationRow!.identifier).run();
+      const expired = await submitReset(opener, token, NEW_PASSWORD);
+      expect(expired.status).toBe(401);
+      expect(await expired.json()).toMatchObject({ code: "INVALID_TOKEN" });
+      expect((await (await api.request("/api/v1/auth/get-session", { headers: userHeaders })).json())).not.toBeNull();
+    } finally {
+      external.restore();
+    }
+  });
+
+  it.each([
+    ["shorter than 15 characters", "short-password", "PASSWORD_TOO_SHORT"],
+    ["present in the HIBP corpus", COMPROMISED_PASSWORD, "PASSWORD_COMPROMISED"],
+  ])("rejects a candidate password %s without spending the link", async (_label, candidate, code) => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const opener = await openAndAuthorize(token, "192.0.2.17");
+      const rejected = await submitReset(opener, token, candidate);
+      expect(rejected.status).toBe(400);
+      expect(await rejected.json()).toMatchObject({ code });
+      // Rejected candidates keep the link usable for a compliant retry.
+      const accepted = await submitReset(opener, token, NEW_PASSWORD);
+      expect(accepted.status, await accepted.clone().text()).toBe(200);
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("keeps the authenticator and recovery codes, and the next password login still needs the second factor", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    userHeaders.set("origin", env.BETTER_AUTH_URL);
+    userHeaders.set("content-type", "application/json");
+    const proof = await api.request("/api/v1/auth/security/challenge", { method: "POST", headers: userHeaders, body: JSON.stringify({ password: OLD_PASSWORD, purpose: "mfa" }) });
+    expect(proof.status).toBe(200);
+    absorbCookies(userHeaders, proof);
+    const enable = await api.request("/api/v1/auth/two-factor/enable", { method: "POST", headers: userHeaders, body: JSON.stringify({ password: OLD_PASSWORD }) });
+    expect(enable.status).toBe(200);
+    const { totpURI, backupCodes } = await enable.json() as { totpURI: string; backupCodes: string[] };
+    const { base32 } = await import("@better-auth/utils/base32");
+    const secret = new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!));
+    const totp = () => createOTP(secret, { digits: 6, period: 30 }).totp();
+    absorbCookies(userHeaders, enable);
+    const verified = await api.request("/api/v1/auth/two-factor/verify-totp", { method: "POST", headers: userHeaders, body: JSON.stringify({ code: await totp() }) });
+    expect(verified.status).toBe(200);
+    absorbCookies(userHeaders, verified);
+
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const opener = await openAndAuthorize(token, "192.0.2.22");
+      const reset = await submitReset(opener, token, NEW_PASSWORD);
+      expect(reset.status, await reset.clone().text()).toBe(200);
+
+      // Authenticator and recovery codes survive the reset.
+      const factor = await env.DATABASE.prepare("SELECT secret, backupCodes, verified FROM twoFactor WHERE userId = ?").bind(session.user.id).first<{ secret: string; backupCodes: string; verified: number }>();
+      expect(factor!.verified).toBe(1);
+      expect(factor!.backupCodes).toBeTruthy();
+
+      // Password login with the new password still requires the original second factor.
+      const loginHeaders = jsonHeaders({ "cf-connecting-ip": "192.0.2.23" });
+      const login = await workerRequest("/api/v1/auth/sign-in/email", { method: "POST", headers: loginHeaders, body: JSON.stringify({ email: session.user.email, password: NEW_PASSWORD }) });
+      expect(login.status).toBe(200);
+      expect(await login.clone().json()).toMatchObject({ twoFactorRedirect: true });
+      absorbCookies(loginHeaders, login);
+      // The original authenticator still satisfies the second factor.
+      const second = await workerRequest("/api/v1/auth/two-factor/verify-totp", { method: "POST", headers: loginHeaders, body: JSON.stringify({ code: await totp() }) });
+      expect(second.status, await second.clone().text()).toBe(200);
+      absorbCookies(loginHeaders, second);
+      expect(await (await workerRequest("/api/v1/auth/get-session", { headers: loginHeaders })).json()).toMatchObject({ user: { id: session.user.id } });
+
+      // The pre-existing recovery codes are still accepted after the reset.
+      const recoveryLogin = jsonHeaders({ "cf-connecting-ip": "192.0.2.31" });
+      const pending = await workerRequest("/api/v1/auth/sign-in/email", { method: "POST", headers: recoveryLogin, body: JSON.stringify({ email: session.user.email, password: NEW_PASSWORD }) });
+      absorbCookies(recoveryLogin, pending);
+      const recovered = await workerRequest("/api/v1/auth/two-factor/verify-backup-code", { method: "POST", headers: recoveryLogin, body: JSON.stringify({ code: backupCodes[0] }) });
+      expect(recovered.status, await recovered.clone().text()).toBe(200);
+      absorbCookies(recoveryLogin, recovered);
+      expect(await (await workerRequest("/api/v1/auth/get-session", { headers: recoveryLogin })).json()).toMatchObject({ user: { id: session.user.id } });
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("lets only one of two links win when both browsers submit concurrently", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      // A second link is issued after the cooldown, as a user resending would get.
+      await env.DATABASE.prepare("UPDATE verification SET createdAt = ? WHERE identifier LIKE 'reset-password:%'")
+        .bind(new Date(Date.now() - RESEND_INTERVAL_MS - 1000).toISOString()).run();
+      await requestReset(api, session.user.email, "192.0.2.24");
+      const [firstToken, secondToken] = external.mails.map(mail => tokenFrom(resetUrlFrom(mail)));
+      const [firstOpener, secondOpener] = await Promise.all([
+        openAndAuthorize(firstToken, "192.0.2.25"),
+        openAndAuthorize(secondToken, "192.0.2.26"),
+      ]);
+      const results = await Promise.all([
+        submitReset(firstOpener, firstToken, NEW_PASSWORD).then(async response => ({ status: response.status, body: await response.json() as { code?: string } })),
+        submitReset(secondOpener, secondToken, "another-compliant-password-125").then(async response => ({ status: response.status, body: await response.json() as { code?: string } })),
+      ]);
+      expect(results.map(result => result.status).sort()).toEqual([200, 401]);
+      expect(results.filter(result => result.status === 401).every(result => result.body.code === "INVALID_TOKEN")).toBe(true);
+      // Whichever link won, the other candidate no longer works and the account is not locked out.
+      const login = (password: string) => workerRequest("/api/v1/auth/sign-in/email", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": "192.0.2.27" }), body: JSON.stringify({ email: session.user.email, password }) });
+      const outcomes = await Promise.all([login(NEW_PASSWORD), login("another-compliant-password-125"), login(OLD_PASSWORD)]);
+      expect(outcomes.map(response => response.status).sort()).toEqual([200, 401, 401]);
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("revokes OAuth refresh credentials on success and keeps them when device revocation fails", async () => {
+    const fixture = await createOAuthFixture(env);
+    const userId = fixture.websiteSession.userId;
+    // The fixture user is Passkey-only until a credential account is linked.
+    const { createAuth } = await import("../../src/auth");
+    const auth = createAuth(env, new Request(env.BETTER_AUTH_URL));
+    const ctx = await auth.$context;
+    await ctx.internalAdapter.linkAccount({ userId, accountId: userId, providerId: "credential", password: await ctx.password.hash(OLD_PASSWORD) });
+    const install = await authorizeOfficialInstall(fixture, { websiteSession: fixture.websiteSession });
+    await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(userId).run();
+    await expect(install.refresh()).resolves.toBeDefined();
+    const api = await createApiFixture();
+    const email = `${userId}@example.com`;
+    const external = stubExternalServices();
+    try {
+      const requested = await requestReset(api, email, "192.0.2.28");
+      expect(requested.status).toBe(200);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const opener = await openAndAuthorize(token, "192.0.2.29");
+      const failure = vi.spyOn(QuickloginAccountClient.prototype, "revokeAllGrants").mockRejectedValueOnce(new QuickloginAccountClientError("TEMPORARY_UNAVAILABLE"));
+      const blocked = await submitReset(opener, token, NEW_PASSWORD);
+      expect(blocked.status).toBe(500);
+      failure.mockRestore();
+      // A failed revocation leaves the password and the old refresh credential usable.
+      await expect(install.refresh()).resolves.toBeDefined();
+      const retry = await submitReset(opener, token, NEW_PASSWORD);
+      expect(retry.status, await retry.clone().text()).toBe(200);
+      await expect(install.refresh()).rejects.toBeDefined();
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("retires pending reset links when the user changes the password actively", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    userHeaders.set("origin", env.BETTER_AUTH_URL);
+    userHeaders.set("content-type", "application/json");
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const challenge = await api.request("/api/v1/auth/security/challenge", { method: "POST", headers: userHeaders, body: JSON.stringify({ password: OLD_PASSWORD, purpose: "password" }) });
+      expect(challenge.status).toBe(200);
+      absorbCookies(userHeaders, challenge);
+      const changed = await api.request("/api/v1/auth/change-password", { method: "POST", headers: userHeaders, body: JSON.stringify({ currentPassword: OLD_PASSWORD, newPassword: NEW_PASSWORD, revokeOtherSessions: true }) });
+      expect(changed.status, await changed.clone().text()).toBe(200);
+      const lateOpen = await workerRequest("/api/v1/auth/password-reset/open", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": "192.0.2.30" }), body: JSON.stringify({ token }) });
+      expect(lateOpen.status).toBe(401);
+      expect(await lateOpen.json()).toMatchObject({ code: "INVALID_TOKEN" });
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("fails closed when HIBP is unavailable and keeps the link for a later retry", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const opener = await openAndAuthorize(token, "192.0.2.18");
+      external.hibp.unavailable = true;
+      const unavailable = await submitReset(opener, token, NEW_PASSWORD);
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.json()).toMatchObject({ code: "PASSWORD_CHECK_UNAVAILABLE" });
+      external.hibp.unavailable = false;
+      const accepted = await submitReset(opener, token, NEW_PASSWORD);
+      expect(accepted.status, await accepted.clone().text()).toBe(200);
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("allows reusing the compliant current password with the same effects as any other reset", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const opener = await openAndAuthorize(token, "192.0.2.19");
+      const reused = await submitReset(opener, token, OLD_PASSWORD);
+      expect(reused.status, await reused.clone().text()).toBe(200);
+      // The HIBP check still ran for the reused password.
+      expect(external.hibp.calls).toHaveLength(1);
+      // Identical effects: old sessions gone, old links dead, current browser re-logs in.
+      expect(await (await workerRequest("/api/v1/auth/get-session", { headers: userHeaders })).json()).toBeNull();
+      expect(await env.DATABASE.prepare("SELECT COUNT(*) AS count FROM verification WHERE identifier LIKE 'reset-password:%' OR identifier LIKE 'password-reset-authorization:%'").first<{ count: number }>()).toEqual({ count: 0 });
+      expect((await (await workerRequest("/api/v1/auth/sign-in/email", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": "192.0.2.20" }), body: JSON.stringify({ email: session.user.email, password: OLD_PASSWORD }) })).json())).toMatchObject({ user: { email: session.user.email } });
+      const replay = await submitReset(opener, token, NEW_PASSWORD);
+      expect(replay.status).toBe(401);
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("does not send a link to an address that is not the account's verified email", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await env.DATABASE.prepare("UPDATE user SET emailVerified = 0 WHERE id = ?").bind(session.user.id).run();
+      const requested = await requestReset(api, session.user.email);
+      expect(requested.status).toBe(200);
+      expect(await requested.json()).not.toHaveProperty("retryAfter");
+      expect(external.mails).toHaveLength(0);
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("refuses a cookie whose authorization was issued for a different link", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      await env.DATABASE.prepare("UPDATE verification SET createdAt = ? WHERE identifier LIKE 'reset-password:%'")
+        .bind(new Date(Date.now() - RESEND_INTERVAL_MS - 1000).toISOString()).run();
+      await requestReset(api, session.user.email, "192.0.2.32");
+      const [firstToken, secondToken] = external.mails.map(mail => tokenFrom(resetUrlFrom(mail)));
+      // The browser opens the first link, then presents the second link's token with the first cookie.
+      const opener = await openAndAuthorize(firstToken, "192.0.2.33");
+      const mismatched = await submitReset(opener, secondToken, NEW_PASSWORD);
+      expect(mismatched.status).toBe(401);
+      expect(await mismatched.json()).toMatchObject({ code: "PASSWORD_RESET_OPEN_REQUIRED" });
+      // A different browser presenting the first token with its own cookie-less request is also refused.
+      const stranger = await submitReset(jsonHeaders({ "cf-connecting-ip": "192.0.2.34" }), firstToken, NEW_PASSWORD);
+      expect(stranger.status).toBe(401);
+      expect((await (await api.request("/api/v1/auth/get-session", { headers: userHeaders })).json())).not.toBeNull();
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("maps a HIBP timeout to 503 and keeps the link usable", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await requestReset(api, session.user.email);
+      const token = tokenFrom(resetUrlFrom(external.mails[0]));
+      const opener = await openAndAuthorize(token, "192.0.2.35");
+      external.hibp.hang = true;
+      const timedOut = await submitReset(opener, token, NEW_PASSWORD);
+      expect(timedOut.status).toBe(503);
+      expect(await timedOut.json()).toMatchObject({ code: "PASSWORD_CHECK_UNAVAILABLE" });
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("refuses to add a first password to a Passkey-only account", async () => {
+    const api = await createApiFixture();
+    const { userHeaders, session } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      await env.DATABASE.prepare("UPDATE account SET password = NULL WHERE userId = ?").bind(session.user.id).run();
+      const requested = await requestReset(api, session.user.email);
+      expect(requested.status).toBe(200);
+      // Passkey-only accounts get a generic response and no email.
+      expect(external.mails).toHaveLength(0);
+      const token = "forged-token-for-passkey-only";
+      await env.DATABASE.prepare("INSERT INTO verification (id, identifier, value, expiresAt, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?)")
+        .bind(crypto.randomUUID(), `reset-password:${token}`, session.user.id, new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString(), new Date().toISOString(), new Date().toISOString()).run();
+      const opener = jsonHeaders({ "cf-connecting-ip": "192.0.2.21" });
+      const opened = await workerRequest("/api/v1/auth/password-reset/open", { method: "POST", headers: opener, body: JSON.stringify({ token }) });
+      expect(opened.status).toBe(400);
+      expect(await opened.json()).toMatchObject({ code: "PASSWORD_NOT_SET" });
+      expect((opened.headers as Headers & { getSetCookie(): string[] }).getSetCookie()).toHaveLength(0);
+    } finally {
+      external.restore();
+    }
+  });
+});

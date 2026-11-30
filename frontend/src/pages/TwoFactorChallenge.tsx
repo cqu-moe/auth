@@ -31,8 +31,8 @@ import {
 } from "../lib/two-factor-challenge";
 
 const nativeTwoFactorActions: LoginChallengeActions = {
-  verifyTotp: (input) => authClient.twoFactor.verifyTotp(input),
-  verifyBackupCode: (input) => authClient.twoFactor.verifyBackupCode(input),
+  verifyTotp: (input) => authClient.twoFactor.verifyTotp(input, { disableSignal: true }),
+  verifyBackupCode: (input) => authClient.twoFactor.verifyBackupCode(input, { disableSignal: true }),
 };
 
 function ChallengeProgress() {

@@ -8,8 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanupUi, click, renderUi, setInputValue, submit } from "../lib/api/quicklogin.testbots";
 import Register from "./Register";
 import { getRegistrationSettings } from "../lib/api/registration";
-import ResetPassword from "./ResetPassword";
-import ResetPasswordConfirm from "./ResetPasswordConfirm";
+import Recover from "./Recover";
 import SecuritySection from "../components/SecuritySection";
 
 const authMocks = vi.hoisted(() => ({
@@ -192,7 +191,7 @@ describe("authentication form interactions", () => {
   });
 
   it("validates the reset email after blur or submit and recovers from a thrown request", async () => {
-    const container = await renderPage(<ResetPassword />);
+    const container = await renderPage(<Recover />, "/recover");
     const email = container.querySelector<HTMLInputElement>("#email")!;
     const form = container.querySelector<HTMLFormElement>("form")!;
 
@@ -222,18 +221,22 @@ describe("authentication form interactions", () => {
   });
 
   it("delays reset confirmation mismatch until blur and recovers from a thrown request", async () => {
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
     const container = await renderPage(
-      <ResetPasswordConfirm />,
-      "/reset-password/confirm?token=test-token",
+      <Recover />,
+      "/recover?token=test-token",
     );
-    await setInputValue(container.querySelector<HTMLInputElement>("#password")!, "password-123");
+    try {
+    // The opener must continue before the form exists.
+    await click(container.querySelector<HTMLButtonElement>('button[aria-label="继续"]')!);
+    await setInputValue(container.querySelector<HTMLInputElement>("#password")!, "correct-horse-battery-staple-125");
     const confirmPassword = container.querySelector<HTMLInputElement>("#confirmPassword")!;
     await setInputValue(confirmPassword, "p");
     expect(container.querySelector("#confirm-password-error")).toBeNull();
 
     await blur(confirmPassword);
     expect(container.querySelector("#confirm-password-error")?.textContent).toBe("两次输入的密码不一致");
-    await setInputValue(confirmPassword, "password-123");
+    await setInputValue(confirmPassword, "correct-horse-battery-staple-125");
     expect(container.querySelector("#confirm-password-error")).toBeNull();
 
     const rejection = deferredRejection();
@@ -241,6 +244,7 @@ describe("authentication form interactions", () => {
     authMocks.resetPassword.mockImplementationOnce(() => rejection.promise);
     await submitTwice(container.querySelector<HTMLFormElement>("form")!);
     expect(authMocks.resetPassword).toHaveBeenCalledTimes(1);
+    expect(authMocks.resetPassword).toHaveBeenCalledWith({ newPassword: "correct-horse-battery-staple-125" });
 
     await act(async () => {
       rejection.reject(new Error("network failed"));
@@ -248,7 +252,10 @@ describe("authentication form interactions", () => {
     });
     expect(container.textContent).toContain("网络错误，请稍后重试");
     expect(loadingButton(container.querySelector<HTMLFormElement>("form")!).getAttribute("aria-busy")).toBe("false");
-    expect(confirmPassword.value).toBe("password-123");
+    expect(confirmPassword.value).toBe("correct-horse-battery-staple-125");
+    } finally {
+      openFetch.mockRestore();
+    }
   });
 
   it("focuses invalid security fields, delays confirmation feedback, and recovers from a thrown password change", async () => {

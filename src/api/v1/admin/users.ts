@@ -13,6 +13,9 @@ function apiError(c: Parameters<typeof problem>[0], error: unknown) {
     if (error.body?.code === "RECENT_AUTH_REQUIRED" || error.body?.code === "STRONG_AUTH_REQUIRED") {
       return problem(c, error.body.code, error.message, 403);
     }
+    if (error.body?.code === "ADMIN_STRONG_FACTOR_REQUIRED" || error.body?.code === "ROLE_CHANGE_NOT_APPLIED") {
+      return problem(c, error.body.code, error.message, 409);
+    }
     return problem(c, "AUTH_ADMIN_ERROR", "管理操作被拒绝", error.statusCode || 400);
   }
   return problem(c, "INTERNAL_ERROR", "服务器内部错误", 500);
