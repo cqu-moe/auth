@@ -4,6 +4,11 @@ import { createAuth } from "../../auth";
 import type { Env } from "../../types";
 import { policyForOperation, securityForPolicy } from "../auth-policy";
 import { TURNSTILE_ACTIONS, TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
+import {
+  SECURITY_MODEL_SCHEMAS,
+  securityModelExtensions,
+  securityModelOperation,
+} from "./security-model";
 
 export async function getBetterAuthOpenApi(env: Env, request: Request) {
   const configured = createAuth(env, request);
@@ -160,11 +165,17 @@ export function mergeBetterAuthOpenApi(
   authDocument: Record<string, any>
 ) {
   const document = structuredClone(base);
+  Object.assign(document.components.schemas, structuredClone(SECURITY_MODEL_SCHEMAS));
   for (const [name, schema] of Object.entries(authDocument.components?.schemas ?? {})) {
     document.components.schemas[`Auth${name}`] = rewriteRefs(schema);
   }
+  // The base document already carries the specification contract for custom
+  // plugin endpoints. Better Auth's generated entry would replace it below, so
+  // carry the contract over the merged operation instead of losing it.
   for (const [suffix, pathItem] of Object.entries(authDocument.paths ?? {})) {
     const rewritten = rewriteRefs(pathItem) as Record<string, any>;
+    const canonicalPath = `/api/v1/auth${suffix}`;
+    const baseItem = document.paths[canonicalPath] as Record<string, any> | undefined;
     if (suffix === "/get-session") delete rewritten.post;
     if (suffix === "/passkey/generate-authenticate-options" && rewritten.get) {
       rewritten.get.parameters = [...(rewritten.get.parameters ?? []), {
@@ -189,13 +200,74 @@ export function mergeBetterAuthOpenApi(
     }
     for (const [method, operation] of Object.entries(rewritten)) {
       if (!operation || typeof operation !== "object") continue;
+      const contract = securityModelOperation(method.toUpperCase(), canonicalPath);
+      const baseOperation = baseItem?.[method] as Record<string, any> | undefined;
+      if (contract && baseOperation) {
+        const merged: Record<string, any> = { ...operation };
+        // Keep Better Auth's security replacement and Turnstile parameters;
+        // take request, success, errors, summary and extensions from the contract.
+        // Union by (name, in): the base carries contract query parameters and
+        // path parameters; Better Auth carries the Turnstile header and any
+        // plugin-declared parameters. Neither side may silently drop the other.
+        const parameterKeys = new Set((baseOperation.parameters ?? []).map((parameter: any) =>
+          `${parameter.in}:${parameter.name}`));
+        merged.parameters = [
+          ...(baseOperation.parameters ?? []),
+          ...(operation.parameters ?? []).filter((parameter: any) => {
+            const key = `${parameter.in}:${parameter.name}`;
+            if (parameterKeys.has(key)) return false;
+            parameterKeys.add(key);
+            return true;
+          }),
+        ];
+        merged.summary = contract.summary;
+        merged.operationId = baseOperation.operationId;
+        if (contract.request) {
+          merged.requestBody = { required: true, content: { "application/json": { schema: structuredClone(contract.request) } } };
+        } else delete merged.requestBody;
+        merged.responses = {
+          ...operation.responses,
+          ...structuredClone(baseOperation.responses),
+        };
+        // addTurnstileContract (runtime) and addContractTurnstileErrors (base)
+        // may both document the Turnstile 403/503. Union the `{code, message}`
+        // branches by code so neither side's codes are lost or duplicated.
+        for (const status of ["403", "503"]) {
+          const native = operation.responses?.[status];
+          const contractResponse = baseOperation.responses?.[status];
+          if (!native || !contractResponse) continue;
+          const nativeSchema = native.content?.["application/json"]?.schema;
+          const contractSchema = contractResponse.content?.["application/json"]?.schema;
+          if (!nativeSchema || !contractSchema) continue;
+          const seen = new Set<string>();
+          const branches = [...(contractSchema.anyOf ?? [contractSchema]), ...(nativeSchema.anyOf ?? [nativeSchema])]
+            .filter((branch: any) => {
+              // Native Better Auth errors may omit `code` entirely; keep those.
+              const codes = branch.properties?.code?.enum ?? [branch.properties?.code?.const].filter(Boolean);
+              const key = codes.length ? `code:${JSON.stringify(codes)}` : JSON.stringify(branch);
+              if (seen.has(key)) return false;
+              seen.add(key);
+              return true;
+            });
+          merged.responses[status] = {
+            ...contractResponse,
+            description: `${contractResponse.description}; ${native.description}`,
+            content: {
+              ...contractResponse.content,
+              "application/json": { schema: branches.length === 1 ? branches[0] : { anyOf: branches } },
+            },
+          };
+        }
+        Object.assign(merged, securityModelExtensions(contract));
+        rewritten[method] = merged;
+      }
       (operation as Record<string, unknown>).operationId = `auth_${method}_${suffix}`
         .replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "");
-      (operation as Record<string, unknown>).summary ??= `${method.toUpperCase()} auth ${suffix}`;
+      (rewritten[method] as Record<string, unknown>).summary ??= `${method.toUpperCase()} auth ${suffix}`;
       const policyPath = `/api/v1/auth${suffix}`.replace(/\{([^}]+)\}/g, ":$1");
       const policy = policyForOperation({ method: method.toUpperCase(), path: policyPath });
       if (!policy) throw new Error(`Missing auth policy for ${method.toUpperCase()} ${suffix}`);
-      (operation as Record<string, unknown>).security = securityForPolicy(policy);
+      (rewritten[method] as Record<string, unknown>).security = securityForPolicy(policy);
     }
     if (suffix === "/error" && rewritten.get) {
       rewritten.get.responses = {
@@ -233,7 +305,6 @@ export function mergeBetterAuthOpenApi(
           rewritten.post.requestBody.content["application/json"],
       };
     }
-    const canonicalPath = `/api/v1/auth${suffix}`;
     const canonicalRuntime = document.paths[canonicalPath] as Record<string, any> | undefined;
     if (canonicalRuntime) {
       const canonical: Record<string, any> = {};

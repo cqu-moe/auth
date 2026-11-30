@@ -12,7 +12,7 @@ unsupported `uniqueItems` constraints remain application-validated.
 `auth-policy.json` records the exact authentication policy and evidence source for every runtime operation.
 `shared/api-types.generated.ts` is generated from the complete contract and must not be edited manually.
 
-The current build has 179 operations: 173 canonical, one WebSocket handshake,
+The current build has 193 operations: 187 canonical, one WebSocket handshake,
 zero legacy operations, and five permanent discovery operations. Generation
 fails unless the runtime, complete OpenAPI, Cloudflare projection, endpoint manifest,
 coverage manifest, and authentication policy have exactly the same operation set and operation IDs.
@@ -21,6 +21,27 @@ Custom JSON request schemas are generated from the same strict Zod definitions u
 the handlers. Better Auth operations retain the locked 1.7.29 plugin schemas; their
 OpenAPI security is replaced only by the explicit policy ledger, including public,
 optional-session, session-only, admin, Bearer, OAuth client, and two-factor-cookie cases.
+
+## Central account security contract
+
+`src/api/openapi/security-model.ts` is the single source for the issue #123
+HTTP contract. Each entry declares the request body, success body, stable policy
+error codes, query parameters, and the authentication gate (`x-auth-gate`) for one
+operation. The base document writes these entries for Better Auth custom-plugin
+endpoints, and the Better Auth merge prefers them over plugin-generated schemas
+while keeping Better Auth's security replacement, operation IDs, and Turnstile
+parameters. New business operations wrap success in `{data}`; Better Auth native
+operations keep their client-readable response. Both report failures as Better
+Auth `APIError` bodies with a documented `code`.
+
+Entries marked `planned` are reserved by the specification but have no runtime
+handler yet. They appear in every generated artifact with `x-planned: true`, and
+`documentedHttpOperations` is the only inventory that includes them; the runtime
+404/405 fallback and `allowedMethods` keep using `listHttpOperations`.
+
+Password, recovery-code, TOTP-secret and session-token fields are `writeOnly` in
+both the complete contract and the Cloudflare projection. The Cloudflare
+projection also drops `pattern` constraints; the application still enforces them.
 
 ## QuickLogin contract boundaries
 

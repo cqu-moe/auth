@@ -7,7 +7,7 @@ import { createAuth } from "./auth";
 import type { HonoEnv } from "./types";
 import { createV1Api } from "./api/v1";
 import { logLegacy, rejectedLegacyCategory } from "./api/legacy";
-import { allowedMethods, listHttpOperations } from "./api/operations";
+import { allowedMethods, documentedHttpOperations, listHttpOperations } from "./api/operations";
 import { problem } from "./api/problem";
 import { createAuthApi } from "./api/v1/auth";
 import { AUTH_BASE_PATH } from "../shared/api-paths";
@@ -104,7 +104,7 @@ export function createApp() {
   app.get("/api/v1/openapi.json", async (c) => {
     const url = c.env.BETTER_AUTH_URL;
     if (openApiCache?.url !== url) {
-      const base = buildOpenApiDocument(listHttpOperations(app));
+      const base = buildOpenApiDocument(documentedHttpOperations(app));
       const authDocument = await getBetterAuthOpenApi(c.env, c.req.raw);
       openApiCache = { url, body: JSON.stringify(mergeBetterAuthOpenApi(base, authDocument)) };
     }
