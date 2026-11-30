@@ -877,6 +877,12 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/auth/password-reset/open",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth/refresh-token",
     "policy": "public",
     "source": "better-auth-1.7.29"

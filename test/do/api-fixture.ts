@@ -33,7 +33,7 @@ function requestContext() {
   };
 }
 
-function cookieHeader(headers: Headers): string {
+export function cookieHeader(headers: Headers): string {
   const setCookies = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ??
     (headers.get("set-cookie")?.split(/,(?=[^;]+?=)/) ?? []);
   return setCookies
@@ -95,6 +95,10 @@ export async function withFakeResend<T>(
       });
     }
     if (new URL(request.url).hostname !== "api.resend.com") {
+      // Password writes check HIBP; answer with a corpus that matches nothing.
+      if (new URL(request.url).origin === "https://api.pwnedpasswords.com") {
+        return new Response("00000000000000000000000000000000000:1\r\n", { headers: { "content-type": "text/plain" } });
+      }
       throw new Error(`unstubbed outbound request: ${request.method} ${request.url}`);
     }
     return Response.json({ id: "local-mail" });

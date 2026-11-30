@@ -1024,6 +1024,13 @@
   {
     "host": "auth.cqu.moe",
     "method": "POST",
+    "path": "/api/v1/auth/password-reset/open",
+    "operationId": "post_api_v1_auth_password_reset_open",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
     "path": "/api/v1/auth/refresh-token",
     "operationId": "post_api_v1_auth_refresh_token",
     "kind": "canonical"

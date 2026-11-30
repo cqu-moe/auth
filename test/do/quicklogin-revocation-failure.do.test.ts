@@ -43,7 +43,13 @@ async function securityFixture(path: string) {
     await withFakeResend(() => auth.api.requestPasswordReset({ body: { email: `${userId}@example.com` } }));
     const reset = await env.DATABASE.prepare("SELECT identifier FROM verification WHERE value = ? AND identifier LIKE 'reset-password:%'").bind(userId).first<{ identifier: string }>();
     resetIdentifier = reset!.identifier;
-    body = { token: resetIdentifier.slice("reset-password:".length), newPassword: "new-test-password" };
+    const token = resetIdentifier.slice("reset-password:".length);
+    // The reset write is only authorized for the browser that opened the email.
+    const opened = await post("password-reset/open", { token });
+    expect(opened.status).toBe(200);
+    const cookie = (opened.headers as Headers & { getSetCookie(): string[] }).getSetCookie().map(value => value.split(";")[0]).join("; ");
+    headers.set("cookie", `${headers.get("cookie")}; ${cookie}`);
+    body = { token, newPassword: "new-test-password" };
   }
   const unchanged = async () => {
     const account = await ctx.internalAdapter.findCredentialAccount(userId);
@@ -52,7 +58,8 @@ async function securityFixture(path: string) {
     expect((await env.DATABASE.prepare("SELECT banned FROM user WHERE id = ?").bind(userId).first<{ banned: number }>())!.banned).toBeFalsy();
     if (resetIdentifier) expect(await ctx.internalAdapter.findVerificationValue(resetIdentifier)).not.toBeNull();
   };
-  return { auth, ctx, userId, headers, offline, run: () => post(path, body), unchanged };
+  // The reset write checks HIBP; the shared stub answers with a corpus that matches nothing.
+  return { auth, ctx, userId, headers, offline, run: () => withFakeResend(() => post(path, body)), unchanged };
 }
 
 it.each(["change-password", "reset-password", "revoke-sessions", "revoke-other-sessions", "admin/set-user-password", "admin/revoke-user-sessions", "admin/ban-user"])(

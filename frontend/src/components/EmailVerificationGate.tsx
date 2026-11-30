@@ -14,7 +14,7 @@ import SessionPending from "./SessionPending";
 
 // Public forms stay mounted during signed-out session refetches (e.g. login).
 const publicEntryPaths = new Set([
-  "/login", "/register", "/reset-password", "/reset-password/confirm",
+  "/login", "/register", "/recover",
   "/two-factor", "/auth/error",
 ]);
 

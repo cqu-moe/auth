@@ -1,6 +1,6 @@
 import RecentAuthentication from "./components/RecentAuthentication";
 import { lazy, Suspense, useEffect, useRef } from "react";
-import { BrowserRouter, Routes, Route, Navigate, Outlet, matchPath, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, matchPath, useLocation, useSearchParams } from "react-router-dom";
 import { EntitlementsSkeleton, InvitationsSkeleton, OAuthClientsSkeleton } from "./features/admin/AdminSkeletons";
 import { UsersRouteSkeleton } from "./components/RouteSkeleton";
 import SessionPending from "./components/SessionPending";
@@ -19,11 +19,11 @@ import {
   syncPostHogIdentity,
   syncPostHogReplay,
 } from "./lib/posthog";
+import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-redirect";
 
 const Settings = lazy(() => import("./pages/Settings"));
 const Register = lazy(() => import("./pages/Register"));
-const ResetPassword = lazy(() => import("./pages/ResetPassword"));
-const ResetPasswordConfirm = lazy(() => import("./pages/ResetPasswordConfirm"));
+const Recover = lazy(() => import("./pages/Recover"));
 const OAuthAuthorize = lazy(() => import("./pages/OAuthAuthorize"));
 const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
 const TwoFactorChallenge = lazy(() => import("./pages/TwoFactorChallenge"));
@@ -41,8 +41,7 @@ const pageTitles = {
   "/": "连接你的校园服务",
   "/login": "登录",
   "/register": "创建账号",
-  "/reset-password": "重置密码",
-  "/reset-password/confirm": "设置新密码",
+  "/recover": "找回账号",
   "/verify-email": "验证邮箱",
   "/two-factor": "二次验证",
   "/auth/error": "认证未完成",
@@ -68,6 +67,17 @@ function DocumentTitle() {
     document.title = `${title} · CQU Auth`;
   }, [title]);
   return null;
+}
+
+/** Old reset emails still land here; hand the token to /recover without granting anything. */
+export function LegacyResetRedirect({ confirm }: { confirm: boolean }) {
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get("token");
+  const redirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
+  const target = withRedirectParam("/recover", redirect);
+  // Only the hand-off matters; /recover still requires an explicit continue before any write.
+  const next = token ? `${target}${target.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}` : "/recover";
+  return <Navigate to={confirm || token ? next : "/recover"} replace />;
 }
 
 function PostHogLifecycle() {
@@ -108,8 +118,9 @@ export default function App() {
               <Route element={<EmailVerificationGate><Outlet /></EmailVerificationGate>}>
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
-                <Route path="/reset-password" element={<ResetPassword />} />
-                <Route path="/reset-password/confirm" element={<ResetPasswordConfirm />} />
+                <Route path="/recover" element={<Recover />} />
+                <Route path="/reset-password" element={<LegacyResetRedirect confirm={false} />} />
+                <Route path="/reset-password/confirm" element={<LegacyResetRedirect confirm />} />
                 <Route path="/verify-email" element={<VerifyEmail />} />
                 <Route path="/two-factor" element={<TwoFactorChallenge />} />
               </Route>

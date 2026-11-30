@@ -4,6 +4,7 @@ import { authDatabase } from "./services/auth-reset-revision";
 import { passkeyAccountOperations } from "./services/passkey-account-operations";
 import { verifiedPasskey, passkeyStepUp, enforcePasskeyRegistration } from "./services/passkey";
 import { authenticationStrength, enforceAuthenticationStrength, recordAuthenticationProof } from "./services/auth-strength";
+import { passwordReset } from "./services/password-reset";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { withCloudflare, type CloudflareGeolocation } from "better-auth-cloudflare";
@@ -137,6 +138,7 @@ export function createAuth(env: Env, request: Request) {
         session: { cookieCache: { enabled: false } },
         emailAndPassword: {
           enabled: true,
+          // The email-OTP reset path relies on this; the link reset revokes inside its own batch.
           revokeSessionsOnPasswordReset: true,
           onPasswordReset: async ({ user }) => {
             const { adapter } = await createAuth(env, request).$context;
@@ -198,6 +200,11 @@ export function createAuth(env: Env, request: Request) {
               const sessions = await ctx.context.internalAdapter.listSessions(current.userId);
               await ctx.context.internalAdapter.deleteSessions(sessions.filter(session => session.id !== current.id).map(session => session.token));
               await clearDeviceTrust(ctx.context.adapter, current.userId);
+              // An active password change retires every pending email reset link.
+              await ctx.context.adapter.deleteMany({
+                model: "verification",
+                where: [{ field: "value", value: current.userId }, { field: "identifier", operator: "starts_with", value: "reset-password:" }],
+              });
             }
             if (["/revoke-sessions", "/revoke-other-sessions"].includes(ctx.path) &&
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
@@ -333,6 +340,7 @@ export function createAuth(env: Env, request: Request) {
           verifiedPasskey(env.BETTER_AUTH_URL),
           passkeyStepUp(env.BETTER_AUTH_URL),
           passkeyAccountOperations(),
+          passwordReset(env.DATABASE, request, revokeDeviceGrants),
           authenticationStrength((headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
           admin({
             ac,

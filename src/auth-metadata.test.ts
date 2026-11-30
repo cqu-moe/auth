@@ -71,6 +71,7 @@ POST /oauth2/update-consent
 GET /oauth2/userinfo
 POST /oauth2/userinfo
 GET /ok
+POST /password-reset/open
 GET /passkey/generate-register-options
 POST /passkey/verify-registration
 GET /passkey/generate-authenticate-options
@@ -127,11 +128,11 @@ describe("Better Auth migration baseline", () => {
         return methods.map((method) => `${method} ${endpoint.path}`);
       }).sort();
 
-      expect(endpoints).toHaveLength(97);
+      expect(endpoints).toHaveLength(98);
       expect(operations).toEqual(EXPECTED_OPERATIONS);
       expect(AUTH_OPERATIONS.map(({ method, path }) => `${method} ${path}`).sort())
         .toEqual(operations);
-      expect(operations).toHaveLength(101);
+      expect(operations).toHaveLength(102);
       expect(operations.filter((operation) => operation.endsWith(" /get-session")))
         .toEqual(["GET /get-session"]);
     } finally {

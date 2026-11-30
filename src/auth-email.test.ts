@@ -39,6 +39,8 @@ describe("Auth email sender configuration", () => {
         email: "sender-test@example.com", password: "password123", name: "Sender Test",
       });
       expect(signup.status).toBe(200);
+      // Reset links only go to the account's currently verified mailbox.
+      fixture.database.exec("UPDATE user SET emailVerified = 1 WHERE email = 'sender-test@example.com'");
       const reset = await post("/request-password-reset", { email: "sender-test@example.com" });
       expect(reset.status).toBe(200);
       expect(messages).toEqual([
@@ -90,6 +92,7 @@ describe("Auth email sender configuration", () => {
         }),
       }));
       expect(signup.status).toBe(200);
+      fixture.database.exec("UPDATE user SET emailVerified = 1 WHERE email = 'resend-failure@example.com'");
 
       const reset = await auth.handler(new Request(`${TEST_AUTH_ORIGIN}/api/v1/auth/request-password-reset`, {
         method: "POST",

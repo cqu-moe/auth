@@ -15,6 +15,12 @@ import {
 } from "../lib/post-login-redirect";
 import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
 
+/** Carry the typed address into recovery so the user does not retype it. */
+function withRecoveryEmail(path: string, email: string) {
+  const trimmed = email.trim();
+  return trimmed ? `${path}${path.includes("?") ? "&" : "?"}email=${encodeURIComponent(trimmed)}` : path;
+}
+
 export default function Login() {
   const verification = useTurnstile("password-login");
   const handoff = useAuthHandoff();
@@ -122,7 +128,7 @@ export default function Login() {
           <div className="flex items-center justify-between">
             <Label htmlFor="password">密码</Label>
             <Link
-              to={withRedirectParam("/reset-password", postLoginRedirect)}
+              to={withRecoveryEmail(withRedirectParam("/recover", postLoginRedirect), email)}
               className="text-sm text-link hover:underline"
             >
               忘记密码？
