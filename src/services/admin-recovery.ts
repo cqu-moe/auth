@@ -5,7 +5,7 @@ import { z } from "zod";
 import { authResetRevision } from "./auth-reset-revision";
 import { hasAuthenticationProof } from "./auth-strength";
 
-export function administratorRecovery(db: D1Database, request: Request): BetterAuthPlugin {
+export function administratorRecovery(db: D1Database, request: Request, revokeDeviceGrants: (userId: string, context: object) => Promise<void>): BetterAuthPlugin {
   return {
     id: "administrator-recovery",
     endpoints: {
@@ -58,6 +58,7 @@ export function administratorRecovery(db: D1Database, request: Request): BetterA
           db.prepare("INSERT INTO account (id, accountId, providerId, userId, password, createdAt, updatedAt) SELECT ?, ?, 'credential', ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account WHERE userId = ? AND providerId = 'credential')").bind(crypto.randomUUID(), target.id, target.id, hash, now, now, target.id),
           db.prepare("INSERT INTO auth_recovery_audit (id, actorId, targetId, outcome, createdAt) VALUES (?, ?, ?, 'success', ?)").bind(crypto.randomUUID(), actor.user.id, target.id, now),
         ];
+        await revokeDeviceGrants(target.id, ctx.context);
         try { await db.batch(statements); }
         catch { throw new APIError("CONFLICT", { code: "RECOVERY_NOT_APPLIED", message: "重置未生效，请重新验证后重试" }); }
         ctx.setHeader("Cache-Control", "no-store");

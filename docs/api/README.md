@@ -12,13 +12,13 @@ unsupported `uniqueItems` constraints remain application-validated.
 `auth-policy.json` records the exact authentication policy and evidence source for every runtime operation.
 `shared/api-types.generated.ts` is generated from the complete contract and must not be edited manually.
 
-The current build has 138 operations: 132 canonical, one WebSocket handshake,
+The current build has 178 operations: 172 canonical, one WebSocket handshake,
 zero legacy operations, and five permanent discovery operations. Generation
 fails unless the runtime, complete OpenAPI, Cloudflare projection, endpoint manifest,
 coverage manifest, and authentication policy have exactly the same operation set and operation IDs.
 
 Custom JSON request schemas are generated from the same strict Zod definitions used by
-the handlers. Better Auth operations retain the locked 1.6.11 plugin schemas; their
+the handlers. Better Auth operations retain the locked 1.7.29 plugin schemas; their
 OpenAPI security is replaced only by the explicit policy ledger, including public,
 optional-session, session-only, admin, Bearer, OAuth client, and two-factor-cookie cases.
 

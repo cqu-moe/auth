@@ -5,14 +5,13 @@ import { createApp } from "../src/app";
 import { listHttpOperations } from "../src/api/operations";
 import { buildOpenApiDocument } from "../src/api/openapi/document";
 import { buildCloudflareSchema } from "../src/api/openapi/cloudflare";
-import { DatabaseSync } from "node:sqlite";
+import { createTestAuth } from "../src/test-utils/auth";
 import { getBetterAuthOpenApi, mergeBetterAuthOpenApi } from "../src/api/openapi/auth";
 import {
   assertApiArtifactConsistency,
   buildCoverageManifest,
   buildEndpointManifest,
 } from "../src/api/openapi/artifacts";
-import type { Env } from "../src/types";
 import { buildAuthPolicy } from "../src/api/auth-policy";
 
 async function main() {
@@ -23,13 +22,7 @@ mkdirSync(docsDir, { recursive: true });
 mkdirSync(sharedDir, { recursive: true });
 
 const operations = listHttpOperations(createApp());
-const database = new DatabaseSync(":memory:");
-const env = {
-  DATABASE: database,
-  BETTER_AUTH_URL: "https://auth.cqu.moe",
-  BETTER_AUTH_SECRET: "local-openapi-generation-secret-only-123456789",
-  AUTH_RESEND_API_KEY: "re_local_generation",
-} as unknown as Env;
+const { database, env } = createTestAuth({ origin: "https://auth.cqu.moe" });
 const authDocument = await getBetterAuthOpenApi(env, new Request("https://auth.cqu.moe"));
 const document = mergeBetterAuthOpenApi(
   buildOpenApiDocument(operations) as unknown as Record<string, any>,

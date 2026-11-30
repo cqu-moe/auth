@@ -99,6 +99,7 @@ interface RefreshTokenRow extends OAuthTokenRow {
   rotatedAt?: Date | null;
   rotationReplayExpiresAt?: Date | null;
   expiresAt: Date;
+  scopes?: string[];
 }
 
 interface RefreshTokenAdapter {
@@ -123,14 +124,14 @@ export async function assertQuickloginRefreshAllowed(
     clientId?: unknown;
     refreshToken?: unknown;
   }
-): Promise<void> {
+): Promise<boolean> {
   if (
     input.grantType !== "refresh_token" ||
     input.clientId !== env.QUICKLOGIN_CLIENT_ID ||
     typeof input.refreshToken !== "string" ||
     input.refreshToken.length === 0
   ) {
-    return;
+    return false;
   }
 
   const row = await adapter.findOne<RefreshTokenRow>({
@@ -143,7 +144,7 @@ export async function assertQuickloginRefreshAllowed(
     !row ||
     row.clientId !== env.QUICKLOGIN_CLIENT_ID
   ) {
-    return;
+    return false;
   }
   if (row.revoked) {
     const replayable = row.rotatedAt && row.revoked.getTime() === row.rotatedAt.getTime() &&
@@ -161,7 +162,13 @@ export async function assertQuickloginRefreshAllowed(
     });
     if (!live || live.expiresAt.getTime() <= Date.now()) throw new QuickloginOAuthError("FORBIDDEN");
   }
-  if (!row.referenceId) return;
+  if (!row.referenceId || !row.scopes?.includes(DEVICE_SCOPE) || !row.scopes.includes("offline_access")) return false;
+  const client = await adapter.findOne<{ disabled?: boolean; metadata?: Record<string, unknown> | null }>({
+    model: "oauthClient", where: [{ field: "clientId", value: row.clientId }],
+  });
+  if (!client || client.disabled || client.metadata?.[QUICKLOGIN_OFFICIAL_METADATA_KEY] !== true) {
+    throw new QuickloginOAuthError("FORBIDDEN");
+  }
 
   try {
     await new QuickloginAccountClient(env).assertGrant(
@@ -169,6 +176,7 @@ export async function assertQuickloginRefreshAllowed(
       row.referenceId,
       row.clientId
     );
+    return true;
   } catch (error) {
     if (error instanceof QuickloginAccountClientError) {
       throw new QuickloginOAuthError(error.code);

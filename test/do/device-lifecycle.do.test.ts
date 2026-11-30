@@ -105,6 +105,8 @@ describe("interactive device lifetime", () => {
 
   it.each([false, true])("changing a password preserves the verified current session and ends other sessions (revokeOtherSessions=%s)", async (revokeOtherSessions) => {
     const fixture = await createOAuthFixture(env);
+    const currentClient = await authorizeWithOverrides(fixture, { websiteSession: fixture.websiteSession,
+      clientId: OTHER_CLIENT_ID, redirectUri: OTHER_REDIRECT_URI, scopes: ["openid", "offline_access"] });
     const auth = createAuth(env, new Request(env.BETTER_AUTH_URL));
     const ctx = await auth.$context;
     const userId = fixture.websiteSession.userId;
@@ -124,6 +126,7 @@ describe("interactive device lifetime", () => {
     const read = (headers: Headers) => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers })).then(r => r.json());
     expect(await read(fixture.websiteSession.headers)).toMatchObject({ user: { id: userId } });
     expect(await read(otherHeaders)).toBeNull();
+    await expect(currentClient.refresh()).resolves.toBeDefined();
   });
 
   it("password recovery ends device credentials and trust, preserves MFA and private background RPC", async () => {

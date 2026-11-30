@@ -46,6 +46,7 @@ GET /list-accounts
 GET /list-sessions
 GET /oauth2/authorize
 POST /oauth2/authorize
+POST /oauth2/client/rotate-keys
 POST /oauth2/client/rotate-secret
 POST /oauth2/consent
 POST /oauth2/continue
@@ -126,11 +127,11 @@ describe("Better Auth migration baseline", () => {
         return methods.map((method) => `${method} ${endpoint.path}`);
       }).sort();
 
-      expect(endpoints).toHaveLength(96);
+      expect(endpoints).toHaveLength(97);
       expect(operations).toEqual(EXPECTED_OPERATIONS);
       expect(AUTH_OPERATIONS.map(({ method, path }) => `${method} ${path}`).sort())
         .toEqual(operations);
-      expect(operations).toHaveLength(100);
+      expect(operations).toHaveLength(101);
       expect(operations.filter((operation) => operation.endsWith(" /get-session")))
         .toEqual(["GET /get-session"]);
     } finally {

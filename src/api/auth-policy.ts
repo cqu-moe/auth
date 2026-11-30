@@ -12,7 +12,7 @@ export type AuthPolicyKind =
 
 export interface AuthPolicyEntry extends HttpOperation {
   policy: AuthPolicyKind;
-  source: "better-auth-1.7.7" | "application-override" | "custom-contract";
+  source: "better-auth-1.7.29" | "application-override" | "custom-contract";
 }
 
 const entries = (policy: AuthPolicyKind, values: readonly string[]) =>
@@ -34,6 +34,7 @@ const AUTH_POLICIES = new Map<string, AuthPolicyKind>([
   ...entries("bearer", ["GET /oauth2/userinfo", "POST /oauth2/userinfo"]),
   ...entries("oauth-client", [
     "POST /oauth2/introspect", "POST /oauth2/revoke", "POST /oauth2/token",
+    "POST /oauth2/client/rotate-keys",
   ]),
   ...entries("session-or-two-factor-cookie", [
     "POST /two-factor/send-otp", "POST /two-factor/verify-backup-code",
@@ -128,7 +129,7 @@ export function buildAuthPolicy(operations: readonly HttpOperation[]): AuthPolic
         operation.path.endsWith("/email-otp/send-verification-otp") ||
         operation.path.endsWith("/email-otp/check-verification-otp")
         ? "application-override"
-        : "better-auth-1.7.7",
+        : "better-auth-1.7.29",
     };
   });
 }

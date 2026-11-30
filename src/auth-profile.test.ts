@@ -141,6 +141,12 @@ describe("account profile auth configuration", () => {
     expect(sentNew.status).toBe(200);
     const newOtp = otpFromEmail(sendEmail.mock.calls.at(-1)![0].html);
 
+    const foreignNewOtp = await nativePost(auth, "/email-otp/change-email", otherHeaders, {
+      newEmail: "new@example.com", otp: newOtp,
+    });
+    expect(foreignNewOtp.status).toBe(400);
+    unchanged();
+
     const wrongNew = await nativePost(auth, "/email-otp/change-email", headers, {
       newEmail: "new@example.com", otp: "000000",
     });

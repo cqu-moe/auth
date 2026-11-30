@@ -1,8 +1,9 @@
+import { QuickloginAccountClient } from "../../src/services/quicklogin/account-client";
 import { createAuth } from "../../src/auth";
 import { env, createExecutionContext } from "cloudflare:test";
 import { symmetricDecrypt } from "better-auth/crypto";
 import { createOTP } from "@better-auth/utils/otp";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { createApiFixture } from "./api-fixture";
 
 it("rejects a normal session at the administrator recovery boundary", async () => {
@@ -150,8 +151,11 @@ function absorbCookies(headers: Headers, response: Response) {
   headers.set("cookie", [...cookies].map(([name, value]) => `${name}=${value}`).join("; "));
 }
 
-it("rolls back every recovery change if the real D1 batch fails", async () => {
+it("rolls back D1 recovery changes but keeps devices revoked if the real batch fails", async () => {
   const { api, admin, target, targetHeaders } = await recoveryFixture();
+  const accounts = new QuickloginAccountClient(env);
+  const grant = await accounts.createPendingGrant(target.user.id, env.QUICKLOGIN_CLIENT_ID, Date.now());
+  await accounts.activateGrant(target.user.id, grant.grantId, Date.now());
   const database = new Proxy(env.DATABASE, { get(db, key) {
     if (key === "batch") return (statements: D1PreparedStatement[]) => db.batch(statements.length > 10 ? [...statements, db.prepare("INSERT INTO auth_reset_revision (id, revision) VALUES (2, 0)")] : statements);
     const value = Reflect.get(db, key); return typeof value === "function" ? value.bind(db) : value;
@@ -160,6 +164,7 @@ it("rolls back every recovery change if the real D1 batch fails", async () => {
   const result = await createAuth({ ...env, DATABASE: database }, request).handler(request);
   expect(result.status).toBe(409);
   expect(await result.json()).not.toHaveProperty("password");
+  await expect(accounts.assertGrant(target.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
   expect(await (await api.request("/api/v1/auth/get-session", { headers: targetHeaders })).json()).not.toBeNull();
   expect((await env.DATABASE.prepare("SELECT id FROM auth_recovery_audit WHERE targetId = ?").bind(target.user.id).all()).results).toEqual([]);
   const login = await api.request("/api/v1/auth/sign-in/email", { method: "POST", headers: targetHeaders, body: JSON.stringify({ email: target.user.email, password: "local-test-password" }) });
@@ -234,6 +239,9 @@ it("revokes genuine device OAuth tokens while preserving approved Worker RPC and
   } }, { websiteSession: fixture.websiteSession })).rejects.toBeDefined();
   expect(pendingCode).toBeDefined();
   await expect(verifyQuickloginBearer(install.request(), env)).resolves.toMatchObject({ userId });
+  await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(userId).run();
+  const offline = await install.refresh();
+  await expect(verifyQuickloginBearer(offline.request(), env)).resolves.toMatchObject({ userId });
   const clientId = crypto.randomUUID();
   const adapter = (await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context).adapter;
   await adapter.create({ model: "oauthClient", data: { clientId, clientSecret: await hashOAuthClientSecret("rpc-test-secret"), redirectUris: ["https://schedule.example/callback"], tokenEndpointAuthMethod: "client_secret_basic", metadata: { subsystem: "calendar", rpcMethods: ["getCaps", "cquHarvest"] } } });
@@ -247,6 +255,8 @@ it("revokes genuine device OAuth tokens while preserving approved Worker RPC and
   expect((await reset(userId)).status).toBe(200);
   await expect(verifyQuickloginBearer(install.request(), env)).rejects.toBeDefined();
   await expect(install.refresh()).rejects.toBeDefined();
+  await expect(verifyQuickloginBearer(offline.request(), env)).rejects.toBeDefined();
+  await expect(offline.refresh()).rejects.toBeDefined();
   expect((await fixture.authHandler(pendingCode!)).ok).toBe(false);
   expect(await rpc.getCaps(args)).toMatchObject({ calendar: { sync: true } });
   expect(await rpc.cquHarvest({ ...args, navUrl: "https://my.cqu.edu.cn/workspace/curriculum" })).toMatchObject({ captures: [], fetches: [] });
@@ -350,4 +360,24 @@ it("keeps stateless legacy email verification links disabled after recovery", as
   const response = await api.request(`/api/v1/auth/verify-email?token=${encodeURIComponent(token)}`);
   expect(response.status).toBe(404);
   expect(await env.DATABASE.prepare("SELECT email FROM user WHERE id = ?").bind(target.user.id).first()).toMatchObject({ email: target.user.email });
+});
+
+
+it("does not reset credentials when device revocation fails and can retry", async () => {
+  const { api, target, targetHeaders, reset } = await recoveryFixture();
+  const accounts = new QuickloginAccountClient(env);
+  const grant = await accounts.createPendingGrant(target.user.id, env.QUICKLOGIN_CLIENT_ID, Date.now());
+  await accounts.activateGrant(target.user.id, grant.grantId, Date.now());
+  const before = await env.DATABASE.prepare("SELECT revision FROM auth_reset_revision WHERE id = 1").first();
+  const failure = vi.spyOn(QuickloginAccountClient.prototype, "revokeAllGrants").mockRejectedValueOnce(new Error("Synthetic DO outage"));
+  try { expect((await reset()).status).toBe(500); } finally { failure.mockRestore(); }
+  expect(await env.DATABASE.prepare("SELECT revision FROM auth_reset_revision WHERE id = 1").first()).toEqual(before);
+  expect((await env.DATABASE.prepare("SELECT id FROM auth_recovery_audit WHERE targetId = ?").bind(target.user.id).all()).results).toEqual([]);
+  expect(await (await api.request("/api/v1/auth/get-session", { headers: targetHeaders })).json()).not.toBeNull();
+  const context = await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context;
+  const account = await context.internalAdapter.findCredentialAccount(target.user.id);
+  expect(await context.password.verify({ hash: account!.password!, password: "local-test-password" })).toBe(true);
+  await expect(accounts.assertGrant(target.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).resolves.toBeDefined();
+  expect((await reset()).status).toBe(200);
+  await expect(accounts.assertGrant(target.user.id, grant.grantId, env.QUICKLOGIN_CLIENT_ID)).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
 });

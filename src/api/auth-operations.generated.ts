@@ -154,6 +154,10 @@ export const AUTH_OPERATIONS = [
   },
   {
     "method": "POST",
+    "path": "/oauth2/client/rotate-keys"
+  },
+  {
+    "method": "POST",
     "path": "/oauth2/client/rotate-secret"
   },
   {

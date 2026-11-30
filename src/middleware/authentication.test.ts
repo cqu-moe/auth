@@ -14,9 +14,11 @@ describe("request authentication", () => {
     fixture.seedBearerIdentity("user-a", "client-a");
     try {
       verifyAuthAccessTokenRequest.mockResolvedValue({
-        sub: "user-a", sid: "session-user-a",
-        azp: "client-a",
-        scope: "cqu:ticket:jwxt",
+        payload: {
+          sub: "user-a", sid: "session-user-a",
+          azp: "client-a",
+          scope: "cqu:ticket:jwxt",
+        },
       });
       await fixture.env.DATABASE.prepare(
         "INSERT INTO oauth_client_cqu_scopes (client_id, scope) VALUES (?, ?)"
@@ -39,8 +41,10 @@ describe("request authentication", () => {
     const fixture = createHttpFixture();
     try {
       verifyAuthAccessTokenRequest.mockResolvedValue({
-        sub: "user-a", sid: "session-user-a",
-        scope: "cqu:ticket:jwxt",
+        payload: {
+          sub: "user-a", sid: "session-user-a",
+          scope: "cqu:ticket:jwxt",
+        },
       });
 
       const response = await cqu.request("/service-ticket?service=jwxt", {

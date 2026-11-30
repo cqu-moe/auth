@@ -20,6 +20,7 @@ type AccountOperation =
   | "set_device_enabled"
   | "set_master_enabled"
   | "revoke_device"
+  | "revoke_all_grants"
   | "get_device_authority"
   | "assert_grant"
   | "list_devices"
@@ -136,6 +137,10 @@ export class QuickloginAccountClient {
     deviceId: string
   ): Promise<DeviceAuthority> {
     return this.call(userId, "get_device_authority", { deviceId });
+  }
+
+  async revokeAllGrants(userId: string): Promise<void> {
+    await this.call(userId, "revoke_all_grants", { now: Date.now() });
   }
 
   assertGrant(
