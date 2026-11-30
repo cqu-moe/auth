@@ -97,7 +97,7 @@ describe("admin users API v1", () => {
   it("accepts exactly one user property and preserves plugin role permissions", async () => {
     const fixture = await createApiFixture();
     try {
-      const targetHeaders = await fixture.signIn("user");
+      const targetHeaders = await fixture.enrollTotp(await fixture.signIn("user"));
       const target = await fixture.request("/api/v1/auth/get-session", { headers: targetHeaders })
         .then((response) => response.json() as Promise<{ user: { id: string } }>);
       const superHeaders = await fixture.signIn("superAdmin");

@@ -3,26 +3,11 @@ import { expect, credentials, secrets } from 'e2e';
 import { base32 } from '@better-auth/utils/base32';
 import { createOTP } from '@better-auth/utils/otp';
 import { enrollTotp, protectArtifacts, signIn } from './auth-fixture';
-import { identity, newMember, request, responseFor, restore, saveCookies, setRole, surface, userRow } from './admin-fixture';
+import { identity, newMember, readAfterRateLimit, sessionAfterRateLimit, request, responseFor, restore, saveCookies, setRole, surface, userRow } from './admin-fixture';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
 import { passkeyAdministrator, registerPasskey } from './recovery-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture } from './turnstile.mjs';
-
-// The full recovery can cross the unchanged public session-read window.
-// Retry only safe GETs returning 429; keep session identity assertions at the call site.
-async function sessionAfterRateLimit(cookies?: Parameters<typeof request>[3]) {
-  const deadline = Date.now() + 70000;
-  for (;;) {
-    const session = await request('/api/v1/auth/get-session', 'GET', undefined, cookies);
-    if (session.status !== 429) {
-      expect(session.status).toBe(200);
-      return session;
-    }
-    if (Date.now() >= deadline) throw new Error('Session-read rate limit did not clear within 70 seconds');
-    await new Promise(resolve => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
-  }
-}
 
 let unexpected: string[];
 beforeEach(async ({ browser }) => {
@@ -46,10 +31,14 @@ test('manual recovery invalidates actual old factors and interactive credentials
   const member = await newMember(fixture);
   await registerPasskey(fixture, member.account, '恢复前用户密钥');
   await enrollTotp(fixture, member.account, { rejectWrong: false });
+  // Promote before minting any of the member's sessions or grants: a role
+  // change revokes them, and this journey must prove recovery revokes them.
+  await restore(fixture, admin.cookies);
+  await concealCredentials();
+  await setRole(fixture, 'member', '管理员', 'passkey');
   const oldTotpUri = authSecuritySecrets.mfaRawSecret!;
   const oldBackup = authSecuritySecrets.mfaBackupCode!;
-  await screen.getByRole('button', '退出登录', { exact: true }).click();
-  await expect(browser).toHaveURL(/login/);
+  await surface().context().clearCookies();
   await signIn(fixture, member.account);
   await expect(browser).toHaveURL(/two-factor/);
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
@@ -77,8 +66,6 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await expect(browser).toHaveURL(/two-factor/);
   const pendingMfaCookies = await saveCookies();
   await restore(fixture, admin.cookies);
-  await concealCredentials();
-  await setRole(fixture, 'member', '管理员');
   await userRow(fixture, member.user.email).getByRole('button', '权益').click();
   await screen.getByRole('checkbox', /^通知存档访问/).check();
   await screen.getByRole('button', '保存', { exact: true }).click();
@@ -122,7 +109,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await screen.getByRole('button', '取消', { exact: true }).click();
 
   expect((await sessionAfterRateLimit(oldCookies)).body).toBeNull();
-  expect((await request('/api/v1/auth/security/status', 'GET', undefined, oldCookies)).status).toBe(401);
+  expect((await readAfterRateLimit('/api/v1/auth/security/status', oldCookies)).status).toBe(401);
   const encodedSecret = new URL(oldTotpUri).searchParams.get('secret')!;
   const oldTotp = await createOTP(new TextDecoder().decode(base32.decode(encodedSecret))).totp();
   await protectArtifacts([oldTotp]);

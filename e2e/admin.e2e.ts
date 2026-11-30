@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { administrator, newMember, restore, request, setRole, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
-import { createVerifiedAccount, enrollTotp, protectArtifacts } from './auth-fixture';
+import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn } from './auth-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
 import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture } from './turnstile.mjs';
@@ -26,7 +26,12 @@ test('strong ordinary administrators retain allowed actions but cannot acquire s
   const reviewerCookies = await saveCookies();
   await restore(fixture, admin.cookies);
   await setRole(fixture, 'reviewer', '管理员');
+  // Granting the role revoked every reviewer session; sign in again.
   await restore(fixture, reviewerCookies);
+  await signIn(fixture, reviewer.account);
+  await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
+  await screen.getByRole('button', '完成验证').click();
+  await expect(browser).toHaveURL(/\/settings$/);
   await adminProof(fixture, reviewer.account, 'mfaTotp');
   expect((await request('/api/v1/admin/users')).status).toBe(200);
   const before = await request(`/api/v1/admin/users/${admin.user.id}/entitlements`);
@@ -60,7 +65,8 @@ test('strong ordinary administrators retain allowed actions but cannot acquire s
   expect({ status: sessions.status, code: sessions.body.code }).toEqual({ status: 403, code: 'YOU_ARE_NOT_ALLOWED_TO_LIST_USERS_SESSIONS' });
   const revoke = await request('/api/v1/auth/admin/revoke-user-session', 'POST', { sessionToken: admin.session.token });
   expect({ status: revoke.status, code: revoke.body.code }).toEqual({ status: 403, code: 'YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS' });
-  expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
+  // The role change's re-login and proof steps share this 60s session-read bucket.
+  expect((await sessionAfterRateLimit(admin.cookies)).body.user.id).toBe(admin.user.id);
   expect((await request(`/api/v1/admin/users/${admin.user.id}/entitlements`)).body.data).toEqual(before.body.data);
   expect((await request(`/api/v1/admin/users/${reviewer.user.id}`)).body.data.role).toBe('admin');
   expect((await request(`/api/v1/admin/users/${admin.user.id}`)).body.data.banned).toBe(false);
@@ -145,7 +151,7 @@ test('managed invitations apply saved presets at real registration and revoked i
 });
 afterEach(async () => { expect(unexpected).toEqual([]); });
 
-test('administrator users and roles persist while ordinary and weak sessions cannot enter', async fixture => {
+test('administrator users and roles persist while ordinary and weak sessions cannot enter', { timeout: 180000 }, async fixture => {
   const { app, screen, browser } = fixture;
   await app.open('/login');
   if (process.env.AUTH_E2E_BREAK_ASSERTION === '1') {
@@ -153,6 +159,8 @@ test('administrator users and roles persist while ordinary and weak sessions can
   }
   const admin = await administrator(fixture, true);
   const member = await newMember(fixture);
+  // A management role now requires a verified factor before it is granted.
+  await enrollTotp(fixture, member.account, { rejectWrong: false });
   await app.open('/admin/users');
   await expect(browser).toHaveURL(/\/settings$/);
   for (const path of ['/api/v1/admin/users', '/api/v1/admin/registration-invitations', '/api/v1/admin/oauth-clients']) {
@@ -164,15 +172,22 @@ test('administrator users and roles persist while ordinary and weak sessions can
   await setRole(fixture, 'member', '管理员');
   await expect(userRow(fixture, member.user.email)).toContainText('管理员');
   expect((await request(`/api/v1/admin/users/${member.user.id}`)).body.data.role).toBe('admin');
-  await restore(fixture, member.cookies);
-  await expect(screen.getByRole('heading', '验证管理身份')).toBeVisible();
-  const weak = await request('/api/v1/admin/users');
-  expect({ status: weak.status, code: weak.body.code }).toEqual({ status: 403, code: 'STRONG_AUTH_REQUIRED' });
+  // The saved member device cannot access any management resource after the grant.
+  expect((await request('/api/v1/admin/users', 'GET', undefined, member.cookies)).status).toBe(401);
+  await surface().context().clearCookies();
+  await signIn(fixture, member.account);
+  await fixture.browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
+  await fixture.screen.getByRole('button', '完成验证').click();
+  await expect(browser).toHaveURL(/\/settings/);
+  // TOTP admission is strong, but a fresh administrator still lacks the
+  // admin-purpose proof for the first management write.
+  await fixture.app.open('/admin/users');
+  await expect(screen.getByRole('heading', '用户管理', { exact: true })).toBeVisible();
+  const unproven = await request(`/api/v1/admin/users/${admin.user.id}`, 'PATCH', { role: 'admin' });
+  expect({ status: unproven.status, code: unproven.body.code }).toEqual({ status: 403, code: 'RECENT_AUTH_REQUIRED' });
 
-  await restore(fixture, admin.cookies);
-  await browser.reload();
-  await expect(userRow(fixture, member.user.email)).toContainText('管理员');
-  expect((await request(`/api/v1/admin/users/${member.user.id}`)).body.data.role).toBe('admin');
+  // The operator remains admitted after the target re-authenticates.
+  expect((await request(`/api/v1/admin/users/${member.user.id}`, 'GET', undefined, admin.cookies)).body.data.role).toBe('admin');
 });
 
 test('administrator ban and unban change real access while self ban is rejected', async fixture => {
