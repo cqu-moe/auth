@@ -5,7 +5,7 @@ import { securityRequest } from "../lib/security-request";
 import { authenticateWithPasskey } from "../lib/passkey-operations";
 import { authClient } from "../lib/auth-client";
 
-type Overview = { hasPassword: boolean; allowedActions: string[]; sudoMethod: string };
+type Overview = { hasPassword: boolean; allowedActions: string[]; disabledReasons: Record<string, string>; sudoMethod: string };
 export default function SecurityPassword() {
   const [info, setInfo] = useState<Overview | null>(null);
   const [password, setPassword] = useState("");
@@ -88,6 +88,7 @@ export default function SecurityPassword() {
             />
             <Button disabled={busy}>{info.hasPassword ? "修改密码" : "设置首个密码"}</Button>
           </form>
+          {info.hasPassword && info.disabledReasons?.delete_password && <p className="mt-4 text-sm text-muted-foreground">{info.disabledReasons.delete_password}</p>}
           {info.allowedActions.includes("delete_password") && (
             <section className="mt-6 space-y-3">
               {confirm && <p>删除后需要使用 Passkey 登录。已发出的密码重置链接和所有旧会话将失效。</p>}

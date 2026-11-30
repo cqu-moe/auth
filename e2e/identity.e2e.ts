@@ -26,6 +26,8 @@ test('register, verify, persist, sign out and sign in with slow Turnstile comple
   await browser.evaluate(() => (localStorage.setItem('__E2E_TURNSTILE_DELAY__', '4000'), null));
   await screen.getByRole('link', '初次见面？创建账号').click();
   await expect(browser).toHaveURL(/\/login(?:\?|$)/);
+  await app.open('/two-factor');
+  await expect(screen.getByRole('heading', '注册或登录', { exact: true })).toBeVisible();
   await app.open('/register?redirect=%2Fsettings%2Fsecurity');
   if (process.env.AUTH_E2E_BREAK_ASSERTION === '1') {
     await expect(screen.getByRole('heading', '注册或登录', { exact: true })).toHaveText('故意错误的注册成功页面');
@@ -37,6 +39,8 @@ test('register, verify, persist, sign out and sign in with slow Turnstile comple
   await page.locator('form button[type="submit"]').click();
   await expect(screen.getByRole('button', '正在完成安全验证…', { exact: true })).toBeVisible();
   expect((await requested).status).toBe(200);
+  await app.open('/register?redirect=%2Fsettings%2Fsecurity');
+  await expect(screen.getByRole('heading', '验证注册邮箱', { exact: true })).toBeVisible();
   expect(await browser.evaluate(async () => (await fetch('/api/v1/cqu/binding')).status)).toBe(401);
   const mailUrl = new URL('/mail', process.env.AUTH_E2E_CONTROL);
   mailUrl.searchParams.set('email', account.username);

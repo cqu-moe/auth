@@ -43,7 +43,14 @@ function PasswordRecovery() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const token = searchParams.get("token") ?? "";
+  const token = new URLSearchParams(location.hash.slice(1)).get("token") ?? searchParams.get("token") ?? "";
+  useEffect(() => {
+    if (!token) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("token");
+    url.hash = "";
+    window.history.replaceState(window.history.state, "", url.pathname + url.search);
+  }, [token]);
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
   const [sent, setSent] = useState(Boolean(location.state?.resetResendAt));
   const stage: Stage = token ? "opening" : location.state?.resetOpened ? "reset" : sent ? "waiting" : "request";
@@ -139,7 +146,7 @@ function PasswordRecovery() {
       if (!response.ok) {
         setError(body?.message ?? "重置链接无效或已过期，请重新申请");
       } else {
-        // The link credential has been read; drop it from the address bar.
+        // Refresh restores only the opener’s server-bound grant.
         const next = new URLSearchParams(searchParams);
         next.delete("token");
         const query = next.toString();

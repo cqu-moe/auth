@@ -154,6 +154,10 @@ describe("password reset link lifecycle", () => {
       // Reading the link must not grant anything to the opener.
       const callback = await workerRequest(`/api/v1/auth/reset-password/${encodeURIComponent(token)}?callbackURL=${encodeURIComponent("/recover")}`, { headers: opener });
       expect(callback.status).toBe(302);
+      const landing = new URL(callback.headers.get("location")!);
+      expect(landing.pathname).toBe("/recover");
+      expect(landing.searchParams.has("token")).toBe(false);
+      expect(new URLSearchParams(landing.hash.slice(1)).get("token") === token).toBe(true);
       expect(callback.headers.get("set-cookie")).toBeNull();
 
       // The requester cannot submit the token, even after the email was read.

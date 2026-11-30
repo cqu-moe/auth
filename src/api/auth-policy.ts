@@ -30,7 +30,7 @@ const AUTH_POLICIES = new Map<string, AuthPolicyKind>([
     "POST /passkey-recovery/requests", "POST /passkey-recovery/authorize", "POST /registration/requests",
     "POST /refresh-token", "POST /request-password-reset", "POST /reset-password",
     "GET /reset-password/:token", "POST /send-verification-email",
-    "POST /entry", "POST /sign-in/email", "POST /sign-in/social", "POST /sign-up/email",
+    "GET /entry/resume", "POST /entry", "POST /sign-in/email", "POST /sign-in/social", "POST /sign-up/email",
   ]),
   ...entries("optional-session", ["GET /get-session", "POST /oauth2/end-session/confirm"]),
   ...entries("bearer", ["GET /oauth2/userinfo", "POST /oauth2/userinfo"]),

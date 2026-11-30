@@ -154,7 +154,7 @@ export default function Login() {
         } else await completion.finish(result);
       }} />;
   }
-  if (location.state?.legacyChallenge) return <TwoFactorChallenge onRestart={restart} />;
+  if (location.state?.challengeMethods) return <TwoFactorChallenge methods={location.state.challengeMethods} onRestart={restart} />;
   if (step?.challenge) return <TwoFactorChallenge methods={methods} onRestart={restart} />;
   if (step?.entry.next === "register" || searchParams.has("registration")) {
     return <Register initialEmail={step?.email} invitationRequired={step?.entry.invitationRequired} onRestart={restart} />;

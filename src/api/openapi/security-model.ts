@@ -194,6 +194,17 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     },
   }),
   dataOperation({
+    method: "GET", path: "/api/v1/auth/entry/resume", auth: "browser-flow-proof",
+    summary: "Restore the original browser's registration or second-factor step from an old bookmark",
+    parameters: [{ in: "query", name: "from", required: true, schema: { type: "string", enum: ["register", "two-factor"] } }],
+    data: { oneOf: [
+      object({ next: { const: "login" } }),
+      object({ next: { const: "registration" }, flowId: nonEmptyString }),
+      object({ next: { const: "two-factor" }, methods: { type: "array", items: { type: "string", enum: ["totp", "passkey"] } } }),
+    ] }, errors: { "400": ["VALIDATION_ERROR"] },
+    headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
+  }),
+  dataOperation({
     method: "GET", path: "/api/v1/auth/flows/{flowId}", auth: "browser-flow-proof",
     summary: "Read the status of an account flow owned by this browser",
     data: flowState,
@@ -245,7 +256,8 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       // Every other purpose ends at email_verified.
       stage: { type: "string", enum: ["awaiting_new_email", "ready_to_commit", "email_verified"] },
       continueAt: { type: "string", enum: ["original_browser"] },
-    }),
+      flowId: nonEmptyString,
+    }, ["stage", "continueAt"]),
     errors: { "400": ["FLOW_EXPIRED", "INVALID_CODE"], "403": ["ORIGINAL_BROWSER_REQUIRED"] },
   }),
   {
@@ -289,6 +301,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       passkeyCount: { type: "integer", minimum: 0 },
       totpEnabled: { type: "boolean" },
       allowedActions: { type: "array", items: { type: "string", enum: [...securityAction] } },
+      disabledReasons: { type: "object", additionalProperties: { type: "string" } },
     }),
     errors: sudoErrors,
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
@@ -583,7 +596,13 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   {
     method: "GET", path: "/api/v1/auth/passkey/list-user-passkeys", auth: "session+sudo", native: true,
     summary: "List the caller's Passkeys for management",
-    success: { type: "array", items: { $ref: "#/components/schemas/AuthPasskey" } },
+    success: { type: "array", items: { allOf: [
+      { $ref: "#/components/schemas/AuthPasskey" },
+      { type: "object", required: ["allowedActions", "deleteDisabledReason"], properties: {
+        allowedActions: { type: "array", items: { type: "string", enum: ["rename", "delete"] } },
+        deleteDisabledReason: { type: ["string", "null"] },
+      } },
+    ] } },
     errors: sudoErrors,
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
   },

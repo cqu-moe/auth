@@ -126,6 +126,10 @@ export const AUTH_OPERATIONS = [
   },
   {
     "method": "GET",
+    "path": "/entry/resume"
+  },
+  {
+    "method": "GET",
     "path": "/error"
   },
   {

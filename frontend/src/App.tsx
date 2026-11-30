@@ -1,3 +1,4 @@
+import { securityRequest } from "./lib/security-request";
 import { securityTasks } from "./lib/security-tasks";
 import RecoveryCodeDelivery from "./components/RecoveryCodeDelivery";
 import { PersonalSudoGate, SecurityOverview, SecurityDevices } from "./pages/AccountSecurity";
@@ -66,7 +67,23 @@ const pageTitles = {
 
 function LoginAlias() {
   const location = useLocation();
-  return <Navigate replace to={{ pathname: "/login", search: location.search }} state={location.pathname === "/two-factor" ? { ...location.state, legacyChallenge: true } : location.state} />;
+  const navigate = useNavigate();
+  useEffect(() => {
+    let active = true;
+    const from = location.pathname === "/two-factor" ? "two-factor" : "register";
+    const search = new URLSearchParams(location.search);
+    type Resume = { next: "login" } | { next: "two-factor"; methods: string[] } | { next: "registration"; flowId: string };
+    const finish = (result?: Resume) => {
+      if (!active) return;
+      if (result?.next === "registration") search.set("registration", result.flowId);
+      navigate({ pathname: "/login", search: search.toString() }, { replace: true,
+        state: result?.next === "two-factor" ? { challengeMethods: result.methods } : location.state });
+    };
+    if (search.has("registration") || location.state?.loginStep) finish();
+    else securityRequest<{ data: Resume }>("entry/resume?from=" + from).then(({ data }) => finish(data), () => finish());
+    return () => { active = false; };
+  }, [location, navigate]);
+  return <p role="status">正在读取登录进度…</p>;
 }
 
 function DocumentTitle() {

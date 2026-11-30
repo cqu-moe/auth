@@ -1,5 +1,7 @@
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api";
+import { parseCookies } from "better-auth/cookies";
+import { secondFactorMethods } from "./login-second-factor";
 import { generateRandomString } from "better-auth/crypto";
 import { Resend } from "resend";
 import { z } from "zod";
@@ -27,17 +29,17 @@ const hex = (bytes: ArrayBuffer) =>
 async function hash(value: string) {
   return hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
 }
-async function owns(ctx: GenericEndpointContext, flow: AccountFlow) {
+async function ownerToken(ctx: GenericEndpointContext, flow: AccountFlow) {
   const cookie = ctx.context.createAuthCookie("flow-" + flow.id);
   const token = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
-  return !!token && (await hash(token)) === flow.browserHash;
+  return token && (await hash(token)) === flow.browserHash ? token : null;
 }
 
 export async function ownedFlow(env: Env, ctx: GenericEndpointContext, id: string, purpose?: FlowPurpose) {
   const flow = await env.DATABASE.prepare("SELECT * FROM account_flow WHERE id=? AND expiresAt>?")
     .bind(id, Date.now())
     .first<AccountFlow>();
-  if (!flow || (purpose && purpose !== flow.purpose) || !(await owns(ctx, flow))) throw missing();
+  if (!flow || (purpose && purpose !== flow.purpose) || !(await ownerToken(ctx, flow))) throw missing();
   if (flow.sessionId) {
     const session = await getSessionFromCtx(ctx);
     if (!session || session.session.id !== flow.sessionId || session.user.id !== flow.userId) throw missing();
@@ -234,6 +236,32 @@ export function accountFlows(env: Env): BetterAuthPlugin {
   return {
     id: "account-flows",
     endpoints: {
+      resumeAuthEntry: createAuthEndpoint("/entry/resume", {
+        method: "GET", query: z.object({ from: z.enum(["register", "two-factor"]) }),
+      }, async ctx => {
+        ctx.setHeader("Cache-Control", "no-store");
+        if (ctx.query.from === "two-factor") {
+          const token = await ctx.getSignedCookie(ctx.context.createAuthCookie("two_factor").name, ctx.context.secret);
+          const row = token && await ctx.context.internalAdapter.findVerificationValue(token);
+          if (row && row.expiresAt.getTime() > Date.now()) {
+            const methods = await secondFactorMethods(ctx, row.value);
+            if (methods.length) return ctx.json({ data: { next: "two-factor", methods } });
+          }
+        } else {
+          const prefix = ctx.context.createAuthCookie("flow-").name;
+          const names = parseCookies(ctx.headers?.get("cookie") ?? "").keys();
+          const ids = Array.from(names).filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length));
+          if (ids.length) {
+            const flows = await db.prepare(`SELECT * FROM account_flow WHERE purpose='registration'
+              AND expiresAt>? AND id IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC`)
+              .bind(Date.now(), JSON.stringify(ids)).all<AccountFlow>();
+            for (const flow of flows.results) {
+              if (await ownerToken(ctx, flow)) return ctx.json({ data: { next: "registration", flowId: flow.id } });
+            }
+          }
+        }
+        return ctx.json({ data: { next: "login" } });
+      }),
       accountFlowStatus: createAuthEndpoint("/flows/:flowId", { method: "GET" }, async (ctx) => {
         const flow = await ownedFlow(env, ctx, ctx.params.flowId);
         const mail = flow.stage.startsWith("awaiting_") ? await mailStatus(db, flow) : undefined;
@@ -254,7 +282,7 @@ export function accountFlows(env: Env): BetterAuthPlugin {
             data: {
               purpose: flow.purpose,
               stage: flow.stage,
-              canConfirm: flow.purpose !== "registration" || (await owns(ctx, flow)),
+              canConfirm: flow.purpose !== "registration" || Boolean(await ownerToken(ctx, flow)),
               ...(flow.stage === "awaiting_old_email" ? { targetEmail: flow.targetEmail } : {}),
             },
           });
@@ -273,9 +301,11 @@ export function accountFlows(env: Env): BetterAuthPlugin {
           const now = Date.now();
           let flow: AccountFlow;
           let proofHash: string;
+          let owner: string | null;
           if ("token" in ctx.body) {
             const proof = await findProof(env, ctx.body.token);
-            if (proof.purpose === "registration" && !(await owns(ctx, proof)))
+            owner = await ownerToken(ctx, proof);
+            if (proof.purpose === "registration" && !owner)
               throw new APIError("FORBIDDEN", {
                 code: "ORIGINAL_BROWSER_REQUIRED",
                 message: "请在原浏览器输入邮件中的验证码",
@@ -284,6 +314,7 @@ export function accountFlows(env: Env): BetterAuthPlugin {
             proofHash = proof.tokenHash;
           } else {
             flow = await ownedFlow(env, ctx, ctx.body.flowId, "registration");
+            owner = await ownerToken(ctx, flow);
             const codeHash = await hash(
               ctx.context.secret + ":" + flow.id + ":" + ctx.body.code.trim().toUpperCase(),
             );
@@ -308,16 +339,21 @@ export function accountFlows(env: Env): BetterAuthPlugin {
           const expires = flow.purpose === "registration" ? now + 86400_000 : flow.expiresAt;
           const updated = await db
             .prepare(
-              `UPDATE account_flow SET stage=?,expiresAt=? WHERE id=? AND stage=? AND expiresAt>?
-        AND EXISTS(SELECT 1 FROM account_email_proof WHERE tokenHash=? AND flowId=? AND stage=? AND expiresAt>?)`,
+              `UPDATE account_flow SET stage=?,expiresAt=? WHERE id=? AND stage=? AND expiresAt>unixepoch('subsec')*1000
+        AND EXISTS(SELECT 1 FROM account_email_proof WHERE tokenHash=? AND flowId=? AND stage=? AND expiresAt>unixepoch('subsec')*1000)`,
             )
-            .bind(nextStage, expires, flow.id, flow.stage, now, proofHash, flow.id, flow.stage, now)
+            .bind(nextStage, expires, flow.id, flow.stage, proofHash, flow.id, flow.stage)
             .run();
           if (!updated.meta.changes) throw missing();
           flow.stage = nextStage;
           flow.expiresAt = expires;
           if (nextStage === "awaiting_new_email") await sendFlowEmail(env, ctx, flow);
-          return ctx.json({ data: { stage: nextStage, continueAt: "original_browser" } });
+          if (owner && flow.purpose === "registration") {
+            // The entire credential-setup window begins when the mailbox is confirmed, including after resends.
+            const cookie = ctx.context.createAuthCookie("flow-" + flow.id, { maxAge: 24 * 3600 });
+            await ctx.setSignedCookie(cookie.name, owner, ctx.context.secret, cookie.attributes);
+          }
+          return ctx.json({ data: { stage: nextStage, continueAt: "original_browser", ...(owner ? { flowId: flow.id } : {}) } });
         },
       ),
     },

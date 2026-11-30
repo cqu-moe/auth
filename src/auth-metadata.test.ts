@@ -37,6 +37,7 @@ POST /email-otp/check-verification-otp
 POST /email-otp/request-email-change
 POST /email-otp/send-verification-otp
 POST /email-otp/verify-email
+GET /entry/resume
 GET /error
 POST /email-proofs/confirm
 POST /email-proofs/preview

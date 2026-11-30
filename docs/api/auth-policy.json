@@ -649,6 +649,12 @@
   },
   {
     "method": "GET",
+    "path": "/api/v1/auth/entry/resume",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "GET",
     "path": "/api/v1/auth/error",
     "policy": "public",
     "source": "better-auth-1.7.29"

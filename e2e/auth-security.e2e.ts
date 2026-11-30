@@ -151,6 +151,8 @@ test('password recovery binds to the opening browser, rejects invalid, expired a
     validToken = tokenFrom(validUrl)!;
     if (!validToken) throw new Error('Captured reset link had no token');
     await surface.page().goto(validUrl, { waitUntil: 'commit' });
+    await expect(screen.getByRole('heading', '继续重置密码')).toBeVisible();
+    expect(!surface.page().url().includes(validToken)).toBe(true);
     await expect(browser.locator('#password')).toHaveCount(0);
     await screen.getByRole('button', '继续', { exact: true }).click();
     await expect(screen.getByRole('heading', '设置新密码')).toBeVisible();
@@ -196,6 +198,19 @@ test('password recovery binds to the opening browser, rejects invalid, expired a
   await expect(browser.locator('#password')).toHaveCount(0);
 });
 
+test('normal TOTP replacement keeps the current session and existing recovery codes', async (fixture) => {
+  const account = await verifiedAccount(fixture, 'mfa');
+  await enrollTotp(fixture, account, { rejectWrong: false });
+  const before = await sessionState(fixture.browser);
+  await enrollTotp(fixture, account, { firstFactor: false, replacing: true });
+  expect(await sessionState(fixture.browser)).toEqual(before);
+  await fixture.screen.getByRole('button', '退出登录', { exact: true }).click();
+  await signIn(fixture, account);
+  await fixture.browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
+  await fixture.screen.getByRole('button', '完成验证').click();
+  await expect(fixture.browser).toHaveURL(/\/settings/);
+});
+
 test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected at login', async ({ app, screen, browser }) => {
   const account = await verifiedAccount({ app, screen, browser }, 'mfa');
   await enrollTotp({ app, screen, browser }, account);
@@ -211,6 +226,8 @@ test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected a
   await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   // A full document navigation here tears down the painted form and brand shell.
   expect(await browser.evaluate(() => performance.timeOrigin)).toBe(entryDocument);
+  await app.open('/two-factor');
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   await browser.locator('#twoFactorCode').fill(secrets.get('wrongMfaTotp'));
   await screen.getByRole('button', '完成验证').click();
   await expect(screen.getByText('验证码不正确')).toBeVisible();
@@ -330,6 +347,23 @@ test('virtual WebAuthn completes registration, login and step-up while cancellat
   const overview = await request('/api/v1/auth/security/overview');
   expect({ status: overview.status, passkeys: overview.body.data.passkeyCount, totp: overview.body.data.totpEnabled, remaining: overview.body.data.recoveryCodesRemaining })
     .toEqual({ status: 200, passkeys: 1, totp: false, remaining: 10 });
+
+  // Keep the first key registered while a second physical authenticator is added.
+  await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: usable.authenticatorId });
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: authenticatorOptions });
+  await registerPasskey(fixture, account, '备用钥匙');
+  await screen.getByRole('button', '重命名 备用钥匙').click();
+  const rename = screen.getByRole('dialog', '重命名 Passkey');
+  await rename.getByLabel('名称').fill('旅行钥匙');
+  await rename.getByRole('button', '保存名称').click();
+  await expect(screen.getByRole('list', '已添加的 Passkey').getByText('旅行钥匙')).toBeVisible();
+  const activity = await request('/api/v1/auth/security/events');
+  expect(activity.body.data[0].type).toBe('passkey_changed');
+  const removal = responseFor(/\/passkey\/delete-passkey$/, 'POST');
+  await screen.getByRole('button', '删除 旅行钥匙').click();
+  await screen.getByRole('dialog', '删除 Passkey').getByRole('button', '确认删除').click();
+  expect((await removal).status).toBe(200);
+  await expect(screen.getByRole('button', '验证身份', { exact: true })).toBeVisible();
 });
 
 test('personal sudo and administrator purpose cannot be restored by session renewal', async ({ app, screen, browser }) => {
@@ -570,6 +604,32 @@ test('recovery codes are delivered once, then only the remaining count is readab
   authSecuritySecrets.mfaBackupCode = backupCodes[0]!;
   await protectArtifacts(backupCodes);
   await expect(screen.getByRole('heading', '保存备用恢复码', { exact: true })).toBeVisible();
+  const page = surface().page();
+  // Validate the copied contents inside the page without touching the machine clipboard.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (value: string) => {
+        const expected = Array.from(document.querySelectorAll('section code'), node => node.textContent).join('\n');
+        if (value !== expected) throw new Error('Incomplete clipboard export');
+      },
+    } });
+  });
+  await screen.getByRole('button', '复制全部').click();
+  await expect(screen.getByRole('button', '已复制')).toBeVisible();
+  const downloaded = page.waitForEvent('download');
+  await screen.getByRole('button', '下载恢复码').click();
+  const file = await downloaded;
+  try {
+    expect(file.suggestedFilename()).toMatch(/^cqu-moe-recovery-codes-.*\.txt$/);
+    const stream = await file.createReadStream();
+    if (!stream) throw new Error('Recovery-code download was empty');
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    const lines = Buffer.concat(chunks).toString('utf8').split('\n');
+    expect(backupCodes.every(code => lines.includes(code))).toBe(true);
+  } finally {
+    await file.delete();
+  }
   await screen.getByText('我已保存这些恢复码，知道关闭此页面后将无法再次查看。').click();
   const regeneratedDone = screen.getByRole('button', '完成设置', { exact: true });
   await expect(regeneratedDone).toBeEnabled();

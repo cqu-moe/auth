@@ -249,7 +249,8 @@ describe("Better Auth v1 migration", () => {
       expect(opened.status).toBe(302);
       const destination = new URL(opened.headers.get("location")!, "http://localhost:8787");
       expect(destination.pathname).toBe("/recover");
-      const token = destination.searchParams.get("token");
+      expect(destination.searchParams.has("token")).toBe(false);
+      const token = new URLSearchParams(destination.hash.slice(1)).get("token");
       expect(token).toBeTruthy();
 
       // The opening browser must continue explicitly before it may write.

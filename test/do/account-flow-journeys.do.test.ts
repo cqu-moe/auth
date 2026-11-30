@@ -51,6 +51,8 @@ it("confirms both email addresses on another device and commits only in the orig
   const { current, browser, emailToken, user, mail } = await setup();
   const phone = browser();
   const newEmail = "new-" + user.id.toLowerCase() + "@example.test";
+  await env.DATABASE.prepare("INSERT INTO user_entitlement(user_id,subsystem,capability,value) VALUES(?,?,?,?)")
+    .bind(user.id, "example", "retained-capability", "true").run();
   const begin = await current.call("security/email-changes", { newEmail });
   expect(begin.status).toBe(200);
   const {
@@ -79,6 +81,17 @@ it("confirms both email addresses on another device and commits only in the orig
   expect([notices[0].to].flat()).toEqual([user.email]);
   expect(notices[0].text).toContain("support@cqu.moe");
   expect(notices[0].text).not.toContain(newEmail);
+
+  await env.DATABASE.prepare("INSERT OR REPLACE INTO entitlement_config(key,value) VALUES('invitation_required','0')").run();
+  const newOwner = browser();
+  const application = await newOwner.call("registration/requests", { email: user.email });
+  const { data } = await application.json<{ data: { flowId: string } }>();
+  expect((await newOwner.call("email-proofs/confirm", { token: emailToken(user.email) })).status).toBe(200);
+  expect((await newOwner.call("sign-up/email", { flowId: data.flowId, email: user.email, password: "different-fixture-password", name: "New owner" })).ok).toBe(true);
+  const registered = await (await newOwner.call("get-session")).json<{ user: { id: string } }>();
+  expect(registered.user.id).not.toBe(user.id);
+  const retained = await env.DATABASE.prepare("SELECT user_id FROM user_entitlement WHERE subsystem='example' AND capability='retained-capability'").all();
+  expect(retained.results).toEqual([{ user_id: user.id }]);
 });
 
 it("replacing a change-email application invalidates its proofs and shares the old mailbox cooldown", async () => {
@@ -181,6 +194,8 @@ it("binds registration proofs to one application and keeps the link after five w
   const other = browser();
   const application = await original.call("registration/requests", { email });
   const { data: { flowId, expiresAt } } = await application.json<{ data: { flowId: string; expiresAt: string } }>();
+  expect(await (await original.call("entry/resume?from=register")).json()).toEqual({ data: { next: "registration", flowId } });
+  expect(await (await other.call("entry/resume?from=register")).json()).toEqual({ data: { next: "login" } });
   expect(Date.parse(expiresAt) - Date.now()).toBeGreaterThan(1790_000);
   expect(Date.parse(expiresAt) - Date.now()).toBeLessThanOrEqual(1800_000);
   const token = emailToken(email);

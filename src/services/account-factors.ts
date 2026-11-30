@@ -6,6 +6,7 @@ import { base64 } from "@better-auth/utils/base64";
 import { verifyRegistrationResponse, type RegistrationResponseJSON } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { Env } from "../types";
+import { hasManagementRole } from "./account-security-options";
 import { getSudo } from "./auth-strength";
 import { commitCredentialChange, type RevokeGrants } from "./credential-change";
 import { clearRecoveryCodes, newRecoveryCodes } from "./recovery-codes";
@@ -63,6 +64,15 @@ async function bindFactor(
   return group ? { backupCodes: group.codes, sessionRotated: true } : {};
 }
 
+function factorRemovalReason(state: Awaited<ReturnType<typeof factorState>>, kind: "passkey" | "totp") {
+  if (!state.password && kind === "passkey" && state.keys === 1) return "请保留至少一把可独立登录的 Passkey";
+  if (state.keys + state.totp !== 1) return null;
+  if (hasManagementRole((state.user as { role?: string }).role)) return "管理员须保留至少一种强认证方式";
+  if (!state.password) return "请保留可用的登录方式";
+  if (!state.sudo.strong || state.sudo.method === "recovery-code") return "请先使用原有强因子重新验证身份";
+  return null;
+}
+
 async function removeFactor(
   env: Env,
   request: Request,
@@ -80,14 +90,8 @@ async function removeFactor(
   )
     throw new APIError("NOT_FOUND", { code: "FACTOR_NOT_FOUND", message: "找不到该认证器" });
   const last = state.keys + state.totp === 1;
-  const management = ((user as { role?: string }).role ?? "user")
-    .split(",")
-    .some((r) => ["admin", "superAdmin"].includes(r.trim()));
-  if (
-    (!state.password && keyId && state.keys === 1) ||
-    (last && (management || !state.password || !state.sudo.strong || state.sudo.method === "recovery-code"))
-  )
-    throw new APIError("CONFLICT", { code: "LAST_STRONG_FACTOR", message: "此账号必须保留可用的强认证方式" });
+  const reason = factorRemovalReason(state, keyId ? "passkey" : "totp");
+  if (reason) throw new APIError("CONFLICT", { code: "LAST_STRONG_FACTOR", message: reason });
   if (last && ctx.body.confirm !== true)
     throw new APIError("CONFLICT", {
       code: "CONFIRM_PASSWORD_ONLY",
@@ -188,6 +192,21 @@ export function accountFactors(env: Env, request: Request, revoke: RevokeGrants)
   return {
     id: "account-factors",
     endpoints: {
+      listPasskeys: createAuthEndpoint(
+        "/passkey/list-user-passkeys",
+        { method: "GET", use: [sessionMiddleware] },
+        async ctx => {
+          const state = await factorState(env, ctx);
+          const keys = await ctx.context.adapter.findMany<Record<string, unknown>>({
+            model: "passkey", where: [{ field: "userId", value: state.user.id }],
+          });
+          const deleteDisabledReason = factorRemovalReason(state, "passkey");
+          ctx.setHeader("Cache-Control", "no-store");
+          return ctx.json(keys.map(key => ({
+            ...key, allowedActions: deleteDisabledReason ? ["rename"] : ["rename", "delete"], deleteDisabledReason,
+          })));
+        },
+      ),
       enableTwoFactor: createAuthEndpoint("/two-factor/enable", setup, enable),
       passkeyEnableTwoFactor: createAuthEndpoint("/security/passkey/two-factor/enable", setup, enable),
       disableTwoFactor: createAuthEndpoint("/two-factor/disable", remove, disable),

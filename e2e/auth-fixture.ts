@@ -177,8 +177,8 @@ export async function unlockPersonalSudo(
 export async function enrollTotp(
   fixture: Fixture,
   account: ReturnType<typeof credentials.user>,
-  { rejectWrong = true, firstFactor = true, verifyRelock = true, replacing = false }:
-    { rejectWrong?: boolean; firstFactor?: boolean; verifyRelock?: boolean; replacing?: boolean } = {},
+  { rejectWrong = true, firstFactor = true, verifyRelock = true, replacing = false, recovering = false }:
+    { rejectWrong?: boolean; firstFactor?: boolean; verifyRelock?: boolean; replacing?: boolean; recovering?: boolean } = {},
 ) {
   const { app, screen, browser } = fixture;
   await unlockPersonalSudo(fixture, account, '/settings/security/two-factor');
@@ -212,7 +212,7 @@ export async function enrollTotp(
   const verified = await verifiedResponse;
   expect(verified.status).toBe(200);
   const result = await verified.json<{ backupCodes?: string[]; sessionRotated?: boolean }>();
-  const rotates = firstFactor || replacing;
+  const rotates = firstFactor || recovering;
   expect({ rotated: result.sessionRotated ?? null, delivered: result.backupCodes?.length ?? 0 })
     .toEqual(rotates ? { rotated: true, delivered: 10 } : { rotated: null, delivered: 0 });
   if (!rotates) {

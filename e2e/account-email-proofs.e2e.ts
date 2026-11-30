@@ -206,6 +206,8 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
   const confirmation = await surface().context().newPage();
   try {
     await confirmMail(confirmation, account.username, "确认注册邮箱");
+    await confirmation.getByRole("link", { name: "返回原任务" }).click();
+    await confirmation.getByRole("button", { name: "创建 Passkey" }).waitFor();
   } finally {
     await confirmation.close();
   }
@@ -224,6 +226,18 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
   await expect(screen.getByText("无法使用 Passkey？")).toBeVisible();
   expect(await page.locator("#password").count()).toBe(0);
   await page.getByRole("button", { name: "使用 Passkey 登录" }).click();
+  await page.waitForURL("**/settings");
+  await unlockPersonalSudo(fixture, account, "/settings/security/password");
+  await fixture.browser.locator("#new-password").fill(account.password);
+  await fixture.browser.locator("#repeat-password").fill(account.password);
+  const added = responseFor(/\/security\/passkey\/change-password$/, "POST");
+  await page.getByRole("button", { name: "设置首个密码" }).click();
+  expect((await added).status).toBe(200);
+  await page.getByRole("button", { name: "验证身份", exact: true }).waitFor();
+  await page.getByRole("button", { name: "退出登录" }).click();
+  await signIn(fixture, account);
+  expect(await (await page.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
+  await page.getByRole("button", { name: "使用 Passkey 验证" }).click();
   await page.waitForURL("**/settings");
 });
 
@@ -349,7 +363,7 @@ for (const kind of ["TOTP", "Passkey"] as const) {
         await virtualAuthenticator();
         await registerPasskey(fixture, account, "新钥匙");
       } else {
-        await enrollTotp(fixture, account, { firstFactor: false, replacing: true, rejectWrong: false });
+        await enrollTotp(fixture, account, { firstFactor: false, replacing: true, recovering: true, rejectWrong: false });
       }
       expect(
         Boolean(authSecuritySecrets.mfaBackupCode && oldCode !== authSecuritySecrets.mfaBackupCode),

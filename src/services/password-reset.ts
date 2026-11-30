@@ -194,6 +194,8 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
           },
         },
       }, async ctx => {
+        ctx.setHeader("Cache-Control", "no-store");
+        ctx.setHeader("Referrer-Policy", "no-referrer");
         const { token } = ctx.params;
         const callbackURL = ctx.query.callbackURL;
         if (!token || !callbackURL) throw ctx.redirect(redirectError(ctx, callbackURL));
@@ -317,7 +319,11 @@ function redirectError(ctx: { context: { baseURL: string } }, callbackURL?: stri
 }
 
 function redirectCallback(ctx: { context: { baseURL: string } }, callbackURL: string, query: Record<string, string>) {
-  const url = new URL(callbackURL, ctx.context.baseURL);
-  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  const url = new URL("/recover", ctx.context.baseURL);
+  const requested = new URL(callbackURL, ctx.context.baseURL);
+  const continuation = requested.searchParams.get("redirect");
+  if (continuation && requested.origin === url.origin) url.searchParams.set("redirect", continuation);
+  if (query.token) url.hash = new URLSearchParams({ token: query.token }).toString();
+  else if (query.error) url.searchParams.set("error", query.error);
   return url.href;
 }

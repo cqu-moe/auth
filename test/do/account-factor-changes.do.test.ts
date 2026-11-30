@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { env } from "cloudflare:test";
 import { createOTP } from "@better-auth/utils/otp";
 import { base32 } from "@better-auth/utils/base32";
+import { createOAuthFixture, authorizeOfficialInstall } from "./quicklogin-oauth-fixture";
 import { createApiFixture, cookieHeader } from "./api-fixture";
 
 it("commits the first TOTP and one-time recovery codes only after proving the pending secret", async () => {
@@ -46,6 +47,18 @@ it("commits the first TOTP and one-time recovery codes only after proving the pe
     .all<{ salt: string; digest: string }>();
   expect(new Set(stored.results.map((row) => row.salt)).size).toBe(10);
   expect(JSON.stringify(stored.results)).not.toContain(backupCodes[0]);
+  const oauth = await createOAuthFixture(env);
+  const install = await authorizeOfficialInstall(oauth, { websiteSession: { userId: user.user.id, headers: new Headers(headers) } });
+  const challenge = await (await post("security/challenge", { password: "local-test-password", purpose: "sudo" })).json<{ challenge: string }>();
+  expect((await post("security/complete", { challenge: challenge.challenge, method: "totp", code: await createOTP(secret).totp() })).status).toBe(200);
+  const normal = await (await post("two-factor/enable", {})).json<{ enrollmentId: string; totpURI: string }>();
+  const normalSecret = new TextDecoder().decode(base32.decode(new URL(normal.totpURI).searchParams.get("secret")!));
+  const changed = await post("two-factor/verify-totp", { enrollmentId: normal.enrollmentId, code: await createOTP(normalSecret).totp() });
+  expect(await changed.json()).toEqual({ status: true });
+  expect((await api.request("/api/v1/auth/security/overview", { headers })).status).toBe(200);
+  const retainedGrant = await install.refresh();
+  const kept = await env.DATABASE.prepare("SELECT salt,digest FROM account_recovery_code WHERE userId=?").bind(user.user.id).all();
+  expect(kept.results).toEqual(stored.results);
   headers.delete("cookie");
   const login = await post("sign-in/email", { email: user.user.email, password: "local-test-password" });
   expect(await login.clone().json()).toMatchObject({ twoFactorRedirect: true });
@@ -83,6 +96,7 @@ it("commits the first TOTP and one-time recovery codes only after proving the pe
   expect(replaced.status).toBe(200);
   const fresh = await replaced.json<{ backupCodes: string[]; sessionRotated: boolean }>();
   expect(fresh.sessionRotated).toBe(true);
+  await expect(retainedGrant.refresh()).rejects.toMatchObject({ stage: "refresh" });
   expect(fresh.backupCodes.length).toBe(10);
   expect(fresh.backupCodes.some((code) => backupCodes.includes(code))).toBe(false);
   expect(await (await api.request("/api/v1/auth/get-session", { headers })).json()).toBeNull();

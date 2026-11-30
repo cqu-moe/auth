@@ -1,5 +1,6 @@
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { passwordRemovalReason } from "./account-security-options";
 import { z } from "zod";
 import type { Env } from "../types";
 import { getSudo } from "./auth-strength";
@@ -50,17 +51,10 @@ export function accountPassword(env: Env, request: Request, revoke: RevokeGrants
     ];
     if (remove) {
       const key = await db.prepare("SELECT id FROM passkey WHERE userId=?").bind(user.id).first();
-      if (
-        !key ||
-        !account?.password ||
-        ((user as { role?: string }).role ?? "user")
-          .split(",")
-          .some((role) => ["admin", "superAdmin"].includes(role.trim()))
-      )
-        throw new APIError("CONFLICT", {
-          code: "PASSWORD_REMOVAL_FORBIDDEN",
-          message: "当前账号无法删除密码",
-        });
+      const reason = passwordRemovalReason(!!account?.password, !!key, (user as { role?: string }).role);
+      if (reason || !account) throw new APIError("CONFLICT", {
+        code: "PASSWORD_REMOVAL_FORBIDDEN", message: reason ?? "尚未设置密码",
+      });
       writes.push(db.prepare("DELETE FROM account WHERE id=? AND userId=?").bind(account.id, user.id));
     } else {
       await checkNewPassword(ctx, ctx.body.newPassword);

@@ -33,7 +33,10 @@ it("registers multiple keys, requires UV for login, and reauthenticates the same
   }
   expect((await (await get("/get-session")).json<{ session: { id: string } }>()).session.id).toBe(initialSession.session.id);
   expect(await (await get("/security/status?purpose=sudo")).json()).toMatchObject({ verified: true });
-  expect(await (await get("/passkey/list-user-passkeys")).json()).toHaveLength(2);
+  const listed = await (await get("/passkey/list-user-passkeys")).json<Array<{ allowedActions: string[]; deleteDisabledReason: string | null }>>();
+  expect(listed).toHaveLength(2);
+  expect(listed.every(key => key.allowedActions.includes("delete") && key.deleteDisabledReason === null)).toBe(true);
+  expect(await (await get("/security/overview")).json()).toMatchObject({ data: { disabledReasons: { delete_password: "管理账号须保留密码" } } });
   await post("/sign-out", {});
   const unverified = await (await get("/passkey/generate-authenticate-options")).json<{ challenge: string }>();
   expect((await post("/passkey/verify-authentication", { response: await first.authenticate(unverified.challenge, { uv: false }) })).ok).toBe(false);

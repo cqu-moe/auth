@@ -17,7 +17,7 @@ function ConfirmEmail({ token }: { token: string | null }) {
     targetEmail?: string;
   };
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<{ flowId?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -41,6 +41,13 @@ function ConfirmEmail({ token }: { token: string | null }) {
     change_email: "确认更换登录邮箱",
     passkey_recovery: "确认找回 Passkey",
   };
+  const id = done?.flowId && encodeURIComponent(done.flowId);
+  const returnPath = id && preview && {
+    registration: "/login?registration=" + id,
+    legacy_login: "/login",
+    change_email: "/settings/security/email?flow=" + id,
+    passkey_recovery: "/recover?method=passkey&flow=" + id,
+  }[preview.purpose];
   return (
     <PassportStep title={preview ? titles[preview.purpose] : "确认邮箱"}>
       {!token && (
@@ -54,7 +61,9 @@ function ConfirmEmail({ token }: { token: string | null }) {
       )}
       {error && <p role="alert">{error}</p>}
       {done ? (
-        <p role="status">邮箱已确认，请回到发起申请的页面继续。</p>
+        <><p role="status">邮箱已确认，请回到发起申请的页面继续。</p>
+          {returnPath && <Link className="text-link" to={returnPath} state={preview?.purpose === "legacy_login"
+            ? { legacyVerification: { flowId: done.flowId } } : undefined}>返回原任务</Link>}</>
       ) : (
         preview &&
         (preview.canConfirm ? (
@@ -66,8 +75,8 @@ function ConfirmEmail({ token }: { token: string | null }) {
                 setBusy(true);
                 setError("");
                 try {
-                  await securityRequest("email-proofs/confirm", { token });
-                  setDone(true);
+                  const result = await securityRequest<{ data: { flowId?: string } }>("email-proofs/confirm", { token });
+                  setDone(result.data);
                 } catch (e) {
                   setError(e instanceof Error ? e.message : "确认失败");
                 } finally {

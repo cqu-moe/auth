@@ -10,7 +10,7 @@ import { securityRequest } from "../lib/security-request";
 import { PasskeySkeleton } from "./SettingsSkeletons";
 import SettingsCard from "./SettingsCard";
 
-type Key = { id: string; name?: string | null };
+type Key = { id: string; name?: string | null; deleteDisabledReason?: string | null };
 type Editor = { kind: "add" } | { kind: "rename" | "delete"; key: Key };
 
 export default function PasskeySettings() {
@@ -103,8 +103,9 @@ export default function PasskeySettings() {
             </div>
             <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
               <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy || loading} aria-label={`重命名 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "rename", key }, event.currentTarget)}>重命名</Button>
-              <Button type="button" variant="destructive" size="sm" className="min-h-11" disabled={busy || loading} aria-label={`删除 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "delete", key }, event.currentTarget)}>删除</Button>
+              <Button type="button" variant="destructive" size="sm" className="min-h-11" disabled={busy || loading || !!key.deleteDisabledReason} aria-label={`删除 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "delete", key }, event.currentTarget)}>删除</Button>
             </div>
+            {key.deleteDisabledReason && <p className="text-sm text-muted-foreground">{key.deleteDisabledReason}</p>}
           </li>)}
         </ul>}
         <div className={keys.length || loading ? "border-t border-border pt-4" : undefined}>

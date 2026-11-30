@@ -1435,6 +1435,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/entry/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Restore the original browser's registration or second-factor step from an old bookmark
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
+         */
+        get: operations["get_api_v1_auth_entry_resume"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/error": {
         parameters: {
             query?: never;
@@ -10758,6 +10778,7 @@ export interface operations {
                             stage: "awaiting_new_email" | "ready_to_commit" | "email_verified";
                             /** @enum {string} */
                             continueAt: "original_browser";
+                            flowId?: string;
                         };
                     };
                 };
@@ -11014,6 +11035,151 @@ export interface operations {
                         detail: string;
                         /** @enum {string} */
                         code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    get_api_v1_auth_entry_resume: {
+        parameters: {
+            query: {
+                from: "register" | "two-factor";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @constant */
+                            next: "login";
+                        } | {
+                            /** @constant */
+                            next: "registration";
+                            flowId: string;
+                        } | {
+                            /** @constant */
+                            next: "two-factor";
+                            methods: ("totp" | "passkey")[];
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: VALIDATION_ERROR */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "VALIDATION_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
                         message?: string;
                     };
                 };
@@ -15696,7 +15862,10 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthPasskey"][];
+                    "application/json": (components["schemas"]["AuthPasskey"] & {
+                        allowedActions: ("rename" | "delete")[];
+                        deleteDisabledReason: string | null;
+                    })[];
                 };
             };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
@@ -18246,6 +18415,9 @@ export interface operations {
                             passkeyCount: number;
                             totpEnabled: boolean;
                             allowedActions: ("change_email" | "manage_factors" | "manage_devices" | "view_activity" | "change_password" | "delete_password" | "set_password" | "manage_recovery_codes")[];
+                            disabledReasons: {
+                                [key: string]: string;
+                            };
                         };
                     };
                 };

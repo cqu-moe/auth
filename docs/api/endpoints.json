@@ -758,6 +758,13 @@
   {
     "host": "auth.cqu.moe",
     "method": "GET",
+    "path": "/api/v1/auth/entry/resume",
+    "operationId": "get_api_v1_auth_entry_resume",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "GET",
     "path": "/api/v1/auth/error",
     "operationId": "get_api_v1_auth_error",
     "kind": "canonical"

@@ -2,6 +2,7 @@ import type { AuthContext, BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, getSessionFromCtx, sessionMiddleware } from "better-auth/api";
 import type { Env } from "../types";
 import { validateProof, verifySudoPassword, type PasswordSafetyProof } from "./password-login";
+import { securityOptions } from "./account-security-options";
 import { z } from "zod";
 
 export const purposes = ["password", "email", "mfa", "sudo", "admin"] as const;
@@ -136,13 +137,13 @@ export function authenticationStrength(env: Env, verifyFactor: (headers: Headers
         ]);
         const recoveryCodesRemaining = await env.DATABASE.prepare("SELECT count(*) AS n FROM account_recovery_code WHERE userId=?").bind(user.id).first<number>("n") ?? 0;
         const hasPassword = !!credential?.password;
-        const allowedActions = ["change_email", "manage_factors", "manage_devices", "view_activity"];
-        if (hasPassword) allowedActions.push("change_password");
-        const management = ((user as {role?:string}).role??"user").split(",").some(r=>["admin","superAdmin"].includes(r.trim()));
-        if (keys && hasPassword && !management) allowedActions.push("delete_password");
-        if (keys && !hasPassword) allowedActions.push("set_password");
-        if (keys || factor?.verified) allowedActions.push("manage_recovery_codes");
-        return ctx.json({ data: { email: user.email, sudoMethod:(await getSudo(ctx.context,ctx.context.session))?.method, recoveryCodesRemaining, hasPassword, passkeyCount: keys, totpEnabled: !!factor?.verified, allowedActions } });
+        const sudo = await getSudo(ctx.context, ctx.context.session);
+        if (!sudo) throw new APIError("FORBIDDEN", { code: "SUDO_REQUIRED", message: "请重新验证身份" });
+        const totpEnabled = !!factor?.verified;
+        return ctx.json({ data: {
+          email: user.email, sudoMethod: sudo.method, recoveryCodesRemaining, hasPassword,
+          passkeyCount: keys, totpEnabled, ...securityOptions(hasPassword, keys, totpEnabled, (user as { role?: string }).role),
+        } });
       }),
       securityStatus: createAuthEndpoint("/security/status", { method: "GET", use: [sessionMiddleware], query: z.object({ purpose: z.enum(purposes).optional() }) }, async (ctx) => {
         ctx.setHeader("Cache-Control", "no-store");
