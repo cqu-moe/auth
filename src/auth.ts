@@ -1,5 +1,6 @@
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
+import { administratorRoles, adminFactorRemovalGuard } from "./services/admin-roles";
 import { authDatabase } from "./services/auth-reset-revision";
 import { passkeyAccountOperations } from "./services/passkey-account-operations";
 import { verifiedPasskey, passkeyStepUp, enforcePasskeyRegistration } from "./services/passkey";
@@ -130,7 +131,7 @@ export function createAuth(env: Env, request: Request) {
     secret: env.BETTER_AUTH_SECRET,
     ...withCloudflare(
       {
-        d1Native: authDatabase(env.DATABASE, request),
+        d1Native: authDatabase(env.DATABASE, request, adminFactorRemovalGuard),
         cf: (request.cf ?? {}) as CloudflareGeolocation,
         autoDetectIpAddress: true,
       },
@@ -336,6 +337,11 @@ export function createAuth(env: Env, request: Request) {
         ],
         plugins: [
           deviceRevocation,
+          administratorRoles(
+            env.DATABASE,
+            request,
+            revokeDeviceGrants,
+          ),
           administratorRecovery(env.DATABASE, request, revokeDeviceGrants),
           verifiedPasskey(env.BETTER_AUTH_URL),
           passkeyStepUp(env.BETTER_AUTH_URL),

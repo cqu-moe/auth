@@ -52,10 +52,10 @@ export async function identity() {
 
 // A complete admin journey can consume the unchanged 30/60s session-read bucket.
 // Only this safe GET may wait, and only on the provider's explicit bounded 429.
-export async function sessionAfterRateLimit() {
+export async function readAfterRateLimit(path: string, cookies?: Parameters<typeof request>[3]) {
   const deadline = Date.now() + 70000;
   for (;;) {
-    const result = await request('/api/v1/auth/get-session');
+    const result = await request(path, 'GET', undefined, cookies);
     if (result.status !== 429) return result;
     const seconds = Number(result.headers.get('retry-after') ?? result.headers.get('x-retry-after'));
     if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60
@@ -64,6 +64,10 @@ export async function sessionAfterRateLimit() {
     }
     await new Promise(resolve => setTimeout(resolve, seconds * 1000));
   }
+}
+
+export function sessionAfterRateLimit(cookies?: Parameters<typeof request>[3]) {
+  return readAfterRateLimit('/api/v1/auth/get-session', cookies);
 }
 
 export async function administrator(fixture: Fixture, checkWeak = false) {
@@ -102,10 +106,36 @@ export function userRow(fixture: Fixture, email: string) {
     : fixture.screen.getByRole('row').filter({ hasText: email });
 }
 
-export async function setRole(fixture: Fixture, name: string, label: string) {
+export async function setRole(fixture: Fixture, name: string, label: string, verify: 'passkey' | 'password' = 'password') {
   await fixture.screen.getByRole('combobox', `Synthetic ${name} 的角色`, { visible: true }).click();
   await fixture.screen.getByRole('option', new RegExp(`^${label}`)).click();
+  // Selecting a role opens a warning that every device is signed out; nothing
+  // is sent until the operator confirms.
+  const dialog = fixture.screen.getByRole('dialog');
+  await expect(dialog).toContainText('所有设备都会退出登录');
+  const applied = responseFor(/\/api\/v1\/admin\/users\/[^/?]+$/, 'PATCH').then(async first => {
+    if (first.status !== 403) return first;
+    // adminFetch raised its in-page verification and replays the write once.
+    const replayed = responseFor(/\/api\/v1\/admin\/users\/[^/?]+$/, 'PATCH');
+    await expect(fixture.screen.getByRole('dialog')).toBeVisible();
+    if (verify === 'passkey') {
+      await fixture.screen.getByRole('button', { name: '使用 Passkey 验证' }).click();
+    } else {
+      await fixture.screen.getByLabel('当前密码').fill(credentials.user('manager').password);
+      await fixture.screen.getByRole('button', '验证并继续').click();
+      await fixture.browser.locator('#recent-code').fill(secrets.get('adminTotp'));
+      await fixture.screen.getByRole('button', '验证并继续').click();
+    }
+    return replayed;
+  });
+  await fixture.screen.getByRole('button', '确认变更').click();
+  const result = await applied;
+  if (result.status !== 200) {
+    const body = await result.json<{ code?: string }>().catch(() => null);
+    throw new Error(`Role change failed: ${result.status} ${body?.code ?? ''}`);
+  }
   await expect(fixture.screen.getByRole('combobox', `Synthetic ${name} 的角色`, { visible: true })).toContainText(label);
+  await expect(fixture.screen.getByRole('heading', '用户管理', { exact: true })).toBeVisible();
 }
 
 export async function login(fixture: Fixture, name = 'member') {
