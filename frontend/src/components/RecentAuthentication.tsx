@@ -59,6 +59,14 @@ export default function RecentAuthentication() {
       });
       const result = await response.json();
       setPassword("");
+      if (result.code === "PASSWORD_RESET_REQUIRED") {
+        const session = await import("../lib/auth-client").then(({ authClient }) => authClient.getSession());
+        finish(false);
+        const email = session.data?.user.email;
+        window.dispatchEvent(new CustomEvent("auth:password-reset-required", { detail: { email, resetReason: result.message,
+          resetResendAt: Date.now() + (result.retryAfter ?? 60) * 1000 } }));
+        return;
+      }
       if (!response.ok) { setChallenge(""); setCode(""); setError(result.message ?? "验证失败，请重新输入密码"); return; }
       if (result.verified) finish(true);
       else setChallenge(result.challenge);
@@ -83,7 +91,7 @@ export default function RecentAuthentication() {
       }}>
       <DialogHeader>
         <DialogTitle>验证身份后继续</DialogTitle>
-        <DialogDescription>请确认是你本人操作，验证在五分钟内有效。</DialogDescription>
+        <DialogDescription>{pending.purpose === "admin" ? "确认是你本人操作，管理验证在五分钟内有效。" : "验证本人身份后，15 分钟内可以管理账号安全。"}</DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="space-y-4" noValidate>
         {challenge ? <>

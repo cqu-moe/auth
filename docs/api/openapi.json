@@ -11371,6 +11371,282 @@
         "summary": "POST auth /email-otp/verify-email"
       }
     },
+    "/api/v1/auth/email-proofs/confirm": {
+      "post": {
+        "tags": [
+          "Account-flows"
+        ],
+        "operationId": "post_api_v1_auth_email_proofs_confirm",
+        "security": [],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "token": {
+                        "type": "string",
+                        "maxLength": 128
+                      }
+                    },
+                    "required": [
+                      "token"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "flowId": {
+                        "type": "string"
+                      },
+                      "code": {
+                        "type": "string",
+                        "maxLength": 32
+                      }
+                    },
+                    "required": [
+                      "flowId",
+                      "code"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "POST auth /email-proofs/confirm"
+      }
+    },
+    "/api/v1/auth/email-proofs/preview": {
+      "post": {
+        "tags": [
+          "Account-flows"
+        ],
+        "operationId": "post_api_v1_auth_email_proofs_preview",
+        "security": [],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "POST auth /email-proofs/preview"
+      }
+    },
     "/api/v1/auth/error": {
       "get": {
         "tags": [
@@ -11394,6 +11670,242 @@
           }
         },
         "summary": "GET auth /error"
+      }
+    },
+    "/api/v1/auth/flows/{flowId}": {
+      "get": {
+        "tags": [
+          "Account-flows"
+        ],
+        "operationId": "get_api_v1_auth_flows_flowId",
+        "security": [],
+        "parameters": [
+          {
+            "name": "flowId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "GET auth /flows/{flowId}"
+      }
+    },
+    "/api/v1/auth/flows/{flowId}/resend": {
+      "post": {
+        "tags": [
+          "Account-flows"
+        ],
+        "operationId": "post_api_v1_auth_flows_flowId_resend",
+        "security": [],
+        "parameters": [
+          {
+            "name": "flowId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "POST auth /flows/{flowId}/resend"
       }
     },
     "/api/v1/auth/get-access-token": {
@@ -17335,9 +17847,8 @@
     "/api/v1/auth/passkey/delete-passkey": {
       "post": {
         "tags": [
-          "Passkey"
+          "Account-factors"
         ],
-        "description": "Delete a specific passkey",
         "operationId": "post_api_v1_auth_passkey_delete_passkey",
         "security": [
           {
@@ -17354,7 +17865,10 @@
                 "properties": {
                   "id": {
                     "type": "string",
-                    "description": "The ID of the passkey to delete. Eg: \"some-passkey-id\""
+                    "minLength": 1
+                  },
+                  "confirm": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -17365,25 +17879,6 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Passkey deleted successfully",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "boolean",
-                      "description": "Indicates whether the deletion was successful"
-                    }
-                  },
-                  "required": [
-                    "status"
-                  ]
-                }
-              }
-            }
-          },
           "400": {
             "content": {
               "application/json": {
@@ -18067,9 +18562,8 @@
     "/api/v1/auth/passkey/update-passkey": {
       "post": {
         "tags": [
-          "Passkey"
+          "Account-factors"
         ],
-        "description": "Update a specific passkey's name",
         "operationId": "post_api_v1_auth_passkey_update_passkey",
         "security": [
           {
@@ -18085,13 +18579,12 @@
                 "type": "object",
                 "properties": {
                   "id": {
-                    "type": "string",
-                    "description": "The ID of the passkey which will be updated. Eg: \"passkey-id\""
+                    "type": "string"
                   },
                   "name": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The new name which the passkey will be updated to. Eg: \"my-new-passkey-name\""
+                    "maxLength": 100
                   }
                 },
                 "required": [
@@ -18103,24 +18596,6 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Passkey updated successfully",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "passkey": {
-                      "$ref": "#/components/schemas/AuthPasskey"
-                    }
-                  },
-                  "required": [
-                    "passkey"
-                  ]
-                }
-              }
-            }
-          },
           "400": {
             "content": {
               "application/json": {
@@ -18372,9 +18847,8 @@
     "/api/v1/auth/passkey/verify-registration": {
       "post": {
         "tags": [
-          "Passkey"
+          "Account-factors"
         ],
-        "description": "Verify registration of a new passkey",
         "operationId": "post_api_v1_auth_passkey_verify_registration",
         "security": [
           {
@@ -18389,14 +18863,17 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "response": {},
+                  "response": {
+                    "type": "string"
+                  },
                   "name": {
                     "type": "string",
-                    "description": "Name of the passkey"
+                    "maxLength": 100
                   },
                   "createSession": {
-                    "type": "boolean",
-                    "description": "Create a session after registering the passkey"
+                    "enum": [
+                      false
+                    ]
                   }
                 },
                 "required": [
@@ -18407,34 +18884,23 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Success",
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "allOf": [
-                    {
-                      "$ref": "#/components/schemas/AuthPasskey"
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "session": {
-                          "$ref": "#/components/schemas/AuthSession"
-                        },
-                        "user": {
-                          "$ref": "#/components/schemas/AuthUser"
-                        }
-                      }
+                  "properties": {
+                    "message": {
+                      "type": "string"
                     }
+                  },
+                  "required": [
+                    "message"
                   ]
                 }
               }
-            }
-          },
-          "400": {
-            "description": "Bad request"
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
           },
           "401": {
             "content": {
@@ -19809,6 +20275,7 @@
                       "password",
                       "email",
                       "mfa",
+                      "sudo",
                       "admin"
                     ]
                   }
@@ -20065,10 +20532,498 @@
         "summary": "POST auth /security/complete"
       }
     },
+    "/api/v1/auth/security/email-changes": {
+      "post": {
+        "tags": [
+          "Account-email-change"
+        ],
+        "operationId": "post_api_v1_auth_security_email_changes",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "newEmail": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "newEmail"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "POST auth /security/email-changes"
+      }
+    },
+    "/api/v1/auth/security/email-changes/{flowId}/commit": {
+      "post": {
+        "tags": [
+          "Account-email-change"
+        ],
+        "operationId": "post_api_v1_auth_security_email_changes_flowId_commit",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "flowId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "POST auth /security/email-changes/{flowId}/commit"
+      }
+    },
+    "/api/v1/auth/security/events": {
+      "get": {
+        "tags": [
+          "Account-security-activity"
+        ],
+        "operationId": "get_api_v1_auth_security_events",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "GET auth /security/events"
+      }
+    },
+    "/api/v1/auth/security/overview": {
+      "get": {
+        "tags": [
+          "Authentication-strength"
+        ],
+        "operationId": "get_api_v1_auth_security_overview",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "GET auth /security/overview"
+      }
+    },
     "/api/v1/auth/security/passkey/change-password": {
       "post": {
         "tags": [
-          "Passkey-account-operations"
+          "Account-password"
         ],
         "operationId": "post_api_v1_auth_security_passkey_change_password",
         "security": [
@@ -20086,6 +21041,12 @@
                 "properties": {
                   "newPassword": {
                     "type": "string"
+                  },
+                  "currentPassword": {
+                    "type": "string"
+                  },
+                  "revokeOtherSessions": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -20356,6 +21317,7 @@
                       "password",
                       "email",
                       "mfa",
+                      "sudo",
                       "admin"
                     ]
                   }
@@ -20471,7 +21433,7 @@
     "/api/v1/auth/security/passkey/two-factor/disable": {
       "post": {
         "tags": [
-          "Passkey-account-operations"
+          "Account-factors"
         ],
         "operationId": "post_api_v1_auth_security_passkey_two_factor_disable",
         "security": [
@@ -20486,7 +21448,14 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -20595,7 +21564,7 @@
     "/api/v1/auth/security/passkey/two-factor/enable": {
       "post": {
         "tags": [
-          "Passkey-account-operations"
+          "Account-factors"
         ],
         "operationId": "post_api_v1_auth_security_passkey_two_factor_enable",
         "security": [
@@ -20610,7 +21579,16 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "method": {
+                    "enum": [
+                      "totp"
+                    ]
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -20719,7 +21697,7 @@
     "/api/v1/auth/security/passkey/two-factor/generate-backup-codes": {
       "post": {
         "tags": [
-          "Passkey-account-operations"
+          "Account-recovery-codes"
         ],
         "operationId": "post_api_v1_auth_security_passkey_two_factor_generate_backup_codes",
         "security": [
@@ -20734,7 +21712,11 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                  "password": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -20840,6 +21822,119 @@
         "summary": "POST auth /security/passkey/two-factor/generate-backup-codes"
       }
     },
+    "/api/v1/auth/security/password": {
+      "delete": {
+        "tags": [
+          "Account-password"
+        ],
+        "operationId": "delete_api_v1_auth_security_password",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized. Due to missing or invalid authentication."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Not Found. The requested resource was not found."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          }
+        },
+        "summary": "DELETE auth /security/password"
+      }
+    },
     "/api/v1/auth/security/status": {
       "get": {
         "tags": [
@@ -20861,6 +21956,7 @@
                 "password",
                 "email",
                 "mfa",
+                "sudo",
                 "admin"
               ]
             }
@@ -22185,9 +23281,8 @@
     "/api/v1/auth/two-factor/disable": {
       "post": {
         "tags": [
-          "Two-factor"
+          "Account-factors"
         ],
-        "description": "Use this endpoint to disable two factor authentication.",
         "operationId": "post_api_v1_auth_two_factor_disable",
         "security": [
           {
@@ -22202,34 +23297,18 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  },
                   "password": {
-                    "type": "string",
-                    "description": "User password"
+                    "type": "string"
                   }
-                },
-                "required": [
-                  "password"
-                ]
+                }
               }
             }
           }
         },
         "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              }
-            }
-          },
           "400": {
             "content": {
               "application/json": {
@@ -22333,9 +23412,8 @@
     "/api/v1/auth/two-factor/enable": {
       "post": {
         "tags": [
-          "Two-factor"
+          "Account-factors"
         ],
-        "description": "Enable two factor authentication. Pass method 'totp' (default) to set up an authenticator app (returns TOTP URI and backup codes), or 'otp' to enable email/SMS-based codes immediately.",
         "operationId": "post_api_v1_auth_two_factor_enable",
         "security": [
           {
@@ -22350,64 +23428,20 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "password": {
-                    "type": "string",
-                    "description": "User password"
-                  },
                   "method": {
-                    "type": "string",
                     "enum": [
-                      "otp",
                       "totp"
                     ]
                   },
-                  "issuer": {
-                    "type": "string",
-                    "description": "Custom issuer for the TOTP URI"
+                  "password": {
+                    "type": "string"
                   }
-                },
-                "required": [
-                  "password"
-                ]
+                }
               }
             }
           }
         },
         "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "method": {
-                      "type": "string",
-                      "enum": [
-                        "otp",
-                        "totp"
-                      ],
-                      "description": "The 2FA method that was enabled."
-                    },
-                    "totpURI": {
-                      "type": "string",
-                      "description": "TOTP URI for authenticator app setup. Only present when method is 'totp'."
-                    },
-                    "backupCodes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Recovery backup codes. Only present when method is 'totp'."
-                    }
-                  },
-                  "required": [
-                    "method"
-                  ]
-                }
-              }
-            }
-          },
           "400": {
             "content": {
               "application/json": {
@@ -22511,9 +23545,8 @@
     "/api/v1/auth/two-factor/generate-backup-codes": {
       "post": {
         "tags": [
-          "Two-factor"
+          "Account-recovery-codes"
         ],
-        "description": "Generate new backup codes for two-factor authentication",
         "operationId": "post_api_v1_auth_two_factor_generate_backup_codes",
         "security": [
           {
@@ -22529,48 +23562,14 @@
                 "type": "object",
                 "properties": {
                   "password": {
-                    "type": "string",
-                    "description": "The users password."
+                    "type": "string"
                   }
-                },
-                "required": [
-                  "password"
-                ]
+                }
               }
             }
           }
         },
         "responses": {
-          "200": {
-            "description": "Backup codes generated successfully",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "status": {
-                      "type": "boolean",
-                      "description": "Indicates if the backup codes were generated successfully",
-                      "enum": [
-                        true
-                      ]
-                    },
-                    "backupCodes": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "Array of generated backup codes in plain text"
-                    }
-                  },
-                  "required": [
-                    "status",
-                    "backupCodes"
-                  ]
-                }
-              }
-            }
-          },
           "400": {
             "content": {
               "application/json": {
@@ -22822,9 +23821,8 @@
     "/api/v1/auth/two-factor/verify-backup-code": {
       "post": {
         "tags": [
-          "Two-factor"
+          "Account-recovery-codes"
         ],
-        "description": "Verify a backup code for two-factor authentication",
         "operationId": "post_api_v1_auth_two_factor_verify_backup_code",
         "security": [
           {
@@ -22844,15 +23842,14 @@
                 "properties": {
                   "code": {
                     "type": "string",
-                    "description": "A backup code to verify. Eg: \"123456\""
+                    "minLength": 1,
+                    "maxLength": 128
                   },
                   "disableSession": {
-                    "type": "boolean",
-                    "description": "If true, the session cookie will not be set."
+                    "type": "boolean"
                   },
                   "trustDevice": {
-                    "type": "boolean",
-                    "description": "If true, the device will be trusted for 30 days. It'll be refreshed on every sign in request within this time. Eg: true"
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -22863,112 +23860,6 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Backup code verified successfully",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "user": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "description": "Unique identifier of the user"
-                        },
-                        "email": {
-                          "type": [
-                            "string",
-                            "null"
-                          ],
-                          "format": "email",
-                          "description": "User's email address"
-                        },
-                        "emailVerified": {
-                          "type": [
-                            "boolean",
-                            "null"
-                          ],
-                          "description": "Whether the email is verified"
-                        },
-                        "name": {
-                          "type": [
-                            "string",
-                            "null"
-                          ],
-                          "description": "User's name"
-                        },
-                        "image": {
-                          "type": [
-                            "string",
-                            "null"
-                          ],
-                          "format": "uri",
-                          "description": "User's profile image URL"
-                        },
-                        "twoFactorEnabled": {
-                          "type": "boolean",
-                          "description": "Whether two-factor authentication is enabled for the user"
-                        },
-                        "createdAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "description": "Timestamp when the user was created"
-                        },
-                        "updatedAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "description": "Timestamp when the user was last updated"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "twoFactorEnabled",
-                        "createdAt",
-                        "updatedAt"
-                      ],
-                      "description": "The authenticated user object with two-factor details"
-                    },
-                    "session": {
-                      "type": "object",
-                      "properties": {
-                        "token": {
-                          "type": "string",
-                          "description": "Session token"
-                        },
-                        "userId": {
-                          "type": "string",
-                          "description": "ID of the user associated with the session"
-                        },
-                        "createdAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "description": "Timestamp when the session was created"
-                        },
-                        "expiresAt": {
-                          "type": "string",
-                          "format": "date-time",
-                          "description": "Timestamp when the session expires"
-                        }
-                      },
-                      "required": [
-                        "token",
-                        "userId",
-                        "createdAt",
-                        "expiresAt"
-                      ],
-                      "description": "The current session object, included unless disableSession is true"
-                    }
-                  },
-                  "required": [
-                    "user",
-                    "session"
-                  ]
-                }
-              }
-            }
-          },
           "400": {
             "content": {
               "application/json": {

@@ -94,6 +94,8 @@ POST /revoke-session
 POST /revoke-sessions
 POST /security/challenge
 POST /security/complete
+GET /security/events
+GET /security/overview
 GET /security/status
 POST /send-verification-email
 POST /sign-in/email

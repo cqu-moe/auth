@@ -7,8 +7,7 @@ import { ActionButton, Input, Label } from "@cqu-moe/ui";
 import PassportStep from "../components/PassportStep";
 import { authClient } from "../lib/auth-client";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
-import { refreshLoginSession } from "../lib/refresh-login-session";
-import { getPostAuthNavigationDestination, requiresLoginChallenge } from "../lib/login-routing";
+import { requiresLoginChallenge } from "../lib/login-routing";
 import {
   sanitizePostLoginRedirect,
   withRedirectParam,
@@ -17,6 +16,7 @@ import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
 
 import { getAuthEntry, type AuthEntry } from "../lib/api/auth-entry";
 import { signInWithEmailPasskey } from "../lib/api/passkey-login";
+import { useLoginCompletion } from "../lib/use-login-completion";
 import Register from "./Register";
 import TwoFactorChallenge from "./TwoFactorChallenge";
 
@@ -49,14 +49,15 @@ export default function Login() {
   const [loading, setLoading] = useState<"entry" | "password" | "passkey" | null>(null);
   const submitting = useRef(false);
 
+  const completion = useLoginCompletion(handoff.go, postLoginRedirect);
+
   async function finishLogin(data: unknown) {
     // A challenge has no authenticated session to refresh yet.
     if (requiresLoginChallenge(data)) {
       if (step) setStep({ ...step, challenge: true });
       return;
     }
-    const session = await refreshLoginSession();
-    handoff.go(getPostAuthNavigationDestination(session.user.emailVerified, postLoginRedirect));
+    await completion.finish(data);
   }
 
   const handleSubmit = async (e: FormEvent) => {

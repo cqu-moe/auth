@@ -636,8 +636,32 @@
     "source": "better-auth-1.7.29"
   },
   {
+    "method": "POST",
+    "path": "/api/v1/auth/email-proofs/confirm",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/email-proofs/preview",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
     "method": "GET",
     "path": "/api/v1/auth/error",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/flows/:flowId",
+    "policy": "public",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/flows/:flowId/resend",
     "policy": "public",
     "source": "better-auth-1.7.29"
   },
@@ -943,6 +967,30 @@
   },
   {
     "method": "POST",
+    "path": "/api/v1/auth/security/email-changes",
+    "policy": "session",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v1/auth/security/email-changes/:flowId/commit",
+    "policy": "session",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/security/events",
+    "policy": "session",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "GET",
+    "path": "/api/v1/auth/security/overview",
+    "policy": "session",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "POST",
     "path": "/api/v1/auth/security/passkey/change-password",
     "policy": "session",
     "source": "better-auth-1.7.29"
@@ -974,6 +1022,12 @@
   {
     "method": "POST",
     "path": "/api/v1/auth/security/passkey/two-factor/generate-backup-codes",
+    "policy": "session",
+    "source": "better-auth-1.7.29"
+  },
+  {
+    "method": "DELETE",
+    "path": "/api/v1/auth/security/password",
     "policy": "session",
     "source": "better-auth-1.7.29"
   },

@@ -15,6 +15,8 @@ export async function enrollStrongSession(auth: ReturnType<typeof createAuth>, h
   if (enrollment.method !== "totp") throw new Error("expected TOTP enrollment");
   const secret = new TextDecoder().decode(base32.decode(new URL(enrollment.totpURI).searchParams.get("secret")!));
   const code = await createOTP(secret).totp();
-  const result = await auth.api.verifyTOTP({ headers, body: { code }, returnHeaders: true });
+  const enrollmentId = (enrollment as typeof enrollment & {enrollmentId:string}).enrollmentId;
+  const input = {code,enrollmentId};
+  const result = await auth.api.verifyTOTP({ headers, body: input, returnHeaders: true });
   return new Headers({ cookie: (result.headers as Headers & { getSetCookie(): string[] }).getSetCookie().map(cookie => cookie.split(";")[0]).filter(cookie => !cookie.endsWith("=")).join("; ") });
 }

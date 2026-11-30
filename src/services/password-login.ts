@@ -6,13 +6,29 @@ import { issuePasswordReset, passwordIsCompromised } from "./password-reset";
 
 const gracePeriod = 7 * 24 * 60 * 60 * 1000;
 type Credential = { id: string; userId: string; passwordVersion: number; passwordExposed: number; passwordCleanAt: number | null };
-type Proof = Pick<Credential, "id" | "userId" | "passwordVersion"> & { checkedAt: number | null };
+export type PasswordSafetyProof = Pick<Credential, "id" | "userId" | "passwordVersion"> & { checkedAt: number | null };
 const loginCredential = defineRequestState<Credential | null>(() => null);
-const loginProof = defineRequestState<Proof | null>(() => null);
+const loginProof = defineRequestState<PasswordSafetyProof | null>(() => null);
 const secondSteps = new Set(["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"]);
 
 function changed() {
   return new APIError("CONFLICT", { code: "AUTH_STATE_CHANGED", message: "密码状态已变化，请重新登录" });
+}
+
+async function limitPassword(env: Env, purpose: "login" | "sudo", key: string) {
+  const result = await env.PASSWORD_ATTEMPTS.limit({ key: purpose + ":" + key });
+  if (!result.success) throw new APIError("TOO_MANY_REQUESTS", {
+    code: "PASSWORD_RATE_LIMITED", message: "密码提交次数过多，请在 60 秒后重试", retryAfter: 60,
+  }, { "Retry-After": "60" });
+}
+
+export async function verifySudoPassword(env: Env, ctx: GenericEndpointContext, userId: string) {
+  await limitPassword(env, "sudo", userId);
+  const credential = await env.DATABASE.prepare(`SELECT id, userId, passwordVersion, passwordExposed, passwordCleanAt
+    FROM account WHERE userId = ? AND providerId = 'credential' AND password IS NOT NULL`).bind(userId).first<Credential>();
+  await ctx.context.password.checkPassword(userId, ctx);
+  if (!credential) throw changed();
+  return checkPasswordSafety(env.DATABASE, ctx, credential);
 }
 
 export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext) {
@@ -21,17 +37,14 @@ export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext
     const credential = await env.DATABASE.prepare(`SELECT a.id, a.userId, a.passwordVersion, a.passwordExposed, a.passwordCleanAt
       FROM account a JOIN user u ON u.id = a.userId WHERE u.email = ? AND a.providerId = 'credential' AND a.password IS NOT NULL`)
       .bind(email).first<Credential>();
-    const result = await env.PASSWORD_ATTEMPTS.limit({ key: "login:" + (credential?.userId ?? email) });
-    if (!result.success) {
-      throw new APIError("TOO_MANY_REQUESTS", { code: "PASSWORD_RATE_LIMITED", message: "密码提交次数过多，请在 60 秒后重试", retryAfter: 60 }, { "Retry-After": "60" });
-    }
+    await limitPassword(env, "login", credential?.userId ?? email);
     await loginCredential.set(credential);
   } else if (secondSteps.has(ctx.path)) {
     const token = await ctx.getSignedCookie(ctx.context.createAuthCookie("two_factor").name, ctx.context.secret);
     if (!token) return;
     const row = await env.DATABASE.prepare("SELECT passwordLoginProof FROM verification WHERE identifier = ? AND julianday(expiresAt) > julianday('now')")
       .bind(token).first<{ passwordLoginProof: string | null }>();
-    if (row?.passwordLoginProof) await loginProof.set(JSON.parse(row.passwordLoginProof) as Proof);
+    if (row?.passwordLoginProof) await loginProof.set(JSON.parse(row.passwordLoginProof) as PasswordSafetyProof);
   }
 }
 
@@ -53,6 +66,11 @@ export async function checkLoginBeforeSession(db: D1Database, ctx: GenericEndpoi
   }
   const credential = await loginCredential.get();
   if (!credential || credential.userId !== userId) throw changed();
+  await loginProof.set(await checkPasswordSafety(db, ctx, credential));
+}
+
+async function checkPasswordSafety(db: D1Database, ctx: GenericEndpointContext, credential: Credential) {
+  const { userId } = credential;
   const password = ctx.body.password as string;
   if (Array.from(password).length < 15) await requireReset(db, ctx, userId, "short");
   let checkedAt: number | null = null;
@@ -74,10 +92,10 @@ export async function checkLoginBeforeSession(db: D1Database, ctx: GenericEndpoi
   if (credential.passwordExposed) await requireReset(db, ctx, userId, "exposed");
   const proof = { id: credential.id, userId, passwordVersion: credential.passwordVersion, checkedAt };
   await validateProof(db, proof, userId);
-  await loginProof.set(proof);
+  return proof;
 }
 
-async function validateProof(db: D1Database, proof: Proof, userId: string) {
+export async function validateProof(db: D1Database, proof: PasswordSafetyProof, userId: string) {
   if (proof.userId !== userId) throw changed();
   const row = await db.prepare("SELECT passwordCleanAt FROM account WHERE id = ? AND userId = ? AND passwordVersion = ? AND passwordExposed = 0")
     .bind(proof.id, userId, proof.passwordVersion).first<{ passwordCleanAt: number | null }>();

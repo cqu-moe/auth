@@ -12,7 +12,7 @@ interface SecuritySectionProps {
   twoFactorEnabled: boolean;
 }
 
-function ChangePasswordEditor({ onCancel, onSuccess }: { onCancel: () => void; onSuccess: () => void }) {
+export function ChangePasswordEditor({ onCancel, onSuccess }: { onCancel: () => void; onSuccess: () => void }) {
   const [method, setMethod] = useState<AuthenticationMethod>("password");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");

@@ -1,6 +1,5 @@
 import { Check, ShieldCheck } from "lucide-react";
-import { refreshLoginSession } from "../lib/refresh-login-session";
-import { getPostAuthNavigationDestination } from "../lib/login-routing";
+import { useLoginCompletion } from "../lib/use-login-completion";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { FormEvent, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -47,6 +46,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
   const handoff = useAuthHandoff();
   const [searchParams] = useSearchParams();
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
+  const completion = useLoginCompletion(handoff.go, postLoginRedirect);
   const [method, setMethod] = useState<LoginChallengeMethod>(methods.includes("totp") ? "totp" : "backup-code");
   const [methodChanged, setMethodChanged] = useState(false);
   const [code, setCode] = useState("");
@@ -96,8 +96,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
         showError(result.error, "验证失败，请重试");
         return;
       }
-      const session = await refreshLoginSession();
-      handoff.go(getPostAuthNavigationDestination(session.user.emailVerified, postLoginRedirect));
+      await completion.finish(result.data);
     } catch {
       setError("网络错误，请检查连接后重试");
     } finally {
@@ -123,8 +122,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
           try {
             const result = await authClient.signIn.passkey();
             if (result.error) { showError(result.error, "Passkey 验证未完成"); return; }
-            const session = await refreshLoginSession();
-            handoff.go(getPostAuthNavigationDestination(session.user.emailVerified, postLoginRedirect));
+            await completion.finish(result.data);
           } catch { setError("Passkey 验证未完成，请重试"); }
           finally {
             if (handoff.canRetry()) { loadingRef.current = false; setLoading(false); }

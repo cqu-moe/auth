@@ -1,0 +1,149 @@
+import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
+import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api";
+import { generateRandomString } from "better-auth/crypto";
+import { Resend } from "resend";
+import { z } from "zod";
+import type { Env } from "../types";
+import { getSudo } from "./auth-strength";
+
+export type FlowPurpose = "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+export type AccountFlow = { id:string; purpose:FlowPurpose; stage:string; browserHash:string; email:string; targetEmail:string|null;
+  userId:string|null; sessionId:string|null; invitation:string|null; loginProof:string|null; expiresAt:number };
+const missing = () => new APIError("BAD_REQUEST",{code:"FLOW_EXPIRED",message:"申请无效或已过期，请重新开始"});
+const hex = (bytes:ArrayBuffer) => Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+async function hash(value:string) { return hex(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value))); }
+async function owns(ctx:GenericEndpointContext,flow:AccountFlow) {
+  const cookie = ctx.context.createAuthCookie("flow-"+flow.id);
+  const token = await ctx.getSignedCookie(cookie.name,ctx.context.secret);
+  return !!token && (await hash(token))===flow.browserHash;
+}
+
+export async function ownedFlow(env:Env,ctx:GenericEndpointContext,id:string,purpose?:FlowPurpose) {
+  const flow = await env.DATABASE.prepare("SELECT * FROM account_flow WHERE id=? AND expiresAt>?").bind(id,Date.now()).first<AccountFlow>();
+  if (!flow || (purpose && purpose!==flow.purpose) || !await owns(ctx,flow)) throw missing();
+  if (flow.sessionId) {
+    const session = await getSessionFromCtx(ctx);
+    if (!session || session.session.id!==flow.sessionId || session.user.id!==flow.userId) throw missing();
+    if (!await getSudo(ctx.context,session)) throw new APIError("FORBIDDEN",{code:"SUDO_REQUIRED",message:"请重新验证身份"});
+  }
+  return flow;
+}
+
+export function flowState(flow:AccountFlow,resendAt?:number) {
+  return {flowId:flow.id, purpose:flow.purpose,stage:flow.stage,expiresAt:new Date(flow.expiresAt).toISOString(),
+    ...(resendAt ? {resendAt:new Date(resendAt).toISOString()} : {})};
+}
+
+export async function createAccountFlow(env:Env,ctx:GenericEndpointContext,input:Pick<AccountFlow,"purpose"|"email"> &
+  Partial<Pick<AccountFlow,"targetEmail"|"userId"|"sessionId"|"invitation"|"loginProof">>) {
+  const db = env.DATABASE;
+  const id = crypto.randomUUID();
+  const token = generateRandomString(40);
+  const flow:AccountFlow = {id,userId:null,sessionId:null,targetEmail:null,invitation:null,loginProof:null,...input,
+    stage:input.purpose==="change_email"?"awaiting_old_email":"awaiting_email",browserHash:await hash(token),
+    expiresAt:Date.now()+(input.purpose==="change_email"?3600_000:1800_000)};
+  const insert = db.prepare("INSERT INTO account_flow(id,purpose,stage,browserHash,email,targetEmail,userId,sessionId,invitation,loginProof,expiresAt) VALUES(?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(id,flow.purpose,flow.stage,flow.browserHash,flow.email,flow.targetEmail,flow.userId,flow.sessionId,flow.invitation,flow.loginProof,flow.expiresAt);
+  await db.batch([...(input.purpose==="change_email"?[db.prepare("DELETE FROM account_flow WHERE userId=? AND purpose='change_email'").bind(input.userId)]:[]),insert]);
+  const cookie = ctx.context.createAuthCookie("flow-"+id,{maxAge:25*3600});
+  await ctx.setSignedCookie(cookie.name,token,ctx.context.secret,cookie.attributes);
+  const resendAt = await sendFlowEmail(env,ctx,flow);
+  return flowState(flow,resendAt);
+}
+
+async function sendFlowEmail(env:Env,ctx:GenericEndpointContext,flow:AccountFlow) {
+  if (!["awaiting_email","awaiting_old_email","awaiting_new_email"].includes(flow.stage)) throw missing();
+  const db = env.DATABASE;
+  const now = Date.now();
+  const recipient = flow.stage==="awaiting_new_email"?flow.targetEmail!:flow.email;
+  const token = generateRandomString(40);
+  const tokenHash = await hash(token);
+  const code = flow.purpose==="registration"?generateRandomString(8,"A-Z","0-9"):null;
+  const expires = flow.purpose==="change_email"?flow.expiresAt:now+1800_000;
+  const result = await db.prepare(`INSERT INTO account_email_proof(tokenHash,flowId,stage,purpose,recipient,codeHash,issuedAt,expiresAt)
+    SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM account_flow WHERE id=? AND stage=? AND expiresAt>?)
+      AND NOT EXISTS(SELECT 1 FROM account_email_proof WHERE recipient=? AND purpose=? AND issuedAt>?)`)
+    .bind(tokenHash,flow.id,flow.stage,flow.purpose,recipient,code?await hash(ctx.context.secret+":"+flow.id+":"+code):null,now,expires,
+      flow.id,flow.stage,now,recipient,flow.purpose,now-60_000).run();
+  if (!result.meta.changes) {
+    const sent = await db.prepare("SELECT max(issuedAt) AS sent FROM account_email_proof WHERE recipient=? AND purpose=?").bind(recipient,flow.purpose).first<number>("sent");
+    return (sent??now)+60_000;
+  }
+  if (flow.purpose!=="change_email") {
+    await db.prepare("UPDATE account_flow SET expiresAt=? WHERE id=? AND stage=?").bind(expires,flow.id,flow.stage).run();
+    flow.expiresAt=expires;
+  }
+  const url = new URL("/verify-email",env.BETTER_AUTH_URL);
+  url.hash = new URLSearchParams({token}).toString();
+  const purpose = { registration:"确认注册邮箱",change_email:"确认更换登录邮箱",legacy_login:"验证登录邮箱",passkey_recovery:"确认找回 Passkey" }[flow.purpose];
+  const detail = flow.stage==="awaiting_old_email"?"拟换入的新邮箱为 "+flow.targetEmail+"。":"";
+  const text = [purpose,detail,url.href,code && "如在其他设备上打开邮件，请在原注册页面输入验证码 "+code+"。"].filter(Boolean).join("\n\n");
+  try {
+    const {error} = await new Resend(env.AUTH_RESEND_API_KEY).emails.send({from:env.AUTH_EMAIL_FROM||"CQU Auth <noreply@auth.cqu.moe>",to:recipient,subject:purpose,text});
+    if (error) throw new Error();
+  } catch {
+    await db.prepare("DELETE FROM account_email_proof WHERE tokenHash=?").bind(tokenHash).run();
+    throw new APIError("SERVICE_UNAVAILABLE",{code:"EMAIL_DELIVERY_FAILED",message:"邮件发送失败，请重试"});
+  }
+  return now+60_000;
+}
+
+type Proof = { tokenHash:string; proofStage:string; codeHash:string|null; attempts:number };
+async function findProof(env:Env,token:string) {
+  const now = Date.now();
+  const row = await env.DATABASE.prepare(`SELECT f.*,p.stage AS proofStage,p.tokenHash,p.attempts,p.codeHash
+    FROM account_flow f JOIN account_email_proof p ON p.flowId=f.id
+    WHERE p.tokenHash=? AND p.stage=f.stage AND p.expiresAt>? AND f.expiresAt>?`).bind(await hash(token),now,now).first<AccountFlow & Proof>();
+  if (!row) throw missing();
+  return row;
+}
+
+export function accountFlows(env:Env):BetterAuthPlugin {
+  const db = env.DATABASE;
+  return {id:"account-flows",endpoints:{
+    accountFlowStatus:createAuthEndpoint("/flows/:flowId",{method:"GET"},async ctx=>{
+      const flow = await ownedFlow(env,ctx,ctx.params.flowId);
+      const sent = await db.prepare("SELECT max(issuedAt) AS issued FROM account_email_proof WHERE flowId=? AND stage=?").bind(flow.id,flow.stage).first<number>("issued");
+      ctx.setHeader("Cache-Control","no-store");
+      return ctx.json({data:flowState(flow,sent?sent+60_000:undefined)});
+    }),
+    resendAccountFlow:createAuthEndpoint("/flows/:flowId/resend",{method:"POST"},async ctx=>{
+      const flow = await ownedFlow(env,ctx,ctx.params.flowId);
+      return ctx.json({data:flowState(flow,await sendFlowEmail(env,ctx,flow))});
+    }),
+    previewEmailProof:createAuthEndpoint("/email-proofs/preview",{method:"POST",body:z.object({token:z.string().max(128)})},async ctx=>{
+      const flow = await findProof(env,ctx.body.token);
+      ctx.setHeader("Cache-Control","no-store");
+      return ctx.json({data:{purpose:flow.purpose,stage:flow.stage,canConfirm:flow.purpose!=="registration" || await owns(ctx,flow),
+        ...(flow.stage==="awaiting_old_email"?{targetEmail:flow.targetEmail}:{})}});
+    }),
+    confirmEmailProof:createAuthEndpoint("/email-proofs/confirm",{method:"POST",body:z.union([
+      z.object({token:z.string().max(128)}).strict(),z.object({flowId:z.string(),code:z.string().max(32)}).strict()])},async ctx=>{
+      const now = Date.now();
+      let flow:AccountFlow;
+      let proofHash:string;
+      if ("token" in ctx.body) {
+        const proof = await findProof(env,ctx.body.token);
+        if (proof.purpose==="registration" && !await owns(ctx,proof)) throw new APIError("FORBIDDEN",{code:"ORIGINAL_BROWSER_REQUIRED",message:"请在原浏览器输入邮件中的验证码"});
+        flow=proof;proofHash=proof.tokenHash;
+      } else {
+        flow=await ownedFlow(env,ctx,ctx.body.flowId,"registration");
+        const codeHash = await hash(ctx.context.secret+":"+flow.id+":"+ctx.body.code.trim().toUpperCase());
+        const proof = await db.prepare(`UPDATE account_email_proof SET attempts=attempts+1 WHERE tokenHash=(
+          SELECT tokenHash FROM account_email_proof WHERE flowId=? AND stage=? AND expiresAt>? ORDER BY issuedAt DESC LIMIT 1)
+          AND attempts<5 RETURNING tokenHash,codeHash`).bind(flow.id,flow.stage,now).first<Proof>();
+        if (!proof || proof.codeHash!==codeHash) throw new APIError("BAD_REQUEST",{code:"INVALID_CODE",message:"验证码无效或已过期"});
+        proofHash=proof.tokenHash;
+      }
+      const nextStage = flow.stage==="awaiting_old_email"?"awaiting_new_email":"email_verified";
+      const expires = flow.purpose==="registration"?now+86400_000:flow.expiresAt;
+      const updated = await db.prepare(`UPDATE account_flow SET stage=?,expiresAt=? WHERE id=? AND stage=? AND expiresAt>?
+        AND EXISTS(SELECT 1 FROM account_email_proof WHERE tokenHash=? AND flowId=? AND stage=? AND expiresAt>?)`)
+        .bind(nextStage,expires,flow.id,flow.stage,now,proofHash,flow.id,flow.stage,now).run();
+      if (!updated.meta.changes) throw missing();
+      flow.stage=nextStage;flow.expiresAt=expires;
+      if (nextStage==="awaiting_new_email") await sendFlowEmail(env,ctx,flow);
+      return ctx.json({data:{stage:nextStage,continueAt:"original_browser"}});
+    }),
+  }};
+}

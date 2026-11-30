@@ -39,7 +39,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
     if (req.method === 'GET' && url.pathname === '/mail') {
       res.setHeader('content-type', 'application/json');
       const mail = mails.get(url.searchParams.get('email'));
-      res.end(JSON.stringify({ otp: mail?.otp ?? null, resetUrl: mail?.resetUrl ?? null }));
+      res.end(JSON.stringify({ otp: mail?.otp ?? null, resetUrl: mail?.resetUrl ?? null, notices: mail?.notices ?? [] }));
     } else if (req.method === 'POST' && url.pathname === '/artifact-secret') {
       let body = ''; for await (const chunk of req) body += chunk;
       const { values } = JSON.parse(body);
@@ -153,6 +153,14 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
         if (url.origin === 'https://api.resend.com' && url.pathname === '/emails' && request.method === 'POST') {
           const mail = await request.json();
           const { otp, resetUrl } = extractEmailSecrets(mail);
+          if (mail.subject?.startsWith('账号安全提醒 · ')) {
+            for (const recipient of [].concat(mail.to)) {
+              if (!recipient.endsWith('@example.test')) throw new Error('Non-synthetic email denied');
+              const history = mails.get(recipient) ?? {};
+              mails.set(recipient, { ...history, notices: [...(history.notices ?? []), { subject: mail.subject, text: mail.text }] });
+            }
+            return Response.json({ id: crypto.randomUUID() });
+          }
           if (!otp && !resetUrl) throw new Error('Unexpected external email payload');
           if (resetUrl && new URL(resetUrl).origin !== origin) throw new Error('Non-application reset link denied');
           for (const recipient of [].concat(mail.to)) {

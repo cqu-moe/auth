@@ -1,3 +1,4 @@
+import { selectEmail } from "../auth-fixture";
 import { test, beforeEach, afterEach, surfaceOf } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 import type { TestFixtures } from 'e2e';
@@ -67,7 +68,7 @@ async function expectBackgroundCourses(email: string) {
 const surface = () => surfaceOf(authWebEngine)!;
 async function signInUi({ app, screen, browser }: Journey, account: ReturnType<typeof credentials.user>) {
   await app.open('/login');
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
+  await selectEmail(screen, account.username);
   await browser.locator('#password').fill(account.password);
   const deadline = Date.now() + 90000;
   for (;;) {

@@ -1,3 +1,6 @@
+import { clearRecoveryCodes } from "./recovery-codes";
+import { securityEvent } from "./security-events";
+import type { Env } from "../types";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { generateRandomString } from "better-auth/crypto";
@@ -5,7 +8,8 @@ import { z } from "zod";
 import { authResetRevision } from "./auth-reset-revision";
 import { hasAuthenticationProof } from "./auth-strength";
 
-export function administratorRecovery(db: D1Database, request: Request, revokeDeviceGrants: (userId: string, context: object) => Promise<void>): BetterAuthPlugin {
+export function administratorRecovery(env: Env, request: Request, revokeDeviceGrants: (userId: string, context: object) => Promise<void>): BetterAuthPlugin {
+  const db = env.DATABASE;
   return {
     id: "administrator-recovery",
     endpoints: {
@@ -28,6 +32,7 @@ export function administratorRecovery(db: D1Database, request: Request, revokeDe
         const hash = await ctx.context.password.hash(password);
         const now = new Date().toISOString();
         const proof = (purpose: string) => `security-proof:${actor.session.id}:${purpose}`;
+        const event = securityEvent(env, { userId: target.id, actorId: actor.user.id, email: target.email, type: "admin_recovery" });
         const statements = [
           db.prepare(`UPDATE auth_reset_revision SET revision = CASE WHEN revision = ?
             AND EXISTS (SELECT 1 FROM session s JOIN user u ON u.id = s.userId
@@ -52,16 +57,18 @@ export function administratorRecovery(db: D1Database, request: Request, revokeDe
           db.prepare("DELETE FROM oauthRefreshToken WHERE userId = ?").bind(target.id),
           db.prepare("DELETE FROM session WHERE userId = ?").bind(target.id),
           db.prepare("DELETE FROM passkey WHERE userId = ?").bind(target.id),
+          ...clearRecoveryCodes(db, target.id),
           db.prepare("DELETE FROM twoFactor WHERE userId = ?").bind(target.id),
           db.prepare("UPDATE user SET twoFactorEnabled = 0, updatedAt = ? WHERE id = ?").bind(now, target.id),
           db.prepare("UPDATE account SET password = ?, accessToken = NULL, refreshToken = NULL, idToken = NULL, updatedAt = ? WHERE userId = ? AND providerId = 'credential'").bind(hash, now, target.id),
           db.prepare("INSERT INTO account (id, accountId, providerId, userId, password, createdAt, updatedAt) SELECT ?, ?, 'credential', ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM account WHERE userId = ? AND providerId = 'credential')").bind(crypto.randomUUID(), target.id, target.id, hash, now, now, target.id),
-          db.prepare("INSERT INTO auth_recovery_audit (id, actorId, targetId, outcome, createdAt) VALUES (?, ?, ?, 'success', ?)").bind(crypto.randomUUID(), actor.user.id, target.id, now),
+          event.statement,
         ];
         await revokeDeviceGrants(target.id, ctx.context);
         try { await db.batch(statements); }
         catch { throw new APIError("CONFLICT", { code: "RECOVERY_NOT_APPLIED", message: "重置未生效，请重新验证后重试" }); }
         ctx.setHeader("Cache-Control", "no-store");
+        await event.notify();
         return ctx.json({ status: true, password });
       }),
     },

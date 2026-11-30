@@ -1,6 +1,8 @@
+import RecoveryCodeDelivery from "./components/RecoveryCodeDelivery";
+import { PersonalSudoGate, SecurityOverview, SecurityPassword, SecurityDevices, securityTasks } from "./pages/AccountSecurity";
 import RecentAuthentication from "./components/RecentAuthentication";
 import { lazy, Suspense, useEffect, useRef } from "react";
-import { BrowserRouter, Routes, Route, Navigate, Outlet, matchPath, useLocation, useSearchParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, matchPath, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { EntitlementsSkeleton, InvitationsSkeleton, OAuthClientsSkeleton } from "./features/admin/AdminSkeletons";
 import { UsersRouteSkeleton } from "./components/RouteSkeleton";
 import SessionPending from "./components/SessionPending";
@@ -22,12 +24,14 @@ import {
 import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-redirect";
 
 const Settings = lazy(() => import("./pages/Settings"));
+const RecoveryCodes = lazy(() => import("./pages/RecoveryCodes"));
+const SecurityActivity = lazy(() => import("./pages/SecurityActivity"));
 const Recover = lazy(() => import("./pages/Recover"));
 const OAuthAuthorize = lazy(() => import("./pages/OAuthAuthorize"));
+const EmailProof = lazy(() => import("./pages/EmailProof"));
 const VerifyEmail = lazy(() => import("./pages/VerifyEmail"));
 
 const SettingsCqu = lazy(() => import("./pages/Settings").then(module => ({ default: module.SettingsCqu })));
-const SettingsSecurity = lazy(() => import("./pages/Settings").then(module => ({ default: module.SettingsSecurity })));
 const ChangeEmail = lazy(() => import("./pages/ChangeEmail"));
 const CquBindWizard = lazy(() => import("./pages/CquBindWizard"));
 const TwoFactorSettings = lazy(() => import("./pages/TwoFactorSettings"));
@@ -45,7 +49,8 @@ const pageTitles = {
   "/two-factor": "二次验证",
   "/auth/error": "认证未完成",
   "/settings": "账户",
-  "/settings/security": "安全",
+  "/settings/security": "账号安全",
+  ...Object.fromEntries(Object.entries(securityTasks).map(([path, title]) => ["/settings/security/" + path, title])),
   "/settings/cqu": "CQU 集成",
   "/settings/email": "修改登录邮箱",
   "/settings/two-factor": "设置二次验证",
@@ -65,6 +70,12 @@ function LoginAlias() {
 
 function DocumentTitle() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    const reset = (event: Event) => navigate("/recover", { replace: true, state: (event as CustomEvent).detail });
+    window.addEventListener("auth:password-reset-required", reset);
+    return () => window.removeEventListener("auth:password-reset-required", reset);
+  }, [navigate]);
   const title = Object.entries(pageTitles).find(([path]) => matchPath(path, pathname))?.[1] ?? "找不到这个页面";
   useEffect(() => {
     // Reuse the HTML fallback title, including while a lazy route is loading.
@@ -113,19 +124,21 @@ export default function App() {
     <BrowserRouter>
       <DocumentTitle />
       <PostHogLifecycle />
+      <RecoveryCodeDelivery />
       <RecentAuthentication />
       <Suspense fallback={<SessionPending message="正在加载页面…" />}>
         <Routes>
           <Route element={<EntryLayout />}>
             <Route index element={<Home />} />
             <Route element={<PassportAuthLayout />}>
+              <Route path="/verify-email" element={window.location.hash.startsWith("#token=") ? <EmailProof /> : <VerifyEmail />} />
               <Route element={<EmailVerificationGate><Outlet /></EmailVerificationGate>}>
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<LoginAlias />} />
                 <Route path="/recover" element={<Recover />} />
                 <Route path="/reset-password" element={<LegacyResetRedirect confirm={false} />} />
                 <Route path="/reset-password/confirm" element={<LegacyResetRedirect confirm />} />
-                <Route path="/verify-email" element={<VerifyEmail />} />
+                
                 <Route path="/two-factor" element={<LoginAlias />} />
               </Route>
             </Route>
@@ -140,14 +153,15 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="/settings/security"
-              element={
-                <ProtectedRoute>
-                  <SettingsSecurity />
-                </ProtectedRoute>
-              }
-            />
+            <Route path="/settings/security" element={<ProtectedRoute><PersonalSudoGate /></ProtectedRoute>}>
+              <Route index element={<SecurityOverview />} />
+              <Route path="email" element={<ChangeEmail />} />
+              <Route path="password" element={<SecurityPassword />} />
+              <Route path="two-factor" element={<TwoFactorSettings />} />
+              <Route path="recovery-codes" element={<RecoveryCodes />} />
+              <Route path="devices" element={<SecurityDevices />} />
+              <Route path="activity" element={<SecurityActivity />} />
+            </Route>
             <Route
               path="/settings/cqu"
               element={
@@ -156,22 +170,8 @@ export default function App() {
                 </ProtectedRoute>
               }
             />
-            <Route
-              path="/settings/email"
-              element={
-                <ProtectedRoute>
-                  <ChangeEmail />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/settings/two-factor"
-              element={
-                <ProtectedRoute>
-                  <TwoFactorSettings />
-                </ProtectedRoute>
-              }
-            />
+            <Route path="/settings/email" element={<Navigate replace to="/settings/security/email" />} />
+            <Route path="/settings/two-factor" element={<Navigate replace to="/settings/security/two-factor" />} />
             <Route
               path="/admin"
               element={

@@ -13,6 +13,9 @@ export function authResetRevision(db: D1Database, request: Request): Promise<num
   }
   return revision;
 }
+export function advanceAuthResetRevision(request: Request, revision: number) {
+  revisions.set(request, Promise.resolve(revision));
+}
 export function inheritAuthResetRevision(db: D1Database, source: Request, target: Request) {
   revisions.set(target, authResetRevision(db, source));
 }

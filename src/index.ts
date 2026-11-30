@@ -1,3 +1,4 @@
+import { maintainSecurityEvents } from "./services/security-events";
 import { handleEmail } from "./email-handler";
 import type { Env } from "./types";
 import { processScheduleNotificationBatch } from "./queue/schedule-notifications";
@@ -22,6 +23,7 @@ export default {
   async email(message, env, _ctx) {
     await handleEmail(message, env);
   },
+  async scheduled(controller, env) { await maintainSecurityEvents(env, controller.scheduledTime); await env.DATABASE.prepare("DELETE FROM account_flow WHERE expiresAt<=?").bind(controller.scheduledTime).run(); },
   async queue(batch, env, _ctx) {
     if (batch.queue === "schedule-notifications") {
       await processScheduleNotificationBatch(batch, env);

@@ -1395,6 +1395,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/email-proofs/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST auth /email-proofs/confirm */
+        post: operations["post_api_v1_auth_email_proofs_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email-proofs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST auth /email-proofs/preview */
+        post: operations["post_api_v1_auth_email_proofs_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/error": {
         parameters: {
             query?: never;
@@ -1409,6 +1443,40 @@ export interface paths {
         get: operations["get_api_v1_auth_error"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/flows/{flowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET auth /flows/{flowId} */
+        get: operations["get_api_v1_auth_flows_flowId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/flows/{flowId}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST auth /flows/{flowId}/resend */
+        post: operations["post_api_v1_auth_flows_flowId_resend"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2033,10 +2101,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /passkey/delete-passkey
-         * @description Delete a specific passkey
-         */
+        /** POST auth /passkey/delete-passkey */
         post: operations["post_api_v1_auth_passkey_delete_passkey"];
         delete?: never;
         options?: never;
@@ -2113,10 +2178,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /passkey/update-passkey
-         * @description Update a specific passkey's name
-         */
+        /** POST auth /passkey/update-passkey */
         post: operations["post_api_v1_auth_passkey_update_passkey"];
         delete?: never;
         options?: never;
@@ -2153,10 +2215,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /passkey/verify-registration
-         * @description Verify registration of a new passkey
-         */
+        /** POST auth /passkey/verify-registration */
         post: operations["post_api_v1_auth_passkey_verify_registration"];
         delete?: never;
         options?: never;
@@ -2358,6 +2417,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/security/email-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST auth /security/email-changes */
+        post: operations["post_api_v1_auth_security_email_changes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/email-changes/{flowId}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** POST auth /security/email-changes/{flowId}/commit */
+        post: operations["post_api_v1_auth_security_email_changes_flowId_commit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET auth /security/events */
+        get: operations["get_api_v1_auth_security_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** GET auth /security/overview */
+        get: operations["get_api_v1_auth_security_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/security/passkey/change-password": {
         parameters: {
             query?: never;
@@ -2455,6 +2582,23 @@ export interface paths {
         /** POST auth /security/passkey/two-factor/generate-backup-codes */
         post: operations["post_api_v1_auth_security_passkey_two_factor_generate_backup_codes"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** DELETE auth /security/password */
+        delete: operations["delete_api_v1_auth_security_password"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2586,10 +2730,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /two-factor/disable
-         * @description Use this endpoint to disable two factor authentication.
-         */
+        /** POST auth /two-factor/disable */
         post: operations["post_api_v1_auth_two_factor_disable"];
         delete?: never;
         options?: never;
@@ -2606,10 +2747,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /two-factor/enable
-         * @description Enable two factor authentication. Pass method 'totp' (default) to set up an authenticator app (returns TOTP URI and backup codes), or 'otp' to enable email/SMS-based codes immediately.
-         */
+        /** POST auth /two-factor/enable */
         post: operations["post_api_v1_auth_two_factor_enable"];
         delete?: never;
         options?: never;
@@ -2626,10 +2764,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /two-factor/generate-backup-codes
-         * @description Generate new backup codes for two-factor authentication
-         */
+        /** POST auth /two-factor/generate-backup-codes */
         post: operations["post_api_v1_auth_two_factor_generate_backup_codes"];
         delete?: never;
         options?: never;
@@ -2666,10 +2801,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /two-factor/verify-backup-code
-         * @description Verify a backup code for two-factor authentication
-         */
+        /** POST auth /two-factor/verify-backup-code */
         post: operations["post_api_v1_auth_two_factor_verify_backup_code"];
         delete?: never;
         options?: never;
@@ -10346,6 +10478,175 @@ export interface operations {
             };
         };
     };
+    post_api_v1_auth_email_proofs_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                } | {
+                    flowId: string;
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_email_proofs_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     get_api_v1_auth_error: {
         parameters: {
             query?: never;
@@ -10362,6 +10663,164 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_api_v1_auth_flows_flowId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_flows_flowId_resend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
             };
         };
     };
@@ -13758,24 +14217,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The ID of the passkey to delete. Eg: "some-passkey-id" */
                     id: string;
+                    confirm?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Passkey deleted successfully */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description Indicates whether the deletion was successful */
-                        status: boolean;
-                    };
-                };
-            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -14180,25 +14627,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The ID of the passkey which will be updated. Eg: "passkey-id" */
                     id: string;
-                    /** @description The new name which the passkey will be updated to. Eg: "my-new-passkey-name" */
                     name: string;
                 };
             };
         };
         responses: {
-            /** @description Passkey updated successfully */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        passkey: components["schemas"]["AuthPasskey"];
-                    };
-                };
-            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -14374,33 +14808,24 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    response: unknown;
-                    /** @description Name of the passkey */
+                    response: string;
                     name?: string;
-                    /** @description Create a session after registering the passkey */
-                    createSession?: boolean;
+                    /** @enum {unknown} */
+                    createSession?: false;
                 };
             };
         };
         responses: {
-            /** @description Success */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AuthPasskey"] & {
-                        session?: components["schemas"]["AuthSession"];
-                        user?: components["schemas"]["AuthUser"];
-                    };
-                };
-            };
-            /** @description Bad request */
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
             };
             /** @description Unauthorized. Due to missing or invalid authentication. */
             401: {
@@ -15267,7 +15692,7 @@ export interface operations {
                 "application/json": {
                     password: string;
                     /** @enum {string} */
-                    purpose: "password" | "email" | "mfa" | "admin";
+                    purpose: "password" | "email" | "mfa" | "sudo" | "admin";
                 };
             };
         };
@@ -15426,6 +15851,324 @@ export interface operations {
             };
         };
     };
+    post_api_v1_auth_security_email_changes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    newEmail: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_security_email_changes_flowId_commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    get_api_v1_auth_security_events: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    get_api_v1_auth_security_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     post_api_v1_auth_security_passkey_change_password: {
         parameters: {
             query?: never;
@@ -15437,6 +16180,8 @@ export interface operations {
             content: {
                 "application/json": {
                     newPassword: string;
+                    currentPassword?: string;
+                    revokeOtherSessions?: boolean;
                 };
             };
         };
@@ -15604,7 +16349,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    purpose: "password" | "email" | "mfa" | "admin";
+                    purpose: "password" | "email" | "mfa" | "sudo" | "admin";
                 };
             };
         };
@@ -15686,7 +16431,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    confirm?: boolean;
+                    password?: string;
+                };
             };
         };
         responses: {
@@ -15767,7 +16515,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    /** @enum {unknown} */
+                    method?: "totp";
+                    password?: string;
+                };
             };
         };
         responses: {
@@ -15848,9 +16600,88 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    password?: string;
+                };
             };
         };
+        responses: {
+            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unauthorized. Due to missing or invalid authentication. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message: string;
+                    };
+                };
+            };
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Not Found. The requested resource was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Internal Server Error. This is a problem with the server that you cannot fix. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    delete_api_v1_auth_security_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
@@ -15923,7 +16754,7 @@ export interface operations {
     get_api_v1_auth_security_status: {
         parameters: {
             query?: {
-                purpose?: "password" | "email" | "mfa" | "admin";
+                purpose?: "password" | "email" | "mfa" | "sudo" | "admin";
             };
             header?: never;
             path?: never;
@@ -16675,23 +17506,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description User password */
-                    password: string;
+                    confirm?: boolean;
+                    password?: string;
                 };
             };
         };
         responses: {
-            /** @description Successful response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        status?: boolean;
-                    };
-                };
-            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -16770,35 +17590,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description User password */
-                    password: string;
-                    /** @enum {string} */
-                    method?: "otp" | "totp";
-                    /** @description Custom issuer for the TOTP URI */
-                    issuer?: string;
+                    /** @enum {unknown} */
+                    method?: "totp";
+                    password?: string;
                 };
             };
         };
         responses: {
-            /** @description Successful response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                         * @description The 2FA method that was enabled.
-                         * @enum {string}
-                         */
-                        method: "otp" | "totp";
-                        /** @description TOTP URI for authenticator app setup. Only present when method is 'totp'. */
-                        totpURI?: string;
-                        /** @description Recovery backup codes. Only present when method is 'totp'. */
-                        backupCodes?: string[];
-                    };
-                };
-            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -16877,29 +17675,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The users password. */
-                    password: string;
+                    password?: string;
                 };
             };
         };
         responses: {
-            /** @description Backup codes generated successfully */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /**
-                         * @description Indicates if the backup codes were generated successfully
-                         * @enum {boolean}
-                         */
-                        status: true;
-                        /** @description Array of generated backup codes in plain text */
-                        backupCodes: string[];
-                    };
-                };
-            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -17073,74 +17853,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description A backup code to verify. Eg: "123456" */
                     code: string;
-                    /** @description If true, the session cookie will not be set. */
                     disableSession?: boolean;
-                    /** @description If true, the device will be trusted for 30 days. It'll be refreshed on every sign in request within this time. Eg: true */
                     trustDevice?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Backup code verified successfully */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @description The authenticated user object with two-factor details */
-                        user: {
-                            /** @description Unique identifier of the user */
-                            id: string;
-                            /**
-                             * Format: email
-                             * @description User's email address
-                             */
-                            email?: string | null;
-                            /** @description Whether the email is verified */
-                            emailVerified?: boolean | null;
-                            /** @description User's name */
-                            name?: string | null;
-                            /**
-                             * Format: uri
-                             * @description User's profile image URL
-                             */
-                            image?: string | null;
-                            /** @description Whether two-factor authentication is enabled for the user */
-                            twoFactorEnabled: boolean;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the user was created
-                             */
-                            createdAt: string;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the user was last updated
-                             */
-                            updatedAt: string;
-                        };
-                        /** @description The current session object, included unless disableSession is true */
-                        session: {
-                            /** @description Session token */
-                            token: string;
-                            /** @description ID of the user associated with the session */
-                            userId: string;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the session was created
-                             */
-                            createdAt: string;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the session expires
-                             */
-                            expiresAt: string;
-                        };
-                    };
-                };
-            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {

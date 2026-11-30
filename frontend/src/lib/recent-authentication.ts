@@ -1,4 +1,4 @@
-export type SecurityPurpose = "password" | "email" | "mfa" | "admin";
+export type SecurityPurpose = "password" | "email" | "mfa" | "sudo" | "admin";
 export type AuthenticationRequest = { purpose: SecurityPurpose; challenge?: string; error?: string; resolve: (verified: boolean) => void };
 export async function requestAuthentication(purpose: SecurityPurpose, password?: string): Promise<boolean> {
   try {

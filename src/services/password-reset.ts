@@ -1,3 +1,5 @@
+import { securityEvent } from "./security-events";
+import type { Env } from "../types";
 import type { BetterAuthPlugin, GenericEndpointContext, User } from "better-auth";
 import { APIError, createAuthEndpoint, originCheck } from "better-auth/api";
 import { createCookieGetter } from "better-auth/cookies";
@@ -133,7 +135,8 @@ export async function issuePasswordReset(db: D1Database, ctx: GenericEndpointCon
   return 0;
 }
 
-export function passwordReset(db: D1Database, request: Request, revokeDeviceGrants: (userId: string, context: object) => Promise<void>): BetterAuthPlugin {
+export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (userId: string, context: object) => Promise<void>): BetterAuthPlugin {
+  const db = env.DATABASE;
   return {
     id: "password-reset",
     endpoints: {
@@ -245,7 +248,9 @@ export function passwordReset(db: D1Database, request: Request, revokeDeviceGran
         // only advances while this exact link and this browser's authorization
         // are still live, so a concurrent or replayed submission finds nothing
         // to update and the whole batch is rejected.
+        const event = securityEvent(env, { userId, email: user.email, type: "password_reset" });
         const statements = [
+          event.statement,
           db.prepare(`UPDATE auth_reset_revision SET revision = CASE WHEN revision = ?
             AND EXISTS (SELECT 1 FROM user WHERE id = ? AND emailVerified = 1)
             AND EXISTS (SELECT 1 FROM account WHERE userId = ? AND providerId = 'credential' AND password IS NOT NULL)
@@ -269,6 +274,7 @@ export function passwordReset(db: D1Database, request: Request, revokeDeviceGran
           }
           throw error;
         }
+        await event.notify();
         const expired = resetCookie(ctx, 0);
         await ctx.setSignedCookie(expired.name, "", ctx.context.secret, expired.attributes);
         return ctx.json({ status: true });

@@ -151,8 +151,8 @@ test('manual recovery invalidates actual old factors and interactive credentials
   expect((await oldPassword).status).toBe(401);
   await expect(browser).toHaveURL(/login/);
 
-  await app.open('/login');
   const account = credentials.user('recovered');
+  await screen.getByRole('button', '更换邮箱', { exact: true }).click();
   await selectEmail(screen, account.username);
   await browser.locator('#password').fill(account.password);
   await screen.getByRole('button', '登录', { exact: true }).click();

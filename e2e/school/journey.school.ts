@@ -1,3 +1,4 @@
+import { selectEmail } from "../auth-fixture";
 import { test, beforeEach, afterEach, surfaceOf } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 import type { TestFixtures } from 'e2e';
@@ -45,7 +46,7 @@ async function eventually<T>(read:()=>Promise<T>, matches:(value:T)=>boolean, ti
 async function login({app,screen,browser}:Journey,email:string) {
   await control('/prepare',{email});
   await app.open('/login');
-  await screen.getByLabel('邮箱', {exact:true}).fill(email);
+  await selectEmail(screen, email);
   await browser.locator('#password').fill(credentials.user('journey').password);
   await screen.getByRole('button', '登录', {exact:true}).click();
   await expect(browser).toHaveURL(/settings/);
@@ -75,7 +76,7 @@ test('school binding persists and returns an allowed business directory through 
   if(process.env.AUTH_SCHOOL_BREAK_ASSERTION==='1') {
     await expect(screen.getByRole('heading','欢迎回来',{exact:true})).toHaveText('故意错误的学校绑定入口',{timeout:1000});
   }
-  await screen.getByLabel('邮箱', {exact:true}).fill(credentials.user('journey').username);
+  await selectEmail(screen, credentials.user('journey').username);
   await browser.locator('#password').fill(credentials.user('journey').password);
   await screen.getByRole('button', '登录', {exact:true}).click();
   await expect(browser).toHaveURL(/settings/);

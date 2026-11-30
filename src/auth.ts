@@ -1,8 +1,13 @@
+import { emailChange } from "./services/email-change";
+import { accountFlows } from "./services/account-flows";
+import { accountFactors, finishTotpEnrollment } from "./services/account-factors";
+import { accountPassword } from "./services/account-password";
+import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-codes";
+import { securityActivity } from "./services/security-events";
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
 import { administratorRoles, adminFactorRemovalGuard } from "./services/admin-roles";
 import { authDatabase } from "./services/auth-reset-revision";
-import { passkeyAccountOperations } from "./services/passkey-account-operations";
 import {
   bindPasskeyLogin,
   enforcePasskeyRegistration,
@@ -209,19 +214,14 @@ export function createAuth(env: Env, request: Request) {
             if (passkeyChallenge) return passkeyChallenge;
             await finishPasswordLogin(env.DATABASE, ctx);
             if (["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) && ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
-              await recordAuthenticationProof(ctx.context, ctx.context.newSession, "mfa", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
+              await recordAuthenticationProof(ctx.context, ctx.context.newSession, "strong", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
             }
-            if (["/change-password", "/security/passkey/change-password"].includes(ctx.path) && !(ctx.context.returned instanceof APIError) && ctx.context.session) {
-              const current = ctx.context.session.session;
-              await revokeDeviceGrants(current.userId, ctx.context);
-              const sessions = await ctx.context.internalAdapter.listSessions(current.userId);
-              await ctx.context.internalAdapter.deleteSessions(sessions.filter(session => session.id !== current.id).map(session => session.token));
-              await clearDeviceTrust(ctx.context.adapter, current.userId);
-              // An active password change retires every pending email reset link.
-              await ctx.context.adapter.deleteMany({
-                model: "verification",
-                where: [{ field: "value", value: current.userId }, { field: "identifier", operator: "starts_with", value: "reset-password:" }],
-              });
+            if (!(ctx.context.returned instanceof APIError)) {
+              const backupCodes = await loginRecoveryCodes(env, ctx);
+              if (backupCodes) {
+                ctx.setHeader("Cache-Control", "no-store");
+                return ctx.json({ ...(ctx.context.returned as object), backupCodes });
+              }
             }
             if (["/revoke-sessions", "/revoke-other-sessions"].includes(ctx.path) &&
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
@@ -260,9 +260,14 @@ export function createAuth(env: Env, request: Request) {
             });
           }),
           before: createAuthMiddleware(async (ctx) => {
+            if (["/change-email","/email-otp/request-email-change","/email-otp/change-email"].includes(ctx.path)) {
+              throw new APIError("BAD_REQUEST",{code:"EMAIL_CHANGE_FLOW_REQUIRED",message:"请在账号安全设置中发起邮箱换绑"});
+            }
             await startPasswordAttempt(env, ctx);
             await enforceFirstPartyConsent(ctx);
             await enforceAuthenticationStrength(ctx);
+            if (ctx.path === "/two-factor/verify-totp" && ctx.body?.enrollmentId) return finishTotpEnrollment(env, request, revokeDeviceGrants, ctx);
+            if (ctx.path === "/two-factor/get-totp-uri") throw new APIError("FORBIDDEN", {message:"请重新配置身份验证器"});
             await enforcePasskeyRegistration(ctx);
             if (ctx.path === "/passkey/generate-register-options") return { context: { query: ctx.query } };
             if (ctx.path === "/two-factor/enable" && ctx.body?.method === "otp") {
@@ -360,13 +365,13 @@ export function createAuth(env: Env, request: Request) {
             request,
             revokeDeviceGrants,
           ),
-          administratorRecovery(env.DATABASE, request, revokeDeviceGrants),
+          administratorRecovery(env, request, revokeDeviceGrants),
           verifiedPasskey(env.BETTER_AUTH_URL),
           passkeyLogin(),
           passkeyStepUp(env.BETTER_AUTH_URL),
-          passkeyAccountOperations(),
-          passwordReset(env.DATABASE, request, revokeDeviceGrants),
-          authenticationStrength((headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
+          securityActivity(env),
+          passwordReset(env, request, revokeDeviceGrants),
+          authenticationStrength(env, (headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
           admin({
             ac,
             roles,
@@ -462,6 +467,11 @@ export function createAuth(env: Env, request: Request) {
               storeBackupCodes: "encrypted",
             },
           }),
+          emailChange(env,request,revokeDeviceGrants),
+          accountFlows(env),
+          accountFactors(env, request, revokeDeviceGrants),
+          accountPassword(env, request, revokeDeviceGrants),
+          recoveryCodes(env),
           // customSession 必须放在 plugins 数组最后:它内部调用 getSession()
           // 拿到已组装好的 {user, session}(含 admin 的 role),再追加 caps。
           // 返回值会"完全替换" get-session 响应体,故必须显式回传 user+session。

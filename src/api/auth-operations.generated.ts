@@ -117,8 +117,24 @@ export const AUTH_OPERATIONS = [
     "path": "/email-otp/verify-email"
   },
   {
+    "method": "POST",
+    "path": "/email-proofs/confirm"
+  },
+  {
+    "method": "POST",
+    "path": "/email-proofs/preview"
+  },
+  {
     "method": "GET",
     "path": "/error"
+  },
+  {
+    "method": "GET",
+    "path": "/flows/:flowId"
+  },
+  {
+    "method": "POST",
+    "path": "/flows/:flowId/resend"
   },
   {
     "method": "POST",
@@ -322,6 +338,22 @@ export const AUTH_OPERATIONS = [
   },
   {
     "method": "POST",
+    "path": "/security/email-changes"
+  },
+  {
+    "method": "POST",
+    "path": "/security/email-changes/:flowId/commit"
+  },
+  {
+    "method": "GET",
+    "path": "/security/events"
+  },
+  {
+    "method": "GET",
+    "path": "/security/overview"
+  },
+  {
+    "method": "POST",
     "path": "/security/passkey/change-password"
   },
   {
@@ -343,6 +375,10 @@ export const AUTH_OPERATIONS = [
   {
     "method": "POST",
     "path": "/security/passkey/two-factor/generate-backup-codes"
+  },
+  {
+    "method": "DELETE",
+    "path": "/security/password"
   },
   {
     "method": "GET",
