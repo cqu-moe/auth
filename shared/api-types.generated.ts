@@ -16193,7 +16193,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
+            /** @description Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. A correct password that requires an email reset returns PASSWORD_RESET_REQUIRED. */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16219,14 +16219,17 @@ export interface operations {
                     };
                 };
             };
-            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
+            /** @description Password submission limit reached. Wait before submitting another password. */
             429: {
                 headers: {
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        code?: string;
                         message?: string;
+                        retryAfter?: number;
                     };
                 };
             };
@@ -16241,15 +16244,15 @@ export interface operations {
                     };
                 };
             };
-            /** @description Turnstile verification is unavailable */
+            /** @description Turnstile or password safety check unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @constant */
-                        code: "TURNSTILE_UNAVAILABLE";
+                        /** @enum {unknown} */
+                        code: "TURNSTILE_UNAVAILABLE" | "PASSWORD_CHECK_UNAVAILABLE";
                         message: string;
                     };
                 };

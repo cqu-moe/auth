@@ -537,3 +537,128 @@ describe("password reset link lifecycle", () => {
     }
   });
 });
+
+describe("password login policy", () => {
+  async function accountForLogin() {
+    const api = await createApiFixture();
+    const headers = await api.signIn("user");
+    const { user } = await (await api.request("/api/v1/auth/get-session", { headers })).json<{ user: { id: string; email: string } }>();
+    const post = (path: string, body: unknown, browser = jsonHeaders()) => workerRequest("/api/v1/auth" + path, {
+      method: "POST", headers: browser, body: JSON.stringify(body),
+    });
+    let attempt = 0;
+    const login = (password = OLD_PASSWORD) => post("/sign-in/email", { email: user.email, password }, jsonHeaders({ "cf-connecting-ip": `192.0.2.${++attempt}` }));
+    const lastClean = () => env.DATABASE.prepare("SELECT passwordCleanAt FROM account WHERE userId = ?").bind(user.id).first<number>("passwordCleanAt");
+    return { headers, user, post, login, lastClean };
+  }
+
+  it("keeps the seven-day deadline during an outage and drops grace after a password write", async () => {
+    const { user, login, lastClean } = await accountForLogin();
+    const external = stubExternalServices();
+    try {
+      const start = Date.now();
+      const now = vi.spyOn(Date, "now").mockReturnValue(start);
+      expect((await login()).status).toBe(200);
+      expect(await lastClean()).toBe(start);
+      external.hibp.unavailable = true;
+      now.mockReturnValue(start + 7 * 86400_000 - 1);
+      expect((await login()).status).toBe(200);
+      expect(await lastClean()).toBe(start);
+      now.mockReturnValue(start + 7 * 86400_000);
+      expect((await login()).status).toBe(503);
+      const { hashPassword } = await import("better-auth/crypto");
+      await env.DATABASE.prepare("UPDATE account SET password = ? WHERE userId = ?").bind(await hashPassword(NEW_PASSWORD), user.id).run();
+      expect(await lastClean()).toBeNull();
+      expect((await login(NEW_PASSWORD)).status).toBe(503);
+    } finally { vi.restoreAllMocks(); external.restore(); }
+  });
+
+  it("only grants grace after all password login factors succeed", async () => {
+    const { headers, user, post, login, lastClean } = await accountForLogin();
+    headers.set("origin", ORIGIN);
+    headers.set("content-type", "application/json");
+    const external = stubExternalServices();
+    try {
+      expect((await post("/security/challenge", { purpose: "mfa", password: OLD_PASSWORD }, headers)).status).toBe(200);
+      const enrollment = await post("/two-factor/enable", { password: OLD_PASSWORD }, headers);
+      const { totpURI } = await enrollment.json<{ totpURI: string }>();
+      const { base32 } = await import("@better-auth/utils/base32");
+      const otp = createOTP(new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!)));
+      expect((await post("/two-factor/verify-totp", { code: await otp.totp() }, headers)).status).toBe(200);
+      await env.DATABASE.prepare("UPDATE account SET passwordCleanAt = NULL WHERE userId = ?").bind(user.id).run();
+      const first = await login();
+      expect(await first.clone().json()).toMatchObject({ twoFactorRedirect: true });
+      expect(await lastClean()).toBeNull();
+      external.hibp.unavailable = true;
+      expect((await login()).status).toBe(503);
+      const pending = jsonHeaders();
+      absorbCookies(pending, first);
+      const complete = await post("/two-factor/verify-totp", { code: await otp.totp() }, pending);
+      expect(complete.status, await complete.clone().text()).toBe(200);
+      const confirmed = await lastClean();
+      expect(confirmed).toBeGreaterThan(0);
+      const grace = await login();
+      expect(await grace.clone().json()).toMatchObject({ twoFactorRedirect: true });
+      const graceBrowser = jsonHeaders();
+      absorbCookies(graceBrowser, grace);
+      expect((await post("/two-factor/verify-totp", { code: await otp.totp() }, graceBrowser)).status).toBe(200);
+      expect(await lastClean()).toBe(confirmed);
+    } finally { external.restore(); }
+  });
+
+  it("applies the account quota before password verification and preserves an existing session", async () => {
+    const { headers, login } = await accountForLogin();
+    const external = stubExternalServices();
+    try {
+      // The fixture signed in once. Every submission consumes one of the five slots.
+      for (let i = 0; i < 4; i++) expect((await login("incorrect-password")).status).toBe(401);
+      const denied = await login();
+      expect(denied.status).toBe(429);
+      expect(await denied.json()).toMatchObject({ code: "PASSWORD_RATE_LIMITED" });
+      expect(denied.headers.get("retry-after")).toBe("60");
+      expect(external.hibp.calls).toEqual([]);
+      expect(await (await workerRequest("/api/v1/auth/get-session", { headers })).json()).toHaveProperty("user.id");
+    } finally { external.restore(); }
+  });
+
+  it("requires email reset for the correct legacy short password", async () => {
+    const { user, login } = await accountForLogin();
+    const { hashPassword } = await import("better-auth/crypto");
+    await env.DATABASE.prepare("UPDATE account SET password = ? WHERE userId = ?").bind(await hashPassword("old-short"), user.id).run();
+    const external = stubExternalServices();
+    try {
+      const result = await login("old-short");
+      expect(result.status).toBe(403);
+      expect(await result.json()).toMatchObject({ code: "PASSWORD_RESET_REQUIRED", message: expect.stringContaining("15") });
+      expect(external.mails).toHaveLength(1);
+      expect(external.hibp.calls).toEqual([]);
+    } finally { external.restore(); }
+  });
+
+  it("starts email recovery on a correct exposed password, without creating a session", async () => {
+    const api = await createApiFixture();
+    const headers = await api.signIn("user");
+    const { user } = await (await api.request("/api/v1/auth/get-session", { headers })).json<{ user: { id: string; email: string } }>();
+    const { hashPassword } = await import("better-auth/crypto");
+    await env.DATABASE.prepare("UPDATE account SET password = ? WHERE userId = ?")
+      .bind(await hashPassword(COMPROMISED_PASSWORD), user.id).run();
+    const external = stubExternalServices();
+    const login = (password: string) => workerRequest("/api/v1/auth/sign-in/email", {
+      method: "POST", headers: jsonHeaders(), body: JSON.stringify({ email: user.email, password }),
+    });
+    try {
+      expect((await login("incorrect-password")).status).toBe(401);
+      expect(external.hibp.calls).toEqual([]);
+      const denied = await login(COMPROMISED_PASSWORD);
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({ code: "PASSWORD_RESET_REQUIRED" });
+      expect(denied.headers.get("set-cookie")).toBeNull();
+      expect(external.hibp.calls).toEqual([COMPROMISED_PREFIX]);
+      expect(external.mails).toHaveLength(1);
+      expect(resetUrlFrom(external.mails[0]).origin).toBe(ORIGIN);
+      external.hibp.unavailable = true;
+      expect((await login(COMPROMISED_PASSWORD)).status).toBe(403);
+      expect(external.mails).toHaveLength(1);
+    } finally { external.restore(); }
+  });
+});

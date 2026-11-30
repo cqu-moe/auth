@@ -1,3 +1,4 @@
+import * as passwordReset from "./services/password-reset";
 import { createTestAuth } from "./test-utils/auth";
 import { provePassword } from "./test-utils/auth-strength";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -15,7 +16,10 @@ vi.mock("resend", () => ({
   },
 }));
 
-function authForTest() { return createTestAuth(); }
+function authForTest() {
+  vi.spyOn(passwordReset, "passwordIsCompromised").mockResolvedValue(false);
+  return createTestAuth();
+}
 
 function cookieFromHeaders(headers: Headers): string {
   const setCookies = headers.getSetCookie?.() ??
@@ -42,7 +46,7 @@ async function signUp(auth: ReturnType<typeof createAuth>, unverified = false) {
   const signup = await auth.api.signUpEmail({
     body: {
       email: "user@example.com",
-      password: "password123",
+      password: "local-test-password",
       name: "Test User",
     },
     returnHeaders: true,
@@ -50,7 +54,7 @@ async function signUp(auth: ReturnType<typeof createAuth>, unverified = false) {
   expect(cookieFromHeaders(signup.headers)).toBe("");
   if (unverified) return new Headers();
   await auth.api.verifyEmailOTP({ body: { email: "user@example.com", otp: otpFromEmail() } });
-  const login = await auth.api.signInEmail({ body: { email: "user@example.com", password: "password123" }, returnHeaders: true });
+  const login = await auth.api.signInEmail({ body: { email: "user@example.com", password: "local-test-password" }, returnHeaders: true });
   return new Headers({ cookie: cookieFromHeaders(login.headers) });
 }
 
@@ -231,7 +235,7 @@ describe("native two-factor authentication", () => {
     });
     expect(checkedCurrent.status).toBe(200);
 
-    await provePassword(auth, headers, "password123", "email");
+    await provePassword(auth, headers, "local-test-password", "email");
     const sentNew = await post(auth, "/email-otp/request-email-change", headers, {
       newEmail: "new@example.com",
       otp: currentOtp,
@@ -272,10 +276,10 @@ describe("native two-factor authentication", () => {
     await runMigrations();
     const headers = await signUp(auth);
 
-    await provePassword(auth, headers, "password123", "mfa");
+    await provePassword(auth, headers, "local-test-password", "mfa");
     const enabled = await auth.api.enableTwoFactor({
       headers,
-      body: { password: "password123" },
+      body: { password: "local-test-password" },
     });
     const secret = new URL(enabled.totpURI).searchParams.get("secret");
     expect(secret).toBeTruthy();
@@ -289,7 +293,7 @@ describe("native two-factor authentication", () => {
 
     await auth.api.signOut({ headers });
     const signIn = await auth.api.signInEmail({
-      body: { email: "user@example.com", password: "password123" },
+      body: { email: "user@example.com", password: "local-test-password" },
       returnHeaders: true,
     });
     expect(signIn.response.twoFactorRedirect).toBe(true);
@@ -306,7 +310,7 @@ describe("native two-factor authentication", () => {
 
     await auth.api.signOut({ headers: sessionHeaders });
     const backupSignIn = await auth.api.signInEmail({
-      body: { email: "user@example.com", password: "password123" },
+      body: { email: "user@example.com", password: "local-test-password" },
       returnHeaders: true,
     });
     const backupHeaders = new Headers({ cookie: cookieFromHeaders(backupSignIn.headers) });
@@ -315,7 +319,7 @@ describe("native two-factor authentication", () => {
     });
     expect(firstUse.status).toBe(200);
     const retrySignIn = await auth.api.signInEmail({
-      body: { email: "user@example.com", password: "password123" },
+      body: { email: "user@example.com", password: "local-test-password" },
       returnHeaders: true,
     });
     expect(retrySignIn.response.twoFactorRedirect).toBe(true);

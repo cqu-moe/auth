@@ -21339,7 +21339,7 @@
                 }
               }
             },
-            "description": "Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid."
+            "description": "Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. A correct password that requires an email reset returns PASSWORD_RESET_REQUIRED."
           },
           "404": {
             "content": {
@@ -21357,19 +21357,33 @@
             "description": "Not Found. The requested resource was not found."
           },
           "429": {
+            "description": "Password submission limit reached. Wait before submitting another password.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "code": {
+                      "type": "string"
+                    },
                     "message": {
                       "type": "string"
+                    },
+                    "retryAfter": {
+                      "type": "integer"
                     }
                   }
                 }
               }
-            },
-            "description": "Too Many Requests. You have exceeded the rate limit. Try again later."
+            }
           },
           "500": {
             "content": {
@@ -21387,7 +21401,7 @@
             "description": "Internal Server Error. This is a problem with the server that you cannot fix."
           },
           "503": {
-            "description": "Turnstile verification is unavailable",
+            "description": "Turnstile or password safety check unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -21398,7 +21412,10 @@
                   ],
                   "properties": {
                     "code": {
-                      "const": "TURNSTILE_UNAVAILABLE"
+                      "enum": [
+                        "TURNSTILE_UNAVAILABLE",
+                        "PASSWORD_CHECK_UNAVAILABLE"
+                      ]
                     },
                     "message": {
                       "type": "string"

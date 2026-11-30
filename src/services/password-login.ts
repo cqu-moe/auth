@@ -1,0 +1,109 @@
+import { defineRequestState } from "@better-auth/core/context";
+import type { GenericEndpointContext } from "better-auth";
+import { APIError } from "better-auth/api";
+import type { Env } from "../types";
+import { issuePasswordReset, passwordIsCompromised } from "./password-reset";
+
+const gracePeriod = 7 * 24 * 60 * 60 * 1000;
+type Credential = { id: string; userId: string; passwordVersion: number; passwordExposed: number; passwordCleanAt: number | null };
+type Proof = Pick<Credential, "id" | "userId" | "passwordVersion"> & { checkedAt: number | null };
+const loginCredential = defineRequestState<Credential | null>(() => null);
+const loginProof = defineRequestState<Proof | null>(() => null);
+const secondSteps = new Set(["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"]);
+
+function changed() {
+  return new APIError("CONFLICT", { code: "AUTH_STATE_CHANGED", message: "密码状态已变化，请重新登录" });
+}
+
+export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext) {
+  if (ctx.path === "/sign-in/email" && typeof ctx.body?.email === "string") {
+    const email = ctx.body.email.trim().toLowerCase();
+    const credential = await env.DATABASE.prepare(`SELECT a.id, a.userId, a.passwordVersion, a.passwordExposed, a.passwordCleanAt
+      FROM account a JOIN user u ON u.id = a.userId WHERE u.email = ? AND a.providerId = 'credential' AND a.password IS NOT NULL`)
+      .bind(email).first<Credential>();
+    const result = await env.PASSWORD_ATTEMPTS.limit({ key: "login:" + (credential?.userId ?? email) });
+    if (!result.success) {
+      throw new APIError("TOO_MANY_REQUESTS", { code: "PASSWORD_RATE_LIMITED", message: "密码提交次数过多，请在 60 秒后重试", retryAfter: 60 }, { "Retry-After": "60" });
+    }
+    await loginCredential.set(credential);
+  } else if (secondSteps.has(ctx.path)) {
+    const token = await ctx.getSignedCookie(ctx.context.createAuthCookie("two_factor").name, ctx.context.secret);
+    if (!token) return;
+    const row = await env.DATABASE.prepare("SELECT passwordLoginProof FROM verification WHERE identifier = ? AND julianday(expiresAt) > julianday('now')")
+      .bind(token).first<{ passwordLoginProof: string | null }>();
+    if (row?.passwordLoginProof) await loginProof.set(JSON.parse(row.passwordLoginProof) as Proof);
+  }
+}
+
+async function requireReset(db: D1Database, ctx: GenericEndpointContext, userId: string, reason: "short" | "exposed"): Promise<never> {
+  const user = await ctx.context.internalAdapter.findUserById(userId);
+  if (!user?.emailVerified) throw changed();
+  const wait = await issuePasswordReset(db, ctx, user);
+  throw new APIError("FORBIDDEN", { code: "PASSWORD_RESET_REQUIRED", message: reason === "short" ? "当前密码少于 15 个字符，请通过邮件重置密码" : "当前密码已出现在泄露库中，请通过邮件重置密码", retryAfter: wait || 60 });
+}
+
+/** Called after native password verification, immediately before a session can be created. */
+export async function checkLoginBeforeSession(db: D1Database, ctx: GenericEndpointContext, userId: string) {
+  if (ctx.path !== "/sign-in/email") {
+    if (secondSteps.has(ctx.path)) {
+      const proof = await loginProof.get();
+      if (proof) await validateProof(db, proof, userId);
+    }
+    return;
+  }
+  const credential = await loginCredential.get();
+  if (!credential || credential.userId !== userId) throw changed();
+  const password = ctx.body.password as string;
+  if (Array.from(password).length < 15) await requireReset(db, ctx, userId, "short");
+  let checkedAt: number | null = null;
+  let exposed = false;
+  try {
+    exposed = await passwordIsCompromised(password);
+    checkedAt = Date.now();
+  } catch (error) {
+    if (!(error instanceof APIError) || error.body?.code !== "PASSWORD_CHECK_UNAVAILABLE") throw error;
+    if (credential.passwordExposed) await requireReset(db, ctx, userId, "exposed");
+    if (!credential.passwordCleanAt || credential.passwordCleanAt <= Date.now() - gracePeriod) throw error;
+  }
+  if (exposed) {
+    const marked = await db.prepare("UPDATE account SET passwordCleanAt = NULL, passwordExposed = 1 WHERE id = ? AND passwordVersion = ?")
+      .bind(credential.id, credential.passwordVersion).run();
+    if (!marked.meta.changes) throw changed();
+    await requireReset(db, ctx, userId, "exposed");
+  }
+  if (credential.passwordExposed) await requireReset(db, ctx, userId, "exposed");
+  const proof = { id: credential.id, userId, passwordVersion: credential.passwordVersion, checkedAt };
+  await validateProof(db, proof, userId);
+  await loginProof.set(proof);
+}
+
+async function validateProof(db: D1Database, proof: Proof, userId: string) {
+  if (proof.userId !== userId) throw changed();
+  const row = await db.prepare("SELECT passwordCleanAt FROM account WHERE id = ? AND userId = ? AND passwordVersion = ? AND passwordExposed = 0")
+    .bind(proof.id, userId, proof.passwordVersion).first<{ passwordCleanAt: number | null }>();
+  if (!row) throw changed();
+  if (proof.checkedAt === null && (!row.passwordCleanAt || row.passwordCleanAt <= Date.now() - gracePeriod)) {
+    throw new APIError("SERVICE_UNAVAILABLE", { code: "PASSWORD_CHECK_UNAVAILABLE", message: "密码安全检测暂不可用，请稍后重试或使用 Passkey 登录" });
+  }
+}
+
+export async function passwordProofFields(path: string | undefined, identifier: string, value: string) {
+  if (path !== "/sign-in/email" || !identifier.startsWith("2fa-") || identifier.startsWith("2fa-attempts-")) return {};
+  const proof = await loginProof.get();
+  if (!proof || proof.userId !== value) throw changed();
+  return { passwordLoginProof: JSON.stringify(proof) };
+}
+
+export async function finishPasswordLogin(db: D1Database, ctx: GenericEndpointContext & { context: { returned?: unknown } }) {
+  const login = ctx.context.newSession;
+  if (!login || ctx.context.returned instanceof APIError || (ctx.path !== "/sign-in/email" && !secondSteps.has(ctx.path))) return;
+  const proof = await loginProof.get();
+  if (!proof || proof.checkedAt === null) return;
+  const saved = await db.prepare(`UPDATE account SET passwordCleanAt = max(coalesce(passwordCleanAt, 0), ?)
+    WHERE id = ? AND userId = ? AND passwordVersion = ? AND passwordExposed = 0`)
+    .bind(proof.checkedAt, proof.id, login.user.id, proof.passwordVersion).run();
+  if (!saved.meta.changes) {
+    await ctx.context.internalAdapter.deleteSession(login.session.token);
+    throw changed();
+  }
+}

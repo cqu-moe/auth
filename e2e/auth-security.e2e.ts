@@ -408,3 +408,59 @@ test('password change and whole-device logout invalidate restored interactive co
   await expect(browser).toHaveURL(/login/);
   expect(await sessionState(browser)).toEqual({ status: 200, email: null });
 });
+
+test('password login under a corpus outage still requires TOTP, then a confirmed breach opens email recovery', async ({ app, screen, browser }) => {
+  const fixture = { app, screen, browser };
+  const account = await createVerifiedAccount(fixture, 'mfa', 'mfaOtp');
+  await enrollTotp(fixture, account);
+  const corpus = async (mode: string) => {
+    const response = await fetch(`${process.env.AUTH_E2E_CONTROL}/password-corpus`, { method: 'POST', body: JSON.stringify({ mode }) });
+    expect(response.status).toBe(204);
+  };
+  await screen.getByRole('button', '退出登录', { exact: true }).click();
+  await corpus('offline');
+  await signIn(fixture, account);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
+  expect((await sessionState(browser)).email).toBeNull();
+  await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
+  await screen.getByRole('button', '完成验证').click();
+  await expect(browser).toHaveURL(/\/settings/);
+  await screen.getByRole('button', '退出登录', { exact: true }).click();
+  await corpus('exposed');
+  await app.open('/login');
+  await selectEmail(screen, account.username);
+  await browser.locator('#password').fill(account.password);
+  await screen.getByRole('button', '登录', { exact: true }).click();
+  await expect(browser).toHaveURL(/\/recover/);
+  await expect(screen.getByRole('heading', '邮件已发送', { exact: true })).toBeVisible();
+  expect((await sessionState(browser)).email).toBeNull();
+  await expect(screen.getByText('当前密码已出现在泄露库中，请通过邮件重置密码')).toBeVisible();
+  const mail = await fetch(`${process.env.AUTH_E2E_CONTROL}/mail?` + new URLSearchParams({ email: account.username }));
+  expect(Boolean((await mail.json() as { resetUrl: string | null }).resetUrl)).toBe(true);
+});
+
+test('a correct password submitted after the account quota shows a wait and keeps the other browser signed in', async ({ app, screen, browser }) => {
+  const account = await createVerifiedAccount({ app, screen, browser }, 'reset', 'resetOtp');
+  const current = surfaceOf(authWebEngine)!.context();
+  const context = await current.browser()!.newContext({ storageState: await current.storageState() });
+  await current.clearCookies();
+  const origin = process.env.AUTH_E2E_URL!;
+  try {
+    const path = '/api/v1/auth/sign-in/email';
+    for (let i = 0; i < 4; i++) {
+      const rejected = await context.request.post(new URL(path, origin).href, {
+        headers: { origin, 'cf-connecting-ip': `192.0.2.${i + 30}`, ...turnstileHeaders(path, origin) },
+        data: { email: account.username, password: 'synthetic-wrong-password' },
+      });
+      expect(rejected.status()).toBe(401);
+    }
+    await app.open('/login');
+    await selectEmail(screen, account.username);
+    await browser.locator('#password').fill(account.password);
+    await screen.getByRole('button', '登录', { exact: true }).click();
+    await expect(screen.getByText('密码提交次数过多，请在 60 秒后重试')).toBeVisible();
+    expect((await sessionState(browser)).email).toBeNull();
+    const previous = await context.request.get(new URL('/api/v1/auth/get-session', origin).href);
+    expect((await previous.json()).user.email).toBe(account.username);
+  } finally { await context.close(); }
+});

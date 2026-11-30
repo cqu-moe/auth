@@ -1,4 +1,4 @@
-import type { BetterAuthPlugin } from "better-auth";
+import type { BetterAuthPlugin, GenericEndpointContext, User } from "better-auth";
 import { APIError, createAuthEndpoint, originCheck } from "better-auth/api";
 import { createCookieGetter } from "better-auth/cookies";
 import { generateId } from "@better-auth/core/utils/id";
@@ -99,6 +99,40 @@ async function findAuthorization(ctx: CookieContext & { getSignedCookie(key: str
   return nonce;
 }
 
+/** Returns the remaining cooldown when a previous message is already available. */
+export async function issuePasswordReset(db: D1Database, ctx: GenericEndpointContext, user: User, redirectTo = "/recover") {
+  const send = ctx.context.options.emailAndPassword?.sendResetPassword;
+  if (!send) throw new APIError("BAD_REQUEST", { code: "RESET_PASSWORD_DISABLED", message: "无法发送密码重置邮件" });
+  const now = Date.now();
+  const token = generateId(24);
+  const created = new Date(now).toISOString();
+  const expires = new Date(now + PASSWORD_RESET_TOKEN_TTL_SECONDS * 1000).toISOString();
+  const earliest = new Date(now - PASSWORD_RESET_RESEND_SECONDS * 1000).toISOString();
+  // Select and reserve the per-account send slot in the same D1 statement.
+  const issued = await db.prepare(`INSERT INTO verification
+    (id, identifier, value, expiresAt, createdAt, updatedAt, authUserId)
+    SELECT ?, ?, u.id, ?, ?, ?, u.id FROM user u
+    WHERE u.id = ? AND u.email = ? AND u.emailVerified = 1
+      AND EXISTS (SELECT 1 FROM account WHERE userId = u.id AND providerId = 'credential' AND password IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM verification WHERE value = u.id
+        AND identifier LIKE 'reset-password:%' AND julianday(createdAt) > julianday(?))`)
+    .bind(crypto.randomUUID(), resetIdentifier(token), expires, created, created, user.id, user.email, earliest).run();
+  if (!issued.meta.changes) {
+    const latest = await db.prepare("SELECT max(createdAt) AS sent FROM verification WHERE value = ? AND identifier LIKE 'reset-password:%'")
+      .bind(user.id).first<{ sent: string | null }>();
+    if (!latest?.sent) return 0;
+    const remaining = Math.max(1, Math.ceil((Date.parse(latest.sent) - now) / 1000) + PASSWORD_RESET_RESEND_SECONDS);
+    return remaining;
+  }
+  const callbackURL = encodeURIComponent(redirectTo || "/recover");
+  const url = `${ctx.context.baseURL}/reset-password/${token}?callbackURL=${callbackURL}`;
+  await ctx.context.runInBackgroundOrAwait(send(
+    { user, url, token },
+    ctx.request,
+  ));
+  return 0;
+}
+
 export function passwordReset(db: D1Database, request: Request, revokeDeviceGrants: (userId: string, context: object) => Promise<void>): BetterAuthPlugin {
   return {
     id: "password-reset",
@@ -131,34 +165,11 @@ export function passwordReset(db: D1Database, request: Request, revokeDeviceGran
           return ctx.json({ status: true, message: "If this email exists in our system, check your email for the reset link" });
         }
         const { user } = found;
-        const now = Date.now();
-        const token = generateId(24);
-        const created = new Date(now).toISOString();
-        const expires = new Date(now + PASSWORD_RESET_TOKEN_TTL_SECONDS * 1000).toISOString();
-        const earliest = new Date(now - PASSWORD_RESET_RESEND_SECONDS * 1000).toISOString();
-        // Select and reserve the per-account send slot in the same D1 statement.
-        const issued = await db.prepare(`INSERT INTO verification
-          (id, identifier, value, expiresAt, createdAt, updatedAt, authUserId)
-          SELECT ?, ?, u.id, ?, ?, ?, u.id FROM user u
-          WHERE u.id = ? AND u.email = ? AND u.emailVerified = 1
-            AND EXISTS (SELECT 1 FROM account WHERE userId = u.id AND providerId = 'credential' AND password IS NOT NULL)
-            AND NOT EXISTS (SELECT 1 FROM verification WHERE value = u.id
-              AND identifier LIKE 'reset-password:%' AND julianday(createdAt) > julianday(?))`)
-          .bind(crypto.randomUUID(), resetIdentifier(token), expires, created, created, user.id, user.email, earliest).run();
-        if (!issued.meta.changes) {
-          const latest = await db.prepare("SELECT max(createdAt) AS sent FROM verification WHERE value = ? AND identifier LIKE 'reset-password:%'")
-            .bind(user.id).first<{ sent: string | null }>();
-          if (!latest?.sent) return ctx.json({ status: true, message: "If this email exists in our system, check your email for the reset link" });
-          const remaining = Math.max(1, Math.ceil((Date.parse(latest.sent) - now) / 1000) + PASSWORD_RESET_RESEND_SECONDS);
+        const remaining = await issuePasswordReset(db, ctx, user, redirectTo);
+        if (remaining > 0) {
           ctx.setHeader("Retry-After", String(remaining));
           throw new APIError("TOO_MANY_REQUESTS", { code: "PASSWORD_RESET_RATE_LIMITED", message: `请在 ${remaining} 秒后重试`, retryAfter: remaining });
         }
-        const callbackURL = encodeURIComponent(redirectTo || "/recover");
-        const url = `${ctx.context.baseURL}/reset-password/${token}?callbackURL=${callbackURL}`;
-        await ctx.context.runInBackgroundOrAwait(ctx.context.options.emailAndPassword.sendResetPassword(
-          { user, url, token },
-          ctx.request,
-        ));
         return ctx.json({ status: true, message: "If this email exists in our system, check your email for the reset link", retryAfter: PASSWORD_RESET_RESEND_SECONDS });
       }),
 

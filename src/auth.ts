@@ -12,6 +12,7 @@ import {
   verifiedPasskey,
 } from "./services/passkey";
 import { authenticationStrength, enforceAuthenticationStrength, recordAuthenticationProof } from "./services/auth-strength";
+import { checkLoginBeforeSession, finishPasswordLogin, passwordProofFields, startPasswordAttempt } from "./services/password-login";
 import { passwordReset } from "./services/password-reset";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
@@ -161,7 +162,7 @@ export function createAuth(env: Env, request: Request) {
             });
           },
         },
-        verification: { additionalFields: { authUserId: { type: "string", required: false, input: false } } },
+        verification: { additionalFields: { passwordLoginProof: { type: "string", required: false, input: false, returned: false }, authUserId: { type: "string", required: false, input: false } } },
         databaseHooks: {
           verification: {
             create: { before: async (verification, context) => {
@@ -169,10 +170,13 @@ export function createAuth(env: Env, request: Request) {
               const value = context?.path === "/passkey/generate-authenticate-options"
                 ? await bindPasskeyLogin(context, verification.value)
                 : verification.value;
-              return { data: { ...verification, value, ...(owner ? { authUserId: owner } : {}) } };
+              return { data: { ...verification, value, ...await passwordProofFields(context?.path, verification.identifier, value), ...(owner ? { authUserId: owner } : {}) } };
             } },
           },
           session: {
+            create: { before: async (session, context) => {
+              if (context) await checkLoginBeforeSession(env.DATABASE, context, session.userId);
+            } },
             delete: {
               before: async (session, context) => {
                 const adapter = context?.context.adapter ?? (await createAuth(env, request).$context).adapter;
@@ -203,6 +207,7 @@ export function createAuth(env: Env, request: Request) {
           after: createAuthMiddleware(async (ctx) => {
             const passkeyChallenge = await requirePasskeySecondFactor(ctx);
             if (passkeyChallenge) return passkeyChallenge;
+            await finishPasswordLogin(env.DATABASE, ctx);
             if (["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) && ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
               await recordAuthenticationProof(ctx.context, ctx.context.newSession, "mfa", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
             }
@@ -255,6 +260,7 @@ export function createAuth(env: Env, request: Request) {
             });
           }),
           before: createAuthMiddleware(async (ctx) => {
+            await startPasswordAttempt(env, ctx);
             await enforceFirstPartyConsent(ctx);
             await enforceAuthenticationStrength(ctx);
             await enforcePasskeyRegistration(ctx);

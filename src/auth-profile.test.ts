@@ -1,3 +1,4 @@
+import * as passwordReset from "./services/password-reset";
 import { createTestAuth } from "./test-utils/auth";
 import { provePassword } from "./test-utils/auth-strength";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +13,10 @@ vi.mock("resend", () => ({
   },
 }));
 
-function authForTest() { return createTestAuth(); }
+function authForTest() {
+  vi.spyOn(passwordReset, "passwordIsCompromised").mockResolvedValue(false);
+  return createTestAuth();
+}
 
 function cookieFromHeaders(headers: Headers): string {
   const setCookies = headers.getSetCookie?.() ?? (headers.get("set-cookie")?.split(/,(?=[^;]+?=)/) ?? []);
@@ -30,14 +34,14 @@ function otpFromEmail(html: string): string {
 
 async function signUp(auth: ReturnType<typeof createAuth>, email: string) {
   const signup = await auth.api.signUpEmail({
-    body: { email, password: "password123", name: "Test User" },
+    body: { email, password: "local-test-password", name: "Test User" },
     returnHeaders: true,
   });
   expect(cookieFromHeaders(signup.headers)).toBe("");
   await auth.api.verifyEmailOTP({ body: { email, otp: otpFromEmail(sendEmail.mock.calls.at(-1)![0].html) } });
-  const login = await auth.api.signInEmail({ body: { email, password: "password123" }, returnHeaders: true });
+  const login = await auth.api.signInEmail({ body: { email, password: "local-test-password" }, returnHeaders: true });
   const headers = new Headers({ cookie: cookieFromHeaders(login.headers) });
-  await provePassword(auth, headers, "password123", "email");
+  await provePassword(auth, headers, "local-test-password", "email");
   return headers;
 }
 

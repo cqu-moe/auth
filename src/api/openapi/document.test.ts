@@ -240,7 +240,7 @@ describe("complete API document", () => {
           .toMatchObject({
             required: ["code", "message"],
             properties: {
-              code: { const: "TURNSTILE_UNAVAILABLE" },
+              code: suffix === "/sign-in/email" ? { enum: ["TURNSTILE_UNAVAILABLE", "PASSWORD_CHECK_UNAVAILABLE"] } : { const: "TURNSTILE_UNAVAILABLE" },
               message: { type: "string" },
             },
           });

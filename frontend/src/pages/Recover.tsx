@@ -33,14 +33,14 @@ export default function Recover() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token") ?? "";
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState(Boolean(location.state?.resetResendAt));
   const stage: Stage = token ? "opening" : location.state?.resetOpened ? "reset" : sent ? "waiting" : "request";
   const [email, setEmail] = useState<string>(location.state?.email ?? searchParams.get("email") ?? "");
   const [error, setError] = useState("");
   const [emailError, setEmailError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ password?: string; confirm?: string }>({});
   const [loading, setLoading] = useState(false);
-  const [retryAfter, setRetryAfter] = useState(0);
+  const [retryAfter, setRetryAfter] = useState(() => Math.max(0, Math.ceil(((location.state?.resetResendAt ?? 0) - Date.now()) / 1000)));
   const expiresAt = location.state?.expiresAt as string | undefined;
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -67,7 +67,7 @@ export default function Recover() {
     if (submitting.current) return;
 
     setError("");
-    if (!emailRef.current?.validity.valid) {
+    if (!email.trim() || emailRef.current?.validity.valid === false) {
       setEmailError("请输入有效的邮箱地址");
       emailRef.current?.focus();
       return;
@@ -181,7 +181,7 @@ export default function Recover() {
 
   if (stage === "waiting") {
     return (
-      <PassportStep title="邮件已发送" description="请在打开邮件的浏览器中设置新密码。">
+      <PassportStep title="邮件已发送" description={location.state?.resetReason ?? "请在打开邮件的浏览器中设置新密码。"}>
         <div className="text-center">
           <MailCheck aria-hidden="true" className="mx-auto mb-4 text-muted-foreground" size={32} />
           <p className="text-sm text-muted-foreground">

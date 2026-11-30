@@ -30,6 +30,9 @@
 
   "r2_buckets": [{ "binding": "QUICKLOGIN_RELEASES", "bucket_name": "cqu-quicklogin-releases" }],
 
+  "ratelimits": [{
+    "name": "PASSWORD_ATTEMPTS", "namespace_id": "12301", "simple": { "limit": 5, "period": 60 }
+  }],
   "d1_databases": [{
     "binding": "DATABASE",
     "database_name": "auth-cqu-moe-db",

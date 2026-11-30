@@ -172,6 +172,20 @@ export function mergeBetterAuthOpenApi(
     }
     addPathParameters(suffix, rewritten);
     addTurnstileContract(suffix, rewritten);
+    if (suffix === "/sign-in/email") {
+      const responses = rewritten.post.responses;
+      responses["403"].description += " A correct password that requires an email reset returns PASSWORD_RESET_REQUIRED.";
+      const unavailable = responses["503"];
+      unavailable.description = "Turnstile or password safety check unavailable";
+      unavailable.content["application/json"].schema.properties.code = { enum: ["TURNSTILE_UNAVAILABLE", "PASSWORD_CHECK_UNAVAILABLE"] };
+      responses["429"] = {
+        description: "Password submission limit reached. Wait before submitting another password.",
+        headers: { "Retry-After": { schema: { type: "integer", minimum: 1 } } },
+        content: { "application/json": { schema: { type: "object", properties: {
+          code: { type: "string" }, message: { type: "string" }, retryAfter: { type: "integer" },
+        } } } },
+      };
+    }
     for (const [method, operation] of Object.entries(rewritten)) {
       if (!operation || typeof operation !== "object") continue;
       (operation as Record<string, unknown>).operationId = `auth_${method}_${suffix}`

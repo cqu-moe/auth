@@ -1,3 +1,4 @@
+import * as passwordReset from "./services/password-reset";
 import { createTestAuth } from "./test-utils/auth";
 import { enrollStrongSession } from "./test-utils/auth-strength";
 import { describe, expect, it, vi } from "vitest";
@@ -12,7 +13,10 @@ vi.mock("resend", () => ({
   },
 }));
 
-function authForTest() { return createTestAuth(); }
+function authForTest() {
+  vi.spyOn(passwordReset, "passwordIsCompromised").mockResolvedValue(false);
+  return createTestAuth();
+}
 
 function cookieFromHeaders(headers: Headers): string {
   const setCookies = headers.getSetCookie?.() ?? [];
@@ -21,7 +25,7 @@ function cookieFromHeaders(headers: Headers): string {
 
 async function signUp(auth: ReturnType<typeof createAuth>, email: string) {
   const signup = await auth.api.signUpEmail({
-    body: { email, password: "password123", name: "Test User" },
+    body: { email, password: "local-test-password", name: "Test User" },
     returnHeaders: true,
   });
   return new Headers({ cookie: cookieFromHeaders(signup.headers) });
@@ -29,10 +33,10 @@ async function signUp(auth: ReturnType<typeof createAuth>, email: string) {
 
 async function signIn(auth: ReturnType<typeof createAuth>, email: string) {
   const result = await auth.api.signInEmail({
-    body: { email, password: "password123" },
+    body: { email, password: "local-test-password" },
     returnHeaders: true,
   });
-  return enrollStrongSession(auth, new Headers({ cookie: cookieFromHeaders(result.headers) }), "password123");
+  return enrollStrongSession(auth, new Headers({ cookie: cookieFromHeaders(result.headers) }), "local-test-password");
 }
 
 async function post(auth: ReturnType<typeof createAuth>, path: string, headers: Headers, body: Record<string, unknown>) {

@@ -96,6 +96,13 @@ export default function Login() {
         disableSignal: true,
       });
       if (error) {
+        if (String(error.code) === "PASSWORD_RESET_REQUIRED") {
+          const retryAfter = (error as { retryAfter?: number }).retryAfter ?? 60;
+          navigate(withRedirectParam("/recover", postLoginRedirect), { replace: true, state: {
+            email, resetReason: error.message, resetResendAt: Date.now() + retryAfter * 1000,
+          } });
+          return;
+        }
         setError(error.message ?? "登录失败，请检查邮箱和密码");
         return;
       }

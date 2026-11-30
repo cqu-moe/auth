@@ -1,3 +1,4 @@
+import { unstable_splitSqlQuery } from 'wrangler';
 import { Miniflare, Log, LogLevel } from 'miniflare';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
@@ -23,6 +24,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
   const mails = new Map();
   const unexpected = [];
   const usedTurnstileTokens = new Set();
+  let passwordCorpus = "clean";
   const artifactSecrets = [];
   // Six-digit OTPs use e2e Secret redaction; they are not unique artifact fingerprints.
   const inspectArtifacts = output => checkArtifacts(output, [
@@ -47,6 +49,12 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
         artifactSecrets.push(...values);
         res.writeHead(204).end();
       }
+    } else if (req.method === 'POST' && url.pathname === '/password-corpus') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const { mode } = JSON.parse(body);
+      if (!['clean', 'offline', 'exposed'].includes(mode)) { res.writeHead(400).end(); return; }
+      passwordCorpus = mode;
+      res.writeHead(204).end();
     } else if (req.method === 'POST' && url.pathname === '/real-session') {
       let body = ''; for await (const chunk of req) body += chunk;
       const { email } = JSON.parse(body);
@@ -122,6 +130,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
     const options = { name: 'auth-e2e', host: '127.0.0.1', port, modules: [{ type: 'ESModule', path: bundle, contents: bundleContents }],
        compatibilityDate: '2026-05-01', compatibilityFlags: ['nodejs_compat'],
       log: new Log(LogLevel.ERROR),
+      ratelimits: { PASSWORD_ATTEMPTS: { simple: { limit: 5, period: 60 } } },
       d1Databases: { DATABASE: 'auth-e2e' }, d1Persist: join(dir, 'd1'),
       durableObjects: { CQU_SESSION: 'CquSessionDO', CQU_LOGIN: { className: 'CquLoginContainer', useSQLite: true },
         CQU_QUICKLOGIN_ACCOUNT: { className: 'CquQuickloginAccountDO', useSQLite: true },
@@ -136,6 +145,9 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
       outboundService: async request => {
         const url = new URL(request.url);
         if (url.origin === 'https://api.pwnedpasswords.com' && /^\/range\/[A-F0-9]{5}$/.test(url.pathname) && request.method === 'GET') {
+          if (passwordCorpus === 'offline') return new Response(null, { status: 503 });
+          const syntheticHash = createHash('sha1').update('Synthetic-only-123!').digest('hex').toUpperCase();
+          if (passwordCorpus === 'exposed' && url.pathname.endsWith(syntheticHash.slice(0, 5))) return new Response(syntheticHash.slice(5) + ':1');
           return new Response('00000000000000000000000000000000000:1');
         }
         if (url.origin === 'https://api.resend.com' && url.pathname === '/emails' && request.method === 'POST') {
@@ -169,7 +181,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
     for (const file of (await readdir('drizzle/migrations')).filter(f => f.endsWith('.sql')).sort()) {
       const sql = await readFile(join('drizzle/migrations', file), 'utf8');
       // D1 exec only accepts one SQL statement per line; use workerd's real prepared statements.
-      const statements = sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+      const statements = unstable_splitSqlQuery(sql);
       for (const statement of statements) await db.prepare(statement).run();
     }
     await db.prepare("INSERT INTO entitlement_config(key,value) VALUES ('invitation_required','1') ON CONFLICT(key) DO UPDATE SET value='1'").run();

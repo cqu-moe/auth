@@ -17,6 +17,7 @@ export function createTestAuth(options: { origin?: string } = {}) {
   }
   const env = {
     DATABASE: createSqliteD1(database),
+    PASSWORD_ATTEMPTS: { limit: async () => ({ success: true }) },
     BETTER_AUTH_URL: origin,
     BETTER_AUTH_SECRET: TEST_AUTH_SECRET,
     AUTH_RESEND_API_KEY: "re_test_placeholder",
