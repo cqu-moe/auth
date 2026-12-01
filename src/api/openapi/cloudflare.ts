@@ -63,11 +63,13 @@ export function toCloudflareSchema(
       const nonNullBranches = value.filter((entry) => !nullBranches.includes(entry));
       if (nullBranches.length === 1 && nonNullBranches.length === 1 &&
           nonNullBranches[0] && typeof nonNullBranches[0] === "object") {
-        Object.assign(output, toCloudflareSchema(
+        const branch = toCloudflareSchema(
           nonNullBranches[0] as Record<string, unknown>,
           `${pointer}/anyOf/0`
-        ));
-        output.nullable = true;
+        );
+        // OpenAPI 3.0 still checks enum membership for a nullable value.
+        if (Array.isArray(branch.enum) && !branch.enum.includes(null)) branch.enum.push(null);
+        Object.assign(output, branch, { nullable: true });
         continue;
       }
     }
