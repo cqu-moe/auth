@@ -273,7 +273,7 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
         const verification = await findLiveReset(ctx, ctx.body.token);
         const user = await requireVerifiedUser(ctx, verification.value);
         await requireCredentialPassword(ctx, user.id);
-        includeAuthAccount(ctx, user.id);
+        await includeAuthAccount(user.id);
         const nonce = generateId(32);
         await ctx.context.internalAdapter.createVerificationValue({
           identifier: AUTHORIZATION_IDENTIFIER_PREFIX + nonce,

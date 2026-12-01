@@ -4,7 +4,6 @@ import { APIError } from "better-auth/api";
 import type { Env } from "../types";
 import { issuePasswordReset } from "./password-reset";
 import { passwordIsCompromised } from "./pwned-passwords";
-
 import { includeAuthAccount } from "./auth-reset-revision";
 
 const gracePeriod = 7 * 24 * 60 * 60 * 1000;
@@ -43,7 +42,7 @@ export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext
     const credential = await env.DATABASE.prepare(`SELECT a.id, a.userId, a.passwordVersion, a.passwordExposed, a.passwordCleanAt
       FROM account a JOIN user u ON u.id = a.userId WHERE u.email = ? AND a.providerId = 'credential' AND a.password IS NOT NULL`)
       .bind(email).first<Credential>();
-    if (credential) includeAuthAccount(ctx, credential.userId);
+    if (credential) await includeAuthAccount(credential.userId);
     await limitPassword(env, "login", credential?.userId ?? email);
     await loginCredential.set(credential);
   } else if (secondSteps.has(ctx.path)) {
@@ -53,7 +52,7 @@ export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext
       .bind(token).first<{ passwordLoginProof: string | null }>();
     if (row?.passwordLoginProof) {
       const proof = JSON.parse(row.passwordLoginProof) as PasswordSafetyProof;
-      includeAuthAccount(ctx, proof.userId);
+      await includeAuthAccount(proof.userId);
       await loginProof.set(proof);
     }
   }

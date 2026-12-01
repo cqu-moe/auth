@@ -86,7 +86,7 @@ export async function recoverPasskeyCeremony(
   if (flow.stage !== "bind_passkey" || !flow.userId) throw denied();
   const site = new URL(env.BETTER_AUTH_URL);
   const userId = flow.userId;
-  includeAuthAccount(ctx, userId);
+  await includeAuthAccount(userId);
   const identifier = "flow-passkey:" + flow.id;
   if (ctx.path === "/passkey/generate-register-options") {
     const options = await generateRegistrationOptions({

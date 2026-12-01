@@ -293,6 +293,39 @@ it("completes an unrelated in-flight login on its first attempt and preserves it
   expect(await (await api.request("/api/v1/auth/get-session", { headers: otherHeaders })).json()).not.toBeNull();
 });
 
+it.each([
+  ["authorization_code", false], ["refresh_token", false],
+  ["authorization_code", true], ["refresh_token", true],
+] as const)("fences %s only when its own account changes (same account %s)", async (grant, sameAccount) => {
+  const { reset } = await recoveryFixture();
+  // Each case provisions the same two synthetic OAuth clients in this suite's database.
+  for (const table of ["oauthAccessToken", "oauthRefreshToken", "oauthConsent", "oauthClient"]) {
+    await env.DATABASE.prepare(`DELETE FROM ${table}`).run();
+  }
+  const { createOAuthFixture, authorizeOfficialInstall } = await import("./quicklogin-oauth-fixture");
+  const oauth = await createOAuthFixture(env);
+  const barrier = pauseBatch(/insert into "oauthRefreshToken"/i);
+  let guardExchange = grant === "authorization_code";
+  const fixture = { ...oauth, authHandler: (request: Request) => {
+    if (guardExchange && new URL(request.url).pathname.endsWith("/oauth2/token"))
+      return createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
+    return oauth.authHandler(request);
+  } };
+  const authorize = () => authorizeOfficialInstall(fixture, { websiteSession: fixture.websiteSession });
+  const install = grant === "refresh_token" ? await authorize() : null;
+  guardExchange = true;
+  const pending = install ? install.refresh() : authorize();
+  await Promise.race([barrier.arrived, pending.then(() => { throw new Error("exchange missed commit barrier"); })]);
+  try { expect((await reset(sameAccount ? oauth.websiteSession.userId : undefined)).status).toBe(200); }
+  finally { barrier.resume(); }
+  if (sameAccount) {
+    await expect(pending).rejects.toBeDefined();
+    expect(await env.DATABASE.prepare("SELECT id FROM oauthRefreshToken WHERE userId=?").bind(oauth.websiteSession.userId).first()).toBeNull();
+  } else {
+    await expect(pending).resolves.toBeDefined();
+  }
+});
+
 it("commits both users' independent credential changes against the same starting clock", async () => {
   const { api, admin, target, reset } = await recoveryFixture();
   const otherHeaders = await api.signIn("user");

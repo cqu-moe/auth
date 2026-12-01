@@ -1,4 +1,4 @@
-import { tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
+import { defineRequestState, tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
 import { APIError } from "better-auth/api";
 
 const revisions = new WeakMap<Request, Promise<number>>();
@@ -29,23 +29,23 @@ export function bumpAccountRevision(db: D1Database, userId: string, expected: nu
 }
 
 type EndpointContext = NonNullable<ReturnType<typeof tryGetCurrentAuthEndpointContext>>;
-const accountScopes = new WeakMap<object, Set<string>>();
-export function includeAuthAccount(context: object, userId: string) {
-  let accounts = accountScopes.get(context);
-  if (!accounts) {
-    accounts = new Set();
-    accountScopes.set(context, accounts);
-  }
-  accounts.add(userId);
+// Better Auth creates a separate context object for each middleware and the
+// endpoint. Its request state follows the whole exchange across those objects.
+const accountScope = defineRequestState(() => new Set<string>());
+export async function includeAuthAccount(userId: string) {
+  (await accountScope.get()).add(userId);
 }
 
-function participants(context?: EndpointContext | null) {
+async function participants(context?: EndpointContext | null) {
   if (!context) return [];
-  const ids = new Set(accountScopes.get(context));
+  const ids = new Set(await accountScope.get());
   const actor = context.context.session?.user.id;
   // An admin or token endpoint may operate on someone other than the actor.
   // Keep the conservative guard until the target of that operation is known.
-  if (actor && (ids.size || !context.path?.startsWith("/admin/") && !context.path?.startsWith("/oauth2/"))) ids.add(actor);
+  const path = context.path ?? "";
+  const interactiveGrant = path === "/oauth2/authorize" || path === "/oauth2/consent" || path === "/oauth2/continue";
+  const needsTarget = path.startsWith("/admin/") || (path.startsWith("/oauth2/") && !interactiveGrant);
+  if (actor && (ids.size > 0 || !needsTarget)) ids.add(actor);
   return [...ids];
 }
 
@@ -79,7 +79,7 @@ export function authDatabase(db: D1Database, request: Request, removalGuard?: (d
       throw new Error("Expected Better Auth to update the user inside the role-change transaction");
     }
     const guard = context && removalGuard?.(db, context);
-    const owners = participants(context);
+    const owners = await participants(context);
     const predicate = owners.length
       ? "(SELECT count(*) FROM user WHERE id IN (SELECT value FROM json_each(?)) AND authRevision<=?)=?"
       : "revision=?";

@@ -141,7 +141,7 @@ export function passkeyLogin(): BetterAuthPlugin {
           const key = await ctx.context.adapter.findOne<StoredPasskey>({
             model: "passkey", where: [{ field: "credentialID", value: ctx.body.response?.id }],
           });
-          if (key) includeAuthAccount(ctx, key.userId);
+          if (key) await includeAuthAccount(key.userId);
           if (scope.userId && key?.userId !== scope.userId) {
             throw new APIError("UNAUTHORIZED", { message: "邮箱或 Passkey 不匹配" });
           }

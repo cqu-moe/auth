@@ -77,7 +77,7 @@ export function administratorRoles(
     ];
     // External revocation goes first: a DO failure leaves every D1 row untouched.
     await revokeDeviceGrants(userId, ctx.context);
-    includeAuthAccount(ctx, userId);
+    await includeAuthAccount(userId);
     batchWithUserUpdate(ctx, statements);
   };
 

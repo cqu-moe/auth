@@ -213,7 +213,7 @@ export function createAuth(env: Env, request: Request) {
           session: {
             create: { before: async (session, context) => {
               if (!context) return;
-              includeAuthAccount(context, session.userId);
+              await includeAuthAccount(session.userId);
               if (await blockLegacySession(env, context, session.userId) === false) return false;
               await checkLoginBeforeSession(env.DATABASE, context, session.userId);
             } },
@@ -372,7 +372,7 @@ export function createAuth(env: Env, request: Request) {
                 } else if (body?.grant_type === "authorization_code") {
                   owner = await authorizationCodeOwner(env.DATABASE, body.code);
                 }
-                if (owner) includeAuthAccount(ctx, owner);
+                if (owner) await includeAuthAccount(owner);
               } catch (error) {
                 if (error instanceof QuickloginOAuthError) {
                   throw new APIError("BAD_REQUEST", {
