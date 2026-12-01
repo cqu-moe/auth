@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { Hono } from "hono";
 import { cquBinding } from "./cqu-bind";
-import type { Env } from "../types";
+import type { Env, HonoEnv } from "../types";
 import { createSqliteD1 } from "../test-utils/d1";
 
 vi.mock("../auth", () => ({
@@ -28,8 +29,36 @@ vi.mock("../services/auth-access-token", () => ({
   },
 }));
 
+const path = "/api/v1/cqu/binding";
+const app = new Hono<HonoEnv>().route(path, cquBinding);
+
 const databases: DatabaseSync[] = [];
 afterEach(() => databases.splice(0).forEach((database) => database.close()));
+
+describe("binding HTTP boundary", () => {
+  it("rejects a query before starting a session or opening the event stream", async () => {
+    const response = await app.request(`${path}/events?extra=1`, {}, {} as Env);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "INVALID_QUERY" });
+  });
+
+  it("maps a native DO failure during a WebSocket handshake to the public problem", async () => {
+    const fetch = vi.fn(async (request: Request) => {
+      expect(new URL(request.url).pathname).toBe("/events");
+      expect(request.headers.get("upgrade")).toBe("websocket");
+      return Response.json({ error: "fixture cleanup failure", code: "INTERNAL_ERROR" }, { status: 503 });
+    });
+    const response = await app.request(`${path}/events`, {
+      headers: { upgrade: "websocket", origin: "https://auth.example.test" },
+    }, {
+      BETTER_AUTH_URL: "https://auth.example.test",
+      CQU_SESSION: { idFromName: (id: string) => id, get: () => ({ fetch }) },
+    } as unknown as Env);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "INTERNAL_ERROR", detail: "服务器内部错误" });
+  });
+});
 
 function bindingResponse(
   credentialsStatus: string | null,
@@ -83,12 +112,12 @@ function bindingResponse(
     },
     BETTER_AUTH_URL: "https://auth.example.test",
   } as unknown as Env;
-  return cquBinding.request("http://localhost/", {}, env);
+  return app.request(path, {}, env);
 }
 
 describe("#21 bearer rejection", () => {
   it.each(["GET", "POST", "DELETE"])("rejects an any-scope bearer token on %s /", async (method) => {
-    const response = await cquBinding.request("http://localhost/", {
+    const response = await app.request(path, {
       method,
       headers: { Authorization: "Bearer forged-but-valid.openid.scope" },
     }, {
@@ -98,7 +127,7 @@ describe("#21 bearer rejection", () => {
   });
 
   it("rejects an any-scope bearer token on PUT /credentials", async () => {
-    const response = await cquBinding.request("http://localhost/credentials", {
+    const response = await app.request(`${path}/credentials`, {
       method: "PUT",
       headers: {
         Authorization: "Bearer forged-but-valid.openid.scope",
@@ -125,7 +154,7 @@ describe("GET CQU binding status", () => {
   ])("reports %s", async (_, credentials, address, expected) => {
     const response = await bindingResponse(credentials, address);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
+    expect((await response.json<{ data: unknown }>()).data).toEqual({
       ...(address ? { address: "test-address@example.test" } : {}),
       ...(address ? { kind: "direct" } : {}),
       bindStatus: expected,
@@ -141,7 +170,7 @@ describe("GET CQU binding status", () => {
       '["owner@example.com","sso@cqu.edu.cn"]',
     );
 
-    expect(await response.json()).toEqual({
+    expect((await response.json<{ data: unknown }>()).data).toEqual({
       address: "test-address@example.test",
       bindStatus: "pending",
       kind: "forward",
@@ -156,7 +185,7 @@ describe("GET CQU binding status", () => {
     '["owner@example.com",7]',
   ])("omits an invalid forward recovery whitelist: %s", async (senderWhitelist) => {
     const response = await bindingResponse(null, "pending", "forward", senderWhitelist);
-    expect(await response.json()).toEqual({
+    expect((await response.json<{ data: unknown }>()).data).toEqual({
       address: "test-address@example.test",
       bindStatus: "pending",
       kind: "forward",
@@ -246,16 +275,15 @@ function createBindingFixture() {
       };
     },
     putCredentials(body: { studentId: string; password: string }) {
-      return cquBinding.request("http://localhost/credentials", {
+      return app.request(`${path}/credentials`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       }, env);
     },
     async getBinding() {
-      return await (await cquBinding.request("http://localhost/", {}, env)).json() as {
-        bindStatus: string;
-      };
+      const response = await app.request(path, {}, env);
+      return (await response.json<{ data: { bindStatus: string } }>()).data;
     },
     credentialStatus(userId = "current-user") {
       return (database.prepare("SELECT status FROM cqu_credentials WHERE user_id = ?").get(userId) as {
@@ -299,7 +327,7 @@ describe("PUT CQU binding credentials", () => {
     init.resolve({ success: true });
     const response = await request;
     expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({detail:{error:{code:"BINDING_UNAVAILABLE"}}});
+    expect(await response.json()).toMatchObject({ code: "BINDING_UNAVAILABLE" });
     expect(fixture.credentialStatus()).toBeUndefined();
     expect((await fixture.getBinding()).bindStatus).toBe("pending");
     fixture.close();
@@ -381,12 +409,8 @@ describe("PUT CQU binding credentials", () => {
     const response = await request;
     expect(response.status).toBe(409);
     expect(await response.json()).toMatchObject({
-      detail: {
-        error: {
-          code: "CQU_LOGIN_IN_FLIGHT",
-          message: "CQU 登录正在进行中（请勿重复提交）",
-        },
-      },
+      code: "CQU_LOGIN_IN_FLIGHT",
+      detail: "CQU 登录正在进行中（请勿重复提交）",
     });
     expect(fixture.credentialStatus()).toBe("active");
     fixture.close();
@@ -404,7 +428,7 @@ describe("PUT CQU binding credentials", () => {
     const response = await request;
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
-      detail: { error: { code: "BIND_ACTIVATE_FAILED" } },
+      code: "BIND_ACTIVATE_FAILED",
     });
     expect((await fixture.getBinding()).bindStatus).toBe("pending");
     fixture.close();

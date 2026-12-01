@@ -1,4 +1,5 @@
-import { isBanned, type OAuthTokenAdapter } from "./oauth-tokens";
+import { isBanned } from "./account-status";
+import type { OAuthTokenAdapter } from "./oauth-tokens";
 import type { Env } from "../types";
 import { QuickloginAccountClient } from "./quicklogin/account-client";
 import { DEVICE_SCOPE } from "./quicklogin/contracts";

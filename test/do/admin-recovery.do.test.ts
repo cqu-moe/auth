@@ -6,6 +6,7 @@ import { base32 } from "@better-auth/utils/base32";
 import { createOTP } from "@better-auth/utils/otp";
 import { expect, it, vi } from "vitest";
 import { createApiFixture } from "./api-fixture";
+import { pauseBatch } from "./pause-batch";
 
 it("rejects a normal session at the administrator recovery boundary", async () => {
   const api = await createApiFixture();
@@ -62,31 +63,6 @@ async function recoveryFixture() {
   await env.DATABASE.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").bind(target.user.id).run();
   const reset = (userId = target.user.id) => api.request("/api/v1/auth/admin/reset-authentication", { method: "POST", headers: admin, body: JSON.stringify({ userId }) });
   return { api, admin, actor, target, targetHeaders, reset };
-}
-
-// Pause the actual D1 batch before it commits, after native credential checks.
-// Production always receives the original D1 API; this fixture does not replace
-// verification or mutate credentials on behalf of the tested HTTP request.
-function pauseBatch(pattern: RegExp) {
-  let arrive!: () => void; let resume!: () => void;
-  const arrived = new Promise<void>(resolve => { arrive = resolve; });
-  const released = new Promise<void>(resolve => { resume = resolve; });
-  const originals = new WeakMap<object, { sql: string; statement: D1PreparedStatement }>();
-  const prepare = (sql: string, values: unknown[] = []): D1PreparedStatement => {
-    const statement = env.DATABASE.prepare(sql).bind(...values);
-    const wrapped = new Proxy(statement, { get(target, key) {
-      if (key === "bind") return (...args: unknown[]) => prepare(sql, args);
-      const value = Reflect.get(target, key); return typeof value === "function" ? value.bind(target) : value;
-    } });
-    originals.set(wrapped, { sql, statement }); return wrapped;
-  };
-  let paused = false;
-  const database = { prepare, async batch(statements: D1PreparedStatement[]) {
-    const entries = statements.map(statement => originals.get(statement)!);
-    if (!paused && entries.some(entry => pattern.test(entry.sql))) { paused = true; arrive(); await released; }
-    return env.DATABASE.batch(entries.map(entry => entry.statement));
-  } } as unknown as D1Database;
-  return { database, arrived, resume };
 }
 
 it("blocks an old password login that finishes after recovery, then permits a fresh login", async () => {

@@ -21,10 +21,8 @@ import {
   responseUserId,
   type AuthFlowDescriptor,
 } from "./auth-telemetry";
-import {
-  securityModelOperation,
-  securityModelProblemBody,
-} from "../openapi/security-model";
+import { securityModelOperation } from "../openapi/security-model";
+import { authProblemBody } from "../problem";
 
 /**
  * #123 custom business endpoints speak RFC 9457. Better Auth converts custom
@@ -53,7 +51,7 @@ async function securityModelProblemResponse(
     : response.status === 401 ? "SESSION_REQUIRED" : "INTERNAL_ERROR";
   const message = typeof error.message === "string" ? error.message
     : response.status === 401 ? "请登录后继续" : "请求未能完成";
-  const payload = securityModelProblemBody(response.status, code, message);
+  const payload = authProblemBody(response.status, code, message);
   const headers = new Headers(response.headers);
   headers.set("content-type", "application/problem+json");
   headers.set("cache-control", "no-store");
@@ -142,9 +140,7 @@ export function createAuthApi() {
           const contract = securityModelOperation(operation.method, `/api/v1/auth${operation.path}`);
           if (contract && !contract.native) {
             return c.body(
-              JSON.stringify({
-                ...securityModelProblemBody(verification.status, verification.code, verification.message),
-              }),
+              JSON.stringify(authProblemBody(verification.status, verification.code, verification.message)),
               verification.status,
               { "content-type": "application/problem+json", "cache-control": "no-store" },
             );

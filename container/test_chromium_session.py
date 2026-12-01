@@ -10,6 +10,7 @@ from aiohttp import web
 
 import chromium_session as m
 import cqu_login_cdp
+import cqu_login
 
 
 @pytest.mark.asyncio
@@ -188,7 +189,7 @@ async def test_real_browser_intercepts_redirect_ticket_before_callback(fixture_s
             if browser.tickets:
                 break
             await asyncio.sleep(0.02)
-        assert m.cqu_login.extract_ticket(browser.tickets) == 'ST-synthetic'
+        assert cqu_login.extract_ticket(browser.tickets) == 'ST-synthetic'
         assert '/callback' not in calls
 
 

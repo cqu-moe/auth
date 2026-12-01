@@ -3917,10 +3917,6 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "status"
-                ],
                 "properties": {
                   "status": {
                     "type": "string",
@@ -3929,7 +3925,11 @@
                       "revoked"
                     ]
                   }
-                }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
               }
             }
           }
@@ -5739,6 +5739,7 @@
                     "default": [
                       "authorization_code"
                     ],
+                    "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -5888,6 +5889,37 @@
               }
             }
           },
+          "409": {
+            "description": "OAuth client configuration changed during the update",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiProblem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "OAUTH_CLIENT_CHANGED"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "415": {
             "description": "Unsupported request media type",
             "headers": {
@@ -5945,21 +5977,47 @@
                     ]
                   },
                   "token_endpoint_auth_method": {
-                    "type": [
-                      "string",
-                      "null"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "client_secret_basic",
+                          "client_secret_post"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "type": {
-                    "type": [
-                      "string",
-                      "null"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "web",
+                          "native",
+                          "user-agent-based"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "subject_type": {
-                    "type": [
-                      "string",
-                      "null"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "public",
+                          "pairwise"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "contacts": {
@@ -6004,9 +6062,15 @@
                   "grant_types": {
                     "anyOf": [
                       {
+                        "minItems": 1,
                         "type": "array",
                         "items": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": [
+                            "authorization_code",
+                            "client_credentials",
+                            "refresh_token"
+                          ]
                         }
                       },
                       {
@@ -6019,7 +6083,8 @@
                       {
                         "type": "array",
                         "items": {
-                          "type": "string"
+                          "type": "string",
+                          "const": "code"
                         }
                       },
                       {
@@ -6363,6 +6428,37 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "OAuth client configuration changed during the update",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiProblem"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "OAUTH_CLIENT_CHANGED"
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -34575,7 +34671,38 @@
           },
           "disabled": {
             "type": "boolean"
-          }
+          },
+          "tos_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string"
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean"
+          },
+          "subject_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadata": {}
         }
       },
       "QuickloginV3Capabilities": {

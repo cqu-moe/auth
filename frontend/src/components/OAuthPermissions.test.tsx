@@ -29,3 +29,13 @@ it("explains the QuickLogin device scope without showing the raw scope name", ()
   expect(container.textContent).toContain("授权当前浏览器作为您的 QuickLogin 设备");
   expect(container.textContent).not.toContain("cqu:quicklogin:device");
 });
+
+it("shows school-specific consent text and preserves the fallback for other scopes", () => {
+  act(() => root.render(createElement(OAuthPermissions, {
+    scopes: ["cqu:ticket:jxpj", "cqu:ticket:library", "custom"],
+  })));
+
+  expect(container.textContent).toContain("教学评价代表您访问重庆大学教学评价系统");
+  expect(container.textContent).toContain("图书馆代表您访问重庆大学图书馆系统");
+  expect(container.textContent).toContain("授予 custom 权限");
+});

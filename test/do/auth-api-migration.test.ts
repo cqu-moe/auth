@@ -18,6 +18,91 @@ function mergeSetCookies(headers: Headers, response: Response) {
 import { createApiFixture } from "./api-fixture";
 
 describe("Better Auth v1 migration", () => {
+  it("validates client metadata enums and grant/response combinations on both create and edit", async () => {
+    const fixture = await createApiFixture();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      headers.set("content-type", "application/json");
+      const collection = "/api/v1/admin/oauth-clients";
+      const initial = {
+        redirect_uris: ["https://client.example/callback"],
+        grant_types: ["authorization_code"],
+        response_types: ["code"],
+      };
+      const create = (fields: Record<string, unknown>) => fixture.request(collection, {
+        method: "POST", headers, body: JSON.stringify({ ...initial, ...fields }),
+      });
+      const created = await create({});
+      expect(created.status).toBe(201);
+      const { data: { client_id } } = await created.json<{ data: { client_id: string } }>();
+      const edit = (fields: Record<string, unknown>) => fixture.request(`${collection}/${client_id}`, {
+        method: "PATCH", headers, body: JSON.stringify(fields),
+      });
+      const readClient = () => fixture.database.prepare("SELECT * FROM oauthClient WHERE clientId = ?")
+        .bind(client_id).first();
+      const before = await readClient();
+      const countClients = () => fixture.database.prepare("SELECT count(*) FROM oauthClient").first<number>("count(*)");
+      const countBefore = await countClients();
+
+      // Each PATCH omits the other fields. On create those fields have the
+      // same values as the stored client, so both paths validate the same pair.
+      for (const [fields, patchCode] of [
+        [{ token_endpoint_auth_method: "client_secret_typo" }, "INVALID_BODY"],
+        [{ grant_types: ["authorization-code"] }, "INVALID_BODY"],
+        [{ response_types: ["token"] }, "INVALID_BODY"],
+        [{ type: "desktop" }, "INVALID_BODY"],
+        [{ subject_type: "pairwize" }, "INVALID_BODY"],
+        [{ grant_types: ["client_credentials"] }, "INVALID_CLIENT_METADATA"],
+        [{ response_types: [] }, "INVALID_CLIENT_METADATA"],
+        [{ grant_types: [] }, "INVALID_BODY"],
+      ] as const) {
+        expect((await create(fields)).status, JSON.stringify(fields)).toBe(400);
+        const rejected = await edit(fields);
+        expect(rejected.status, JSON.stringify(fields)).toBe(400);
+        expect(await rejected.json()).toMatchObject({ code: patchCode });
+      }
+      expect(await countClients()).toBe(countBefore);
+      expect(await readClient()).toEqual(before);
+
+      const machine = { grant_types: ["client_credentials"], response_types: [] };
+      expect((await create(machine)).status).toBe(201);
+      expect((await edit(machine)).status).toBe(200);
+      expect((await edit({ response_types: ["code"] })).status).toBe(400);
+      expect((await edit({ client_name: "Machine client" })).status).toBe(200);
+      expect(await readClient()).toMatchObject({
+        name: "Machine client", grantTypes: '["client_credentials"]', responseTypes: "[]",
+      });
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it.each([
+    { label: "null", grantTypes: null, responseTypes: null },
+    { label: "empty-grants", grantTypes: "[]", responseTypes: null },
+    { label: "formatted-json", grantTypes: '[ "authorization_code" ]', responseTypes: '[ "code" ]' },
+  ])("renames a legacy client without rewriting its stored OAuth metadata ($label)", async ({ label, grantTypes, responseTypes }) => {
+    const fixture = await createApiFixture();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      headers.set("content-type", "application/json");
+      const id = `legacy-metadata-${label}`;
+      const redirectUris = '[ "https://legacy.example/callback" ]';
+      await fixture.database.prepare(`INSERT INTO oauthClient
+        (id, clientId, redirectUris, grantTypes, responseTypes, tokenEndpointAuthMethod, applicationType, requirePKCE)
+        VALUES (?1, ?1, ?2, ?3, ?4, 'none', 'web', 1)`)
+        .bind(id, redirectUris, grantTypes, responseTypes).run();
+      const renamed = await fixture.request(`/api/v1/admin/oauth-clients/${id}`, {
+        method: "PATCH", headers, body: JSON.stringify({ client_name: "Renamed legacy" }),
+      });
+      expect(renamed.status).toBe(200);
+      expect(await fixture.database.prepare("SELECT name, grantTypes, responseTypes, redirectUris FROM oauthClient WHERE clientId = ?")
+        .bind(id).first()).toEqual({ name: "Renamed legacy", grantTypes, responseTypes, redirectUris });
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it("keeps the canonical session endpoint and retires legacy get-session", async () => {
     const fixture = await createApiFixture();
     try {
@@ -126,7 +211,7 @@ describe("Better Auth v1 migration", () => {
     }
   });
 
-  it("completes a PKCE authorization-code exchange through canonical endpoints", async () => {
+  it("keeps a public client usable when an edit would require a client secret", async () => {
     const fixture = await createApiFixture();
     try {
       const admin = await fixture.signIn("superAdmin");
@@ -146,6 +231,17 @@ describe("Better Auth v1 migration", () => {
       });
       expect(created.status).toBe(201);
       const clientId = (await created.json() as { data: { client_id: string } }).data.client_id;
+      const clientPath = `/api/v1/admin/oauth-clients/${clientId}`;
+      const edited = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ client_name: "Renamed PKCE fixture" }),
+      });
+      expect(edited.status).toBe(200);
+      const reset = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ token_endpoint_auth_method: null }),
+      });
+      expect(reset.status).toBe(400);
+      expect(await reset.json()).toMatchObject({ code: "INVALID_CLIENT_METADATA" });
+
       const session = await fixture.signIn("user");
       const verifier = "local-pkce-verifier-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -209,7 +305,30 @@ describe("Better Auth v1 migration", () => {
         }).toString(),
       });
       expect(refreshed.status).toBe(200);
-      expect(await refreshed.json()).toMatchObject({ access_token: expect.any(String) });
+      const rotated = await refreshed.json<{ access_token: string; refresh_token: string }>();
+      expect(rotated).toMatchObject({ access_token: expect.any(String), refresh_token: expect.any(String) });
+
+      const converted = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ type: "web", token_endpoint_auth_method: null }),
+      });
+      expect(converted.status).toBe(200);
+      const { data } = await converted.json<{ data: { client_id: string; client_secret: string } }>();
+      expect(data).toMatchObject({ client_id: clientId, client_secret: expect.any(String) });
+      const retry = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ client_name: "Retried edit", token_endpoint_auth_method: null }),
+      });
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual({ data: { client_id: clientId } });
+      const confidential = await fixture.request("/api/v1/auth/oauth2/token", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          authorization: `Basic ${btoa(`${clientId}:${data.client_secret}`)}`,
+        },
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: rotated.refresh_token }).toString(),
+      });
+      expect(confidential.status).toBe(200);
+      expect(await confidential.json()).toMatchObject({ access_token: expect.any(String) });
     } finally {
       await fixture.close();
     }

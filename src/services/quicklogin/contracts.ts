@@ -1,4 +1,4 @@
-import type { ReasonCode } from "./protocol-v3";
+import type { ReasonCode } from "../../../shared/quicklogin-protocol-v3";
 export const PROTOCOL_VERSION = 1 as const;
 export const HEARTBEAT_MS = 5 * 60_000;
 export const ONLINE_MS = 10 * 60_000;

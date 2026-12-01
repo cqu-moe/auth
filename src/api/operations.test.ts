@@ -3,8 +3,18 @@ import { Hono } from "hono";
 import { allowedMethods, listHttpOperations } from "./operations";
 import { createApp } from "../app";
 import { AUTH_OPERATIONS } from "./auth-operations.generated";
+import { requireAdmin } from "../middleware/authentication";
+import { createV1Api } from "./v1";
 
 describe("HTTP operation inventory", () => {
+  it("applies the shared administrator check before all management routes", () => {
+    const routes = createV1Api().routes;
+    const guards = routes.filter(route => route.handler === requireAdmin);
+    expect(guards.map(({ method, path }) => [method, path])).toEqual([["ALL", "/admin/*"]]);
+    const firstOperation = routes.findIndex(route => route.method !== "ALL" && route.path.startsWith("/admin/"));
+    expect(routes.indexOf(guards[0])).toBeLessThan(firstOperation);
+  });
+
   it("derives concrete methods and matches one-segment parameters", () => {
     const app = new Hono();
     app.get("/api/v1/users/:id", (c) => c.json({ id: c.req.param("id") }));

@@ -1,4 +1,4 @@
-// Generated from canonical protocol-v3.ts; SHA-256 d08b76f3df71879dcedb754b6df0f01eb0da912a5c1f00495283f3512a21cec1
+// Generated from shared/quicklogin-protocol-v3.ts; SHA-256 2ad223ead9bab4b66feaa866e95438e1b4312fad332e2077e9e15bf6785ed4bf
 export const QUICKLOGIN_V3_SCHEMAS: Record<string, Record<string, unknown>> = {
   "QuickloginV3Capabilities": {
     "type": "object",

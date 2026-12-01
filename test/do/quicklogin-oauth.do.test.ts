@@ -1,7 +1,7 @@
 import { applyD1Migrations, env } from "cloudflare:test";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuickloginAccountClient } from "../../src/services/quicklogin/account-client";
-import { revokeProviderGrantFamily } from "../../src/services/quicklogin/oauth-grants";
+import { revokeProviderGrantFamily } from "../../src/services/quicklogin/provider-revocation";
 import { verifyQuickloginBearer } from "../../src/middleware/quicklogin-device-auth";
 import { verifyAuthAccessToken } from "../../src/services/auth-access-token";
 import {

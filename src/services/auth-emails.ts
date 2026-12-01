@@ -1,7 +1,24 @@
+import { createResendClient } from "../lib/resend";
+import type { Env } from "../types";
+
 export interface AuthEmailRender {
   subject: string;
   html: string;
   text: string;
+}
+
+/** Construct the client only when sending. The calling flow owns retry and rollback. */
+export async function sendAuthEmail(
+  env: Pick<Env, "AUTH_EMAIL_FROM" | "AUTH_RESEND_API_KEY">,
+  message: { to: string; subject: string; text: string; html?: string },
+  idempotencyKey?: string,
+): Promise<void> {
+  const from = env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>";
+  const { error } = await createResendClient(env.AUTH_RESEND_API_KEY).emails.send(
+    { ...message, from },
+    idempotencyKey ? { idempotencyKey } : undefined,
+  );
+  if (error) throw new Error(`Resend email delivery failed: ${error.message}`);
 }
 
 const ICON_URL = "https://auth.cqu.moe/brand/icon-192.png";

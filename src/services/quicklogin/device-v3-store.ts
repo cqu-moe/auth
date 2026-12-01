@@ -6,7 +6,7 @@ import { QuickloginLoginBrokerClient } from './login-broker-client';
 import { quickloginSessionUsableUntil } from './maintenance';
 import { extractSsoCookies } from './cookie-envelope';
 import { BROWSER_INVOCATION_BUDGET_MS, BROWSER_CLEANUP_MARGIN_MS } from '../cqu-browser-budget';
-import { parseOperationRequest, parseReceiptRequest, parseReconcileRequest, sameTuple, type Operation, type OperationRequest, type ReasonCode, type ReportedLocal, type VersionTuple, type ExportEnvelope, type ReceiptRequest, type ClientMetadata } from './protocol-v3';
+import { parseOperationRequest, parseReceiptRequest, parseReconcileRequest, sameTuple, type Operation, type OperationRequest, type ReasonCode, type ReportedLocal, type VersionTuple, type ExportEnvelope, type ReceiptRequest, type ClientMetadata } from '../../../shared/quicklogin-protocol-v3';
 export class V3Error extends Error { constructor(readonly code: ReasonCode, readonly retryAt: number | null = null) { super(code); } }
 export interface DeviceV3Read { session: StoredDeviceSession; report: ReportedLocal | null; operation: Operation | null; client: ClientMetadata | null }
 interface StoredOperation { operation: Operation; leaseToken: string; grantId: string; fingerprint: string; expiresAt: number }

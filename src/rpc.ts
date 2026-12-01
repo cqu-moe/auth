@@ -1,4 +1,4 @@
-import { isBanned } from "./services/oauth-tokens";
+import { isBanned } from "./services/account-status";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";

@@ -18,7 +18,10 @@ const mocks = vi.hoisted(() => ({
   applyQuickloginQuota: vi.fn(),
 }));
 
-vi.mock("../../lib/api/admin", () => ({ adminFetch: mocks.adminFetch }));
+vi.mock("../../lib/api/admin", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/api/admin")>()),
+  adminFetch: mocks.adminFetch,
+}));
 vi.mock("../../lib/api/quicklogin", () => ({
   previewQuickloginQuota: mocks.previewQuickloginQuota,
   applyQuickloginQuota: mocks.applyQuickloginQuota,
@@ -215,6 +218,63 @@ describe("admin QuickLogin quota integration", () => {
     const save = mocks.adminFetch.mock.calls.find(([, init]) => init?.method === "PUT");
     expect(save).toBeDefined();
     expect(JSON.parse(String(save?.[1]?.body))).toEqual({ items: [] });
+  });
+
+  it("shows the normalized server message when a preset save is rejected", async () => {
+    mocks.adminFetch.mockImplementation(async (path: string) => {
+      if (path === "/admin/entitlement-presets") {
+        return Response.json({ data: [] });
+      }
+      if (path === "/admin/entitlement-default") {
+        return Response.json({ data: { preset: null } });
+      }
+      if (path === "/admin/entitlement-presets/manual-only") {
+        return Response.json({
+          // v1 Problem Details：顶层 detail 即展示文案。
+          type: "about:blank", title: "Bad Request", status: 400,
+          code: "MANUAL_ONLY_ENTITLEMENT", detail: "外部课表权益不能加入预设",
+        }, { status: 400 });
+      }
+      throw new Error(`unexpected admin path: ${path}`);
+    });
+    await renderUi(createElement(EntitlementsSection));
+    await click(button(document, "新建预设"));
+    const name = document.querySelector("#preset-name");
+    if (!(name instanceof HTMLInputElement)) throw new Error("missing preset name");
+    await setInputValue(name, "manual-only");
+    await click(button(document, "保存"));
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.querySelector('[role="alert"]')?.textContent)
+      .toBe("外部课表权益不能加入预设");
+    expect(document.querySelector("#preset-name")).toHaveProperty("value", "manual-only");
+  });
+
+  it("applies a preset through the v1 PATCH entitlements merge", async () => {
+    mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/admin/users/user-a/entitlements" && (!init || init.method === "GET")) {
+        return Response.json({ data: [] });
+      }
+      if (path === "/admin/entitlement-presets") {
+        return Response.json({ data: [{ name: "学生", items: [], updatedAt: "2026-09-12T00:00:00Z" }] });
+      }
+      if (path === "/admin/users/user-a/entitlements" && init?.method === "PATCH") {
+        return Response.json({ data: { applied: 2 } });
+      }
+      throw new Error(`unexpected admin path: ${path}`);
+    });
+    await renderUi(createElement(EntitlementPanel, {
+      user: { id: "user-a", name: "测试用户", email: "user-a@example.com", role: "user", banned: false, createdAt: "2026-09-12T00:00:00.000Z" },
+      canEditQuota: false,
+      onClose: () => undefined,
+    }));
+
+    await click(button(document, "套用"));
+    const merge = mocks.adminFetch.mock.calls.find(([, init]) => init?.method === "PATCH");
+    expect(merge?.[0]).toBe("/admin/users/user-a/entitlements");
+    expect(JSON.parse(String(merge?.[1]?.body))).toEqual({ preset: "学生" });
+    expect(document.body.textContent).toContain("已套用预设「学生」");
+    expect(mocks.adminFetch.mock.calls.some(([path]) => String(path).endsWith("/preset"))).toBe(false);
   });
 
   it("shows role-inherited feed administration as effective and non-revocable", async () => {

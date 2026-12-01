@@ -3,7 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { createAuth } from "../../../auth";
 import { userEntitlement } from "../../../db/schema";
-import { requireAdmin, requireRecentAdmin } from "../../../middleware/authentication";
+import { requireRecentAdmin } from "../../../middleware/authentication";
 import {
   deletePreset,
   getDefaultPresetName,
@@ -71,7 +71,6 @@ function rejectQuickloginPolicyWrite(
 
 export function createAdminEntitlementsApi() {
   const api = new Hono<HonoEnv>();
-  api.use("/*", requireAdmin);
 
   api.get("/users/:id/entitlements", async (c) => {
     const rows = await drizzle(c.env.DATABASE).select().from(userEntitlement)

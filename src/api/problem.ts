@@ -9,11 +9,22 @@ const STATUS_TITLES: Record<number, string> = {
   405: "Method Not Allowed",
   409: "Conflict",
   415: "Unsupported Media Type",
-  426: "Upgrade Required",
   429: "Too Many Requests",
   500: "Internal Server Error",
   503: "Service Unavailable",
 };
+
+function problemBody(status: number, code: string, detail: string, title = STATUS_TITLES[status] ?? "Error") {
+  return { type: "about:blank", title, status, detail, code };
+}
+
+/** Better Auth clients also read message and have a distinct title for 422. */
+export function authProblemBody(status: number, code: string, message: string) {
+  return {
+    ...problemBody(status, code, message, status === 422 ? "Unprocessable Entity" : undefined),
+    message,
+  };
+}
 
 export function problem(
   c: Context,
@@ -22,15 +33,10 @@ export function problem(
   status: number = 400,
   extensions: Record<string, unknown> = {}
 ) {
-  const title = STATUS_TITLES[status] ?? "Error";
   return c.body(
     JSON.stringify({
       ...extensions,
-      type: "about:blank",
-      title,
-      status,
-      detail,
-      code,
+      ...problemBody(status, code, detail, status === 426 ? "Upgrade Required" : undefined),
     }),
     status as ContentfulStatusCode,
     {

@@ -7,7 +7,7 @@ import time
 import urllib.parse
 
 import browser_profile
-import cqu_login
+import cqu_login_shared as cqu_login
 from chromium_session import (
     ChromiumSession, CdpSession, build_chrome_args, cookie_to_cdp,
     cookies_to_storage_state, _first_page_websocket,

@@ -1,8 +1,9 @@
 import ts from 'typescript';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-const source = readFileSync('src/services/quicklogin/protocol-v3.ts','utf8');
-const ast = ts.createSourceFile('protocol-v3.ts',source,ts.ScriptTarget.Latest,true);
+const sourcePath = 'shared/quicklogin-protocol-v3.ts';
+const source = readFileSync(sourcePath, 'utf8');
+const ast = ts.createSourceFile(sourcePath, source, ts.ScriptTarget.Latest, true);
 type Schema = Record<string, unknown>;
 const declarations = new Map<string, ts.Node>();
 for(const statement of ast.statements){
@@ -57,4 +58,10 @@ for(let i=0;i<needed.length;i++){
  const refs=JSON.stringify(schema).matchAll(/#\/components\/schemas\/QuickloginV3([A-Za-z]+)/g);for(const ref of refs)if(!needed.includes(ref[1]!))needed.push(ref[1]!);
 }
 const digest=createHash('sha256').update(source).digest('hex');
-writeFileSync('src/api/openapi/quicklogin-v3.generated.ts',`// Generated from canonical protocol-v3.ts; SHA-256 ${digest}\nexport const QUICKLOGIN_V3_SCHEMAS: Record<string, Record<string, unknown>> = ${JSON.stringify(schemas,null,2)};\n`);
+const target = 'src/api/openapi/quicklogin-v3.generated.ts';
+const output = `// Generated from ${sourcePath}; SHA-256 ${digest}\nexport const QUICKLOGIN_V3_SCHEMAS: Record<string, Record<string, unknown>> = ${JSON.stringify(schemas,null,2)};\n`;
+if (process.argv.includes('--check')) {
+  if (readFileSync(target, 'utf8') !== output) throw new Error(`QuickLogin OpenAPI drift: regenerate ${target}`);
+} else {
+  writeFileSync(target, output);
+}

@@ -1,4 +1,4 @@
-import { OpenAPIHono } from "@hono/zod-openapi";
+import { OpenAPIHono, type z } from "@hono/zod-openapi";
 import type { Context, Env } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { problem } from "./problem";
@@ -6,16 +6,21 @@ import { problem } from "./problem";
 export class JsonBodyError extends Error {
   constructor(
     public readonly code: "UNSUPPORTED_MEDIA_TYPE" | "INVALID_BODY",
-    public readonly status: 415 | 400
+    public readonly status: 415 | 400,
+    options?: { cause?: unknown }
   ) {
-    super(code);
+    super(code, options);
     this.name = "JsonBodyError";
   }
 }
 
 export async function parseJsonBody<T>(
   request: Request,
-  schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
+  schema: {
+    safeParse(value: unknown):
+      | { success: true; data: T }
+      | { success: false; error: z.ZodError };
+  },
   options: { optionalEmpty?: boolean } = {}
 ): Promise<T> {
   const raw = await request.clone().text();
@@ -35,7 +40,9 @@ export async function parseJsonBody<T>(
     throw new JsonBodyError("INVALID_BODY", 400);
   }
   const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new JsonBodyError("INVALID_BODY", 400);
+  if (!parsed.success) {
+    throw new JsonBodyError("INVALID_BODY", 400, { cause: parsed.error });
+  }
   return parsed.data;
 }
 

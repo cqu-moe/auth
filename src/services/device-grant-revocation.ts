@@ -1,7 +1,7 @@
 import type { BetterAuthPlugin } from "better-auth";
 import type { Env } from "../types";
 import { QuickloginAccountClient } from "./quicklogin/account-client";
-import { isBanned } from "./oauth-tokens";
+import { isBanned } from "./account-status";
 
 // Native endpoints validate credentials/permissions before these write hooks.
 // Revoke first: a DO failure must not commit a password, ban or session deletion.

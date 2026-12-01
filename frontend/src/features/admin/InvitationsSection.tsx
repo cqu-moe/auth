@@ -16,48 +16,25 @@ import {
   TableRow,
 } from "@cqu-moe/ui";
 import MenuSelect from "../../components/MenuSelect";
-import type { EntitlementItem } from "../../components/entitlement-form";
-import { adminFetch } from "../../lib/api/admin";
+import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
+import type { EntitlementPreset, RegistrationInvitation } from "../../lib/api/types";
 import { InvitationsSkeleton } from "./AdminSkeletons";
 import { CopyButton, FieldLabel, Toggle } from "./ui";
 
-interface EntitlementPreset {
-  name: string;
-  items: EntitlementItem[];
-  updatedAt?: string;
-}
-
 type InvitationStatus = "active" | "in_use" | "expired" | "used" | "revoked";
 
-interface RegistrationInvitation {
-  code: string;
-  createdBy: string;
-  createdAt: string;
-  expiresAt: string;
-  claimedAt: string | null;
-  claimedByEmail: string | null;
-  usedAt: string | null;
-  usedByUserId: string | null;
-  revokedAt: string | null;
-  preset: string | null;
+// v1 RegistrationInvitation 允许附加字段但未声明领取信息；列表展示仍读取它们。
+type UiInvitation = RegistrationInvitation & {
   status: InvitationStatus;
-}
+  claimedAt?: string | null;
+  claimedByEmail?: string | null;
+  usedAt?: string | null;
+  usedByUserId?: string | null;
+  revokedAt?: string | null;
+};
 
-interface CreatedRegistrationInvitation extends RegistrationInvitation {
+interface CreatedRegistrationInvitation extends UiInvitation {
   registrationUrl: string;
-}
-
-// Read the message from a non-2xx response. The backend's errorResponse shape is
-// { detail: { error: { code, message } } }, so read that path (not body.error).
-async function readErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as {
-      detail?: { error?: { message?: string } };
-    };
-    return body?.detail?.error?.message ?? fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 const statusBadge: Record<InvitationStatus, { label: string; variant: string }> = {
@@ -69,7 +46,7 @@ const statusBadge: Record<InvitationStatus, { label: string; variant: string }> 
 };
 
 export function InvitationsSection() {
-  const [invitations, setInvitations] = useState<RegistrationInvitation[]>([]);
+  const [invitations, setInvitations] = useState<UiInvitation[]>([]);
   const [created, setCreated] = useState<CreatedRegistrationInvitation | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -94,16 +71,16 @@ export function InvitationsSection() {
         adminFetch("/admin/entitlement-presets"),
       ]);
       if (!res.ok) {
-        setError(await readErrorMessage(res, "加载注册邀请失败"));
+        setError(await adminErrorMessage(res, "加载注册邀请失败"));
         return;
       }
-      const body = (await res.json()) as { data: RegistrationInvitation[] };
+      const body = (await res.json()) as { data: UiInvitation[] };
       setInvitations(body.data ?? []);
       setHasLoaded(true);
       if (settingsRes.ok) {
-        const settings = (await settingsRes.json()) as { invitationRequired?: boolean };
-        if (typeof settings.invitationRequired === "boolean") {
-          setInvitationRequired(settings.invitationRequired);
+        const settings = (await settingsRes.json()) as { data: { invitationRequired?: boolean } };
+        if (typeof settings.data.invitationRequired === "boolean") {
+          setInvitationRequired(settings.data.invitationRequired);
         }
       }
       if (presetsRes.ok) {
@@ -136,7 +113,7 @@ export function InvitationsSection() {
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
       } else {
-        setError(await readErrorMessage(res, "保存注册政策失败"));
+        setError(await adminErrorMessage(res, "保存注册政策失败"));
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -155,7 +132,7 @@ export function InvitationsSection() {
         body: JSON.stringify({ preset: createPreset || null }),
       });
       if (!res.ok) {
-        setError(await readErrorMessage(res, "生成邀请码失败"));
+        setError(await adminErrorMessage(res, "生成邀请码失败"));
         return;
       }
       const body = (await res.json()) as { data: CreatedRegistrationInvitation };
@@ -177,7 +154,7 @@ export function InvitationsSection() {
         { method: "DELETE" }
       );
       if (!res.ok) {
-        setError(await readErrorMessage(res, "撤销邀请码失败"));
+        setError(await adminErrorMessage(res, "撤销邀请码失败"));
         return;
       }
       await fetchInvitations();

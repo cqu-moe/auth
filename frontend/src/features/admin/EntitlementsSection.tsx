@@ -16,30 +16,11 @@ import {
   summarizeItems,
   validateEntitlementForm,
   type EntitlementForm,
-  type EntitlementItem,
 } from "../../components/entitlement-form";
-import { adminFetch } from "../../lib/api/admin";
+import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
+import type { EntitlementPreset } from "../../lib/api/types";
 import { EntitlementsSkeleton } from "./AdminSkeletons";
 import { FieldLabel, Modal } from "./ui";
-
-interface EntitlementPreset {
-  name: string;
-  items: EntitlementItem[];
-  updatedAt?: string;
-}
-
-// Read the message from a non-2xx response. The backend's errorResponse shape is
-// { detail: { error: { code, message } } }, so read that path (not body.error).
-async function readErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as {
-      detail?: { error?: { message?: string } };
-    };
-    return body?.detail?.error?.message ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 function PresetEditor({
   name,
@@ -85,7 +66,7 @@ function PresetEditor({
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
       } else {
-        setError(await readErrorMessage(res, "保存失败，请稍后重试"));
+        setError(await adminErrorMessage(res, "保存失败，请稍后重试"));
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -183,11 +164,11 @@ export function EntitlementsSection() {
         setPresets(data.data ?? []);
         setHasLoaded(true);
       } else {
-        setError(await readErrorMessage(presetsRes, "加载预设失败"));
+        setError(await adminErrorMessage(presetsRes, "加载预设失败"));
       }
       if (defaultRes.ok) {
-        const data = (await defaultRes.json()) as { preset: string | null };
-        setDefaultPreset(data.preset ?? null);
+        const data = (await defaultRes.json()) as { data: { preset: string | null } };
+        setDefaultPreset(data.data.preset);
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -222,7 +203,7 @@ export function EntitlementsSection() {
         setError("需要 superAdmin 权限");
       } else {
         setDefaultState("idle");
-        setError(await readErrorMessage(res, "保存默认权益失败"));
+        setError(await adminErrorMessage(res, "保存默认权益失败"));
       }
     } catch {
       setDefaultState("idle");
@@ -245,7 +226,7 @@ export function EntitlementsSection() {
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
       } else {
-        setError(await readErrorMessage(res, "删除失败，请稍后重试"));
+        setError(await adminErrorMessage(res, "删除失败，请稍后重试"));
       }
     } catch {
       setError("网络错误，请稍后重试");

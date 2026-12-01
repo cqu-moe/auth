@@ -4,10 +4,10 @@ import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api
 import { parseCookies } from "better-auth/cookies";
 import { secondFactorMethods } from "./login-second-factor";
 import { generateRandomString } from "better-auth/crypto";
-import { Resend } from "resend";
 import { z } from "zod";
 import type { Env } from "../types";
 import { getSudo } from "./auth-strength";
+import { sendAuthEmail } from "./auth-emails";
 
 export type FlowPurpose = "registration" | "change_email" | "passkey_recovery" | "legacy_login";
 export type AccountFlow = {
@@ -204,13 +204,11 @@ async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: Accoun
     .filter(Boolean)
     .join("\n\n");
   try {
-    const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send({
-      from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>",
+    await sendAuthEmail(env, {
       to: recipient,
       subject: purpose,
       text,
     });
-    if (error) throw new Error();
   } catch {
     await db.batch([
       db.prepare("DELETE FROM account_email_proof WHERE tokenHash=?").bind(tokenHash),

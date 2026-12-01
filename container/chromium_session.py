@@ -20,7 +20,6 @@ from types import SimpleNamespace
 import aiohttp
 
 import browser_profile
-import cqu_login
 
 STORAGE_PAGE_TIMEOUT_S = 10.0
 PROFILE_CLEANUP_TIMEOUT_S = 2.0

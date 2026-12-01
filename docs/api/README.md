@@ -12,8 +12,8 @@ unsupported `uniqueItems` constraints remain application-validated.
 `auth-policy.json` records the exact authentication policy and evidence source for every runtime operation.
 `shared/api-types.generated.ts` is generated from the complete contract and must not be edited manually.
 
-The current build has 193 operations: 187 canonical, one WebSocket handshake,
-zero legacy operations, and five permanent discovery operations. Generation
+The generated endpoint manifest classifies each operation as canonical HTTP,
+WebSocket, or permanent discovery. Retired business paths have no entries. Generation
 fails unless the runtime, complete OpenAPI, Cloudflare projection, endpoint manifest,
 coverage manifest, and authentication policy have exactly the same operation set and operation IDs.
 
@@ -52,7 +52,32 @@ Password, recovery-code, TOTP-secret and session-token fields are `writeOnly` in
 both the complete contract and the Cloudflare projection. The Cloudflare
 projection also drops `pattern` constraints; the application still enforces them.
 
+## OAuth client edits
+
+Creation and editing accept the same enumerated authentication methods, client
+types, subject types, grants and response types. The `authorization_code` grant
+requires the `code` response type. A client with only `client_credentials` uses
+`response_types: []`.
+
+On `PATCH /api/v1/admin/oauth-clients/{id}`, omitting `token_endpoint_auth_method`
+keeps the existing method. An explicit `null` resets it to `client_secret_basic`.
+The resulting configuration must be valid for the client type. To convert a
+public client to confidential, send `type: "web"` with the new method. The
+successful response returns the newly issued secret once.
+
+Client edits and secret rotations compare the stored credentials, application type,
+grants, response types and redirect URIs at commit. If one of these fields has
+changed, the stale request returns `409 OAUTH_CLIENT_CHANGED` and writes nothing. Refresh the client
+before retrying. Repeating a completed conversion preserves the issued secret.
+
 ## QuickLogin contract boundaries
+
+The Worker and SPA import the v3 wire contract directly from
+`shared/quicklogin-protocol-v3.ts`. The API generation and check commands derive
+the local OpenAPI schemas from this file. For a separately checked out extension,
+`node scripts/generate-quicklogin-protocol.mjs --extension-root <checkout> --check`
+compares its standalone contract and digest byte for byte. Omit `--check` to
+regenerate the extension copy.
 
 - `GET` device list and device `DELETE` use the Auth website Cookie and require the
   configured website origin at runtime where applicable.

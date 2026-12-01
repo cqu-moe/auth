@@ -4,8 +4,7 @@ import {
   QuickloginAccountClientError,
 } from "./account-client";
 import { DEVICE_SCOPE, type ErrorCode } from "./contracts";
-import { createHash } from "@better-auth/utils/hash";
-import { base64Url } from "@better-auth/utils/base64";
+import { hashStoredOAuthToken } from "../oauth-tokens";
 
 export const QUICKLOGIN_OFFICIAL_METADATA_KEY = "quickloginOfficial";
 
@@ -87,11 +86,7 @@ export async function quickloginAccessTokenClaims(
   }
 }
 
-interface OAuthTokenRow {
-  id: string;
-}
-
-interface RefreshTokenRow extends OAuthTokenRow {
+interface RefreshTokenRow {
   clientId: string;
   userId: string;
   referenceId?: string | null;
@@ -107,13 +102,6 @@ interface RefreshTokenAdapter {
     model: string;
     where: Array<{ field: string; value: unknown }>;
   }): Promise<T | null>;
-}
-
-async function hashStoredToken(token: string): Promise<string> {
-  const digest = await createHash("SHA-256").digest(
-    new TextEncoder().encode(token)
-  );
-  return base64Url.encode(new Uint8Array(digest), { padding: false });
 }
 
 export async function assertQuickloginRefreshAllowed(
@@ -137,7 +125,7 @@ export async function assertQuickloginRefreshAllowed(
   const row = await adapter.findOne<RefreshTokenRow>({
     model: "oauthRefreshToken",
     where: [
-      { field: "token", value: await hashStoredToken(input.refreshToken) },
+      { field: "token", value: await hashStoredOAuthToken(input.refreshToken) },
     ],
   });
   if (
@@ -183,62 +171,4 @@ export async function assertQuickloginRefreshAllowed(
     }
     throw error;
   }
-}
-
-export async function revokeProviderGrantFamily(
-  env: Env,
-  userId: string,
-  clientId: string,
-  grantId: string
-): Promise<void> {
-  if (
-    !userId ||
-    !clientId ||
-    !grantId ||
-    clientId !== env.QUICKLOGIN_CLIENT_ID
-  ) {
-    throw new QuickloginOAuthError("FORBIDDEN");
-  }
-
-  const { createAuth } = await import("../../auth");
-  const auth = createAuth(
-    env,
-    new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/token`)
-  );
-  const ctx = await auth.$context;
-  const where = [
-    { field: "userId", value: userId },
-    { field: "clientId", value: clientId },
-    { field: "referenceId", value: grantId },
-  ];
-
-  await ctx.adapter.deleteMany({
-    model: "oauthAccessToken",
-    where,
-  });
-
-  for (;;) {
-    const rows = await ctx.adapter.findMany<OAuthTokenRow>({
-      model: "oauthRefreshToken",
-      where: [...where, { field: "revoked", operator: "eq", value: null }],
-      limit: 100,
-    });
-    if (rows.length === 0) break;
-    const revokedAt = new Date();
-    for (const row of rows) {
-      await ctx.adapter.update({
-        model: "oauthRefreshToken",
-        where: [
-          { field: "id", value: row.id },
-          { field: "revoked", operator: "eq", value: null },
-        ],
-        update: { revoked: revokedAt },
-      });
-    }
-  }
-
-  await ctx.adapter.deleteMany({
-    model: "oauthAccessToken",
-    where,
-  });
 }
