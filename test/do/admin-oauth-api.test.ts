@@ -6,6 +6,30 @@ import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { createApiFixture } from "./api-fixture";
 import { pauseBatch } from "./pause-batch";
 
+// Hold the stale write before its OAuth client UPDATE commits, run the
+// competing request against the real database, then release the stale write.
+async function overlapOAuthWrite(
+  path: string,
+  staleInit: RequestInit,
+  concurrentRequest: () => Promise<Response>,
+) {
+  const barrier = pauseBatch(/update "oauthClient" set/i);
+  const pending = Promise.resolve(createApp().request(
+    new URL(path, env.BETTER_AUTH_URL), staleInit,
+    { ...env, DATABASE: barrier.database }, createExecutionContext()
+  ));
+  let winner: Response;
+  try {
+    await Promise.race([barrier.arrived, pending.then(response => {
+      throw new Error(`First request completed before the OAuth write: ${response.status}`);
+    })]);
+    winner = await concurrentRequest();
+  } finally {
+    barrier.resume();
+  }
+  return { stale: await pending, winner };
+}
+
 describe("admin OAuth API v1", () => {
   it("requires an administrator session to read client configuration and scopes", async () => {
     const fixture = await createApiFixture();
@@ -133,21 +157,9 @@ describe("admin OAuth API v1", () => {
           ? { token_endpoint_auth_method: "client_secret_basic", type: "web", client_name: name }
           : {}),
       });
-      const barrier = pauseBatch(/update "oauthClient" set/i);
-      const pending = Promise.resolve(createApp().request(
-        new URL(path, env.BETTER_AUTH_URL), request("Stale edit"),
-        { ...env, DATABASE: barrier.database }, createExecutionContext()
-      ));
-      let winner: Response;
-      try {
-        await Promise.race([barrier.arrived, pending.then(response => {
-          throw new Error(`First request completed before the OAuth write: ${response.status}`);
-        })]);
-        winner = await fixture.request(path, request("Committed edit"));
-      } finally {
-        barrier.resume();
-      }
-      const stale = await pending;
+      const { stale, winner } = await overlapOAuthWrite(
+        path, request("Stale edit"), () => fixture.request(path, request("Committed edit")),
+      );
       expect(winner.status).toBe(converting ? 200 : 201);
       expect(stale.status).toBe(409);
       expect(stale.headers.get("cache-control")).toBe("no-store");
@@ -164,6 +176,41 @@ describe("admin OAuth API v1", () => {
         .bind(client_id).first<{ name: string; clientSecret: string }>();
       expect(row?.name).toBe(converting ? "Committed edit" : "Initial name");
       expect(row?.clientSecret === await hashOAuthClientSecret(client_secret)).toBe(true);
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("reports a deleted client as 404 when a stale edit loses to deletion", async () => {
+    const fixture = await createApiFixture();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      headers.set("content-type", "application/json");
+      const created = await fixture.request("/api/v1/admin/oauth-clients", {
+        method: "POST", headers,
+        body: JSON.stringify({
+          client_name: "Initial name",
+          type: "web",
+          redirect_uris: ["https://client.example/callback"],
+        }),
+      });
+      expect(created.status).toBe(201);
+      const { data: { client_id } } = await created.json<{ data: { client_id: string } }>();
+      const path = `/api/v1/admin/oauth-clients/${client_id}`;
+      const { stale, winner } = await overlapOAuthWrite(
+        path,
+        { method: "PATCH", headers, body: JSON.stringify({ client_name: "Stale edit" }) },
+        () => fixture.request(path, { method: "DELETE", headers }),
+      );
+      expect(winner.status).toBe(204);
+      expect(stale.status).toBe(404);
+      expect(stale.headers.get("cache-control")).toBe("no-store");
+      const missing = await stale.json();
+      expect(missing).toMatchObject({ code: "NOT_FOUND" });
+      expect(missing).not.toHaveProperty("data");
+      const row = await fixture.database.prepare("SELECT COUNT(*) AS count FROM oauthClient WHERE clientId = ?")
+        .bind(client_id).first<{ count: number }>();
+      expect(row?.count).toBe(0);
     } finally {
       await fixture.close();
     }
