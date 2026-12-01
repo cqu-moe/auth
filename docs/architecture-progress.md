@@ -58,6 +58,16 @@
 | 刷新令牌撤销 | 按用户或单个授权批量更新有效记录，以影响行数为零作为结束条件。授权撤销在最后复查访问令牌。见 `oauth-token-revocation.do.test.ts` |
 | 生产依赖图 | 检查器识别根测试目录及两种测试辅助文件。当前图含 260 个 TypeScript 模块、796 条直接依赖和零个循环。见 `check-boundaries.test.ts` 和[决策 0014](adr/0014-production-module-dependencies.md) |
 
+### 第二轮审查
+
+| 复核项 | 修复与回归入口 |
+| --- | --- |
+| OAuth 客户端元数据 | 创建和编辑共用五个字段的枚举。仅修改授权类型或响应类型时，编辑会结合已存字段校验。旧行中两列均为 NULL 时仍可改名，机密客户端仅用 `client_credentials` 时可提交空响应类型。管理表单的显示值与提交值都由所选授权类型推导。见 `auth-api-migration.test.ts`、`OAuthClientsSection.test.tsx` |
+| 一次性密钥的并发写入 | 暂停一次真实 D1 提交，让第二个请求先完成。修复前两次转换都返回 200，两次轮换都返回 201。修复后每组只有成功写入的请求拿到密钥，另一笔返回 409，D1 中的摘要与成功响应一致。若第二个请求删除了客户端，等待中的编辑返回 404。重复转换只返回客户端 ID。见 `admin-oauth-api.test.ts` |
+| 请求内认证实例 | 创建、编辑、轮换和删除客户端时，同一次管理操作沿用同一 Better Auth 实例。权限检查消费请求头，读取与条件写入使用该实例的 adapter。见[决策 0015](adr/0015-v1-response-ownership.md) |
+| 管理员修改学校绑定 | 请求体和 OpenAPI 共同使用严格的状态 schema。JSON `null`、多余字段和错误媒体类型分别返回 400、400、415。状态缺失或非法仍返回 `INVALID_STATUS`。Workers 用例同时读取两张 D1 表和 DO 状态，核实拒绝请求没有改变绑定。见 `admin-cqu-binding-api.test.ts` |
+| 根目录浏览器测试 | Worker 的类型导入和 SPA 的运行时导入只要指向根目录 `e2e/`，都会被生产边界门禁拒绝。两例均包含在 `check-boundaries.test.ts` 的 18 项回归中 |
+
 ## 优化任务池
 
 已迁移的重复实现见上方批次。以下各项保留现有所有权，出现表中条件时再开批次。
