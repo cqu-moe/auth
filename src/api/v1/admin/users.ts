@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import { APIError } from "better-auth/api";
 import { createAuth } from "../../../auth";
 import { requireAdmin } from "../../../middleware/authentication";
-import { admin as legacyAdmin } from "../../../routes/admin";
 import type { HonoEnv } from "../../../types";
 import { problem } from "../../problem";
 import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../../validation";
@@ -85,15 +84,56 @@ export function createAdminUsersApi() {
   });
 
   api.patch("/:id/cqu-binding", async (c) => {
-    const url = new URL(c.req.url);
-    url.pathname = `/users/${encodeURIComponent(c.req.param("id"))}/cqu-binding`;
-    const response = await legacyAdmin.request(new Request(url, c.req.raw), undefined, c.env);
-    const body = await response.json() as Record<string, any>;
-    if (!response.ok) {
-      if (typeof body.status === "number") return new Response(JSON.stringify(body), response);
-      return problem(c, body.detail?.error?.code ?? "INTERNAL_ERROR", body.detail?.error?.message ?? "更新失败", response.status);
+    const userId = c.req.param("id");
+    const body = await c.req
+      .json<{ status?: string }>()
+      .catch(() => ({}) as { status?: string });
+    const { status } = body;
+    if (status !== "revoked" && status !== "active") {
+      return problem(
+        c,
+        "INVALID_STATUS",
+        'status 必须是 "revoked" 或 "active"',
+        400
+      );
     }
-    return c.json({ data: { status: body.status } });
+
+    try {
+      // Refuse while a self-service unbind is still draining; a reactivation
+      // must never erase that deletion intent.
+      const pending = await c.env.DATABASE.prepare(
+        "SELECT 1 AS pending FROM cqu_bind_addresses WHERE user_id = ? AND status = 'deleting' UNION ALL SELECT 1 FROM cqu_credentials WHERE user_id = ? AND status = 'deleting'"
+      ).bind(userId, userId).first();
+      if (pending) {
+        return problem(c, "CQU_BINDING_UPDATE_FAILED", "解绑尚未完成，请先重试解绑", 409);
+      }
+      // Include legacy credentials-only accounts; preserve a concurrently started
+      // deletion by excluding 'deleting' rows from the flip.
+      await c.env.DATABASE.batch([
+        c.env.DATABASE.prepare("UPDATE cqu_bind_addresses SET status = ? WHERE user_id = ? AND status != 'deleting'").bind(status, userId),
+        c.env.DATABASE.prepare("UPDATE cqu_credentials SET status = ? WHERE user_id = ? AND status != 'deleting'").bind(status, userId),
+      ]);
+
+      // revoked → DO /revoke (status → revoked, stop keepalive/relogin alarm);
+      // active → DO /unrevoke (status → expired + fire alarm now).
+      // An uninitialised DO is a safe no-op that only stores the status.
+      const action = status === "revoked" ? "revoke" : "unrevoke";
+      const stub = c.env.CQU_SESSION.get(c.env.CQU_SESSION.idFromName(userId));
+      // The DO reports inner failures as 500 JSON without rejecting. Without
+      // this check D1 would already be flipped while the caller sees success.
+      const response = await stub.fetch(
+        new Request(`https://do/${action}`, { method: "POST" })
+      );
+      if (!response.ok) {
+        return problem(c, "CQU_BINDING_UPDATE_FAILED", "DO 操作失败，请重试", 500);
+      }
+      return c.json({ data: { status } });
+    } catch (error) {
+      console.error(
+        `[admin] cqu-binding ${status} failed for userId=${userId}: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return problem(c, "CQU_BINDING_UPDATE_FAILED", "更新 CQU 绑定状态失败", 500);
+    }
   });
 
   return api;
