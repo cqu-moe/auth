@@ -8,6 +8,7 @@ import type { HonoEnv } from "../../../types";
 import { problem } from "../../problem";
 import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../../validation";
 import {
+  DEFAULT_TOKEN_ENDPOINT_AUTH_METHOD,
   OAuthClientCreateBody,
   OAuthClientPatchBody,
   OAuthClientScopesBody,
@@ -120,6 +121,11 @@ export function createAdminOAuthClientsApi() {
     }
     const input = await parseBody(c, OAuthClientPatchBody);
     if (input instanceof Response) return input;
+    // A null method resets to the provider default. Validate and persist the
+    // same method and use it to decide whether this edit needs a new secret.
+    if (input.token_endpoint_auth_method === null) {
+      input.token_endpoint_auth_method = DEFAULT_TOKEN_ENDPOINT_AUTH_METHOD;
+    }
     const clientId = c.req.param("id");
     const dbUpdate = oauthClientUpdateToSchema(input);
     if (Object.keys(dbUpdate).length === 0) {

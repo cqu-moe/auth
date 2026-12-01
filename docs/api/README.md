@@ -52,6 +52,14 @@ Password, recovery-code, TOTP-secret and session-token fields are `writeOnly` in
 both the complete contract and the Cloudflare projection. The Cloudflare
 projection also drops `pattern` constraints; the application still enforces them.
 
+## OAuth client edits
+
+On `PATCH /api/v1/admin/oauth-clients/{id}`, omitting `token_endpoint_auth_method`
+keeps the existing method. An explicit `null` resets it to `client_secret_basic`.
+The resulting configuration must be valid for the client type. To convert a
+public client to confidential, send `type: "web"` with the new method. The
+successful response returns the newly issued secret once.
+
 ## QuickLogin contract boundaries
 
 The Worker and SPA import the v3 wire contract directly from

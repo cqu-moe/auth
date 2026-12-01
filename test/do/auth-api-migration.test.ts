@@ -126,7 +126,7 @@ describe("Better Auth v1 migration", () => {
     }
   });
 
-  it("completes a PKCE authorization-code exchange through canonical endpoints", async () => {
+  it("keeps a public client usable when an edit would require a client secret", async () => {
     const fixture = await createApiFixture();
     try {
       const admin = await fixture.signIn("superAdmin");
@@ -146,6 +146,17 @@ describe("Better Auth v1 migration", () => {
       });
       expect(created.status).toBe(201);
       const clientId = (await created.json() as { data: { client_id: string } }).data.client_id;
+      const clientPath = `/api/v1/admin/oauth-clients/${clientId}`;
+      const edited = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ client_name: "Renamed PKCE fixture" }),
+      });
+      expect(edited.status).toBe(200);
+      const reset = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ token_endpoint_auth_method: null }),
+      });
+      expect(reset.status).toBe(400);
+      expect(await reset.json()).toMatchObject({ code: "INVALID_CLIENT_METADATA" });
+
       const session = await fixture.signIn("user");
       const verifier = "local-pkce-verifier-0123456789-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -210,6 +221,14 @@ describe("Better Auth v1 migration", () => {
       });
       expect(refreshed.status).toBe(200);
       expect(await refreshed.json()).toMatchObject({ access_token: expect.any(String) });
+
+      const converted = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ type: "web", token_endpoint_auth_method: null }),
+      });
+      expect(converted.status).toBe(200);
+      expect(await converted.json()).toMatchObject({ data: { client_id: clientId, client_secret: expect.any(String) } });
+      expect(await fixture.database.prepare("SELECT tokenEndpointAuthMethod FROM oauthClient WHERE clientId = ?")
+        .bind(clientId).first("tokenEndpointAuthMethod")).toBe("client_secret_basic");
     } finally {
       await fixture.close();
     }
