@@ -26,6 +26,8 @@ function fixture(files: Record<string, string>) {
   return root;
 }
 
+const matching = (errors: string[], text: string) => errors.filter(error => error.includes(text));
+
 describe("production imports", () => {
   it("accepts both runtimes depending on the same shared module", () => {
     const result = checkBoundaries(fixture({
@@ -37,17 +39,20 @@ describe("production imports", () => {
     expect(result.imports["frontend/src/page.tsx"]).toEqual(["shared/value.ts"]);
   });
 
-  it("rejects imports between runtime implementations and runtime-specific shared dependencies", () => {
+  it("rejects imports between runtime implementations and any non-local shared dependency", () => {
     const result = checkBoundaries(fixture({
       "src/private.ts": 'export * from "../frontend/src/page";',
       "frontend/src/page.ts": 'import type { Data } from "@/private";',
-      "shared/value.ts": 'import type { Context } from "hono";',
+      "shared/value.ts": 'import type { Context } from "hono"; import { Resend } from "resend"; void new Resend(""); export type { Context };',
+      "shared/other.ts": 'import { value } from "../src/private"; export { value };',
     }));
-    expect(result.errors).toEqual(expect.arrayContaining([
-      expect.stringContaining("backend import resolves into frontend"),
-      expect.stringContaining("frontend import resolves into backend"),
-      expect.stringContaining("shared import is not runtime-neutral"),
-    ]));
+    expect(matching(result.errors, "backend import resolves into frontend")).toHaveLength(1);
+    expect(matching(result.errors, "frontend import resolves into backend")).toHaveLength(1);
+    expect(matching(result.errors, "shared import is not runtime-neutral")).toEqual([
+      'shared/other.ts: shared import is not runtime-neutral: ../src/private',
+      'shared/value.ts: shared import is not runtime-neutral: hono',
+      'shared/value.ts: shared import is not runtime-neutral: resend',
+    ]);
   });
 
   it("reports the actual cycle through an alias, a re-export and a type import", () => {
@@ -60,5 +65,81 @@ describe("production imports", () => {
       "import cycle: src/a.ts -> src/b.ts -> src/nested/index.ts -> src/a.ts",
     );
     expect(checkBoundaries(fixture({ ...files, "src/nested/index.ts": "export type A = string;" })).errors).toEqual([]);
+  });
+
+  it("follows require, no-substitution templates and literal dynamic imports", () => {
+    const result = checkBoundaries(fixture({
+      "src/a.ts": 'const { b } = require(`./b`); export const a = () => b;\n',
+      "src/b.ts": 'export const b = async () => (await import("./c")).c;\n',
+      "src/c.ts": 'export const c = require("./a").a;\n',
+    }));
+    expect(result.imports["src/a.ts"]).toEqual(["src/b.ts"]);
+    expect(result.imports["src/b.ts"]).toEqual(["src/c.ts"]);
+    expect(result.imports["src/c.ts"]).toEqual(["src/a.ts"]);
+    expect(result.errors).toContain("import cycle: src/a.ts -> src/b.ts -> src/c.ts -> src/a.ts");
+  });
+
+  it("follows import-equals require and dynamic import with import attributes", () => {
+    const result = checkBoundaries(fixture({
+      "src/a.ts": 'import alias = require("./b"); export const a = () => alias.b;\n',
+      "src/b.ts": 'export const b = async () => (await import("./c", { with: { type: "json" } })).c;\n',
+      "src/c.ts": 'import type T = require("./a"); export const c: T = { a: 1 };\n',
+    }));
+    expect(result.imports["src/a.ts"]).toEqual(["src/b.ts"]);
+    expect(result.imports["src/b.ts"]).toEqual(["src/c.ts"]);
+    expect(result.imports["src/c.ts"]).toEqual(["src/a.ts"]);
+    expect(result.errors).toContain("import cycle: src/a.ts -> src/b.ts -> src/c.ts -> src/a.ts");
+  });
+
+  it("rejects computed module paths instead of dropping them from the graph", () => {
+    const result = checkBoundaries(fixture({
+      "src/a.ts": 'export const load = () => import("./" + name);\n',
+      "src/b.ts": 'const name = "./a"; export const b = () => import(name);\n',
+      "src/c.ts": 'export const c = () => import(`./a/${name}`);\n',
+      "src/d.ts": 'const { a } = require(["./a"].join(""))\n',
+      "src/e.ts": 'export const e = () => import("./" + name, { with: { type: "json" } });\n',
+      "src/f.ts": 'import alias = require(name); export const f = alias;\n',
+      "src/name.ts": "export const name = 'a';\n",
+    }));
+    expect(matching(result.errors, "module path is not a static string")).toEqual([
+      "src/a.ts: module path is not a static string",
+      "src/b.ts: module path is not a static string",
+      "src/c.ts: module path is not a static string",
+      "src/d.ts: module path is not a static string",
+      "src/e.ts: module path is not a static string",
+      "src/f.ts: module path is not a static string",
+    ]);
+  });
+
+  it("excludes test files from the graph and rejects production imports that reach them", () => {
+    const result = checkBoundaries(fixture({
+      "src/a.ts": 'import { helper } from "./a.spec"; export const a = helper;\n',
+      "src/a.spec.ts": 'import { a } from "./a"; export const helper = a;\n',
+      "src/flow.ts": 'import { tool } from "./test-utils/tool"; export const flow = tool;\n',
+      "src/test-utils/tool.ts": "export const tool = 1;\n",
+      "src/page.tsx": 'import { fixture } from "../__tests__/fixture"; export const page = fixture;\n',
+      "src/__tests__/fixture.ts": "export const fixture = 1;\n",
+      "src/free.ts": 'import { a } from "./a.test"; export const free = a;\n',
+      "src/a.test.ts": 'import { a } from "./a"; export const a = a;\n',
+      "src/nested/__tests__/deep.ts": "export const deep = 1;\n",
+      "src/ok.ts": "export const ok = 1;\n",
+    }));
+    expect(Object.keys(result.imports).filter(file => /(?:\.spec\.|\.test\.|test-utils|__tests__)/.test(file))).toEqual([]);
+    expect(matching(result.errors, "production import reaches a test-only file").sort()).toEqual([
+      "src/a.ts: production import reaches a test-only file: ./a.spec",
+      "src/flow.ts: production import reaches a test-only file: ./test-utils/tool",
+      "src/free.ts: production import reaches a test-only file: ./a.test",
+      "src/page.tsx: production import reaches a test-only file: ../__tests__/fixture",
+    ]);
+  });
+
+  it("keeps test helpers reachable from other test helpers without reporting a production cycle", () => {
+    const result = checkBoundaries(fixture({
+      "src/a.ts": "export const a = 1;\n",
+      "src/a.test.ts": 'import { a } from "./a"; import { helper } from "./test-utils/helper"; void a; void helper;\n',
+      "src/test-utils/helper.ts": 'import { a } from "../a.test"; void a; export const helper = 1;\n',
+    }));
+    expect(result.errors).toEqual([]);
+    expect(result.imports["src/a.ts"]).toEqual([]);
   });
 });
