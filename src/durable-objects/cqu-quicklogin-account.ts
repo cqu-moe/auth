@@ -31,7 +31,7 @@ import {
 import { selectQuotaDevices, validateDeviceLimit } from "../services/quicklogin/policy";
 import { projectAccount } from "../services/quicklogin/projection";
 import { QuickloginDeviceClient } from "../services/quicklogin/device-client";
-import { revokeProviderGrantFamily } from "../services/quicklogin/oauth-grants";
+import { revokeProviderGrantFamily } from "../services/quicklogin/provider-revocation";
 
 const ACCOUNT_KEY = "account";
 const RESET_WATCH = "passwordResetWatchUntil";

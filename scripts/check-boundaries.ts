@@ -1,67 +1,84 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve, dirname, extname } from "node:path";
+import { readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
+import { dirname, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
 
-function filesUnder(path: string): string[] {
-  return readdirSync(path).flatMap((name) => {
-    const entry = resolve(path, name);
-    return statSync(entry).isDirectory()
-      ? filesUnder(entry)
-      : /\.(?:ts|tsx)$/.test(name) ? [entry] : [];
-  });
+type ImportGraph = Record<string, string[]>;
+
+function compilerOptions(configPath: string) {
+  const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
+  if (error) throw new Error(ts.flattenDiagnosticMessageText(error.messageText, "\n"));
+  return ts.parseJsonConfigFileContent(config, ts.sys, dirname(configPath)).options;
 }
 
-function resolveLocal(from: string, specifier: string) {
-  const base = resolve(dirname(from), specifier);
-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, resolve(base, "index.ts"), resolve(base, "index.tsx")]) {
-    try { if (statSync(candidate).isFile()) return candidate; } catch { /* try next */ }
-  }
-  return base;
-}
-
-export function checkBoundaries(root: string): string[] {
+function importCycles(graph: ImportGraph): string[] {
+  const complete = new Set<string>();
+  const path: string[] = [];
+  const visiting = new Map<string, number>();
   const errors: string[] = [];
-  const backend = resolve(root, "src");
-  const frontend = resolve(root, "frontend/src");
-  const shared = resolve(root, "shared");
-  const inspect = (file: string, area: "frontend" | "shared") => {
-    if (file.endsWith(".test.ts") || file.endsWith(".test.tsx")) return;
-    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
-    const visit = (node: ts.Node) => {
-      let specifier: string | undefined;
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-        specifier = node.moduleSpecifier.text;
-      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) {
-        specifier = node.arguments[0].text;
-      }
-      if (specifier) {
-        const target = specifier.startsWith(".") ? resolveLocal(file, specifier) : null;
-        if (area === "frontend" && (specifier.startsWith("@/") || target === backend || target?.startsWith(`${backend}/`))) {
-          errors.push(`${file}: frontend import resolves into backend src: ${specifier}`);
-        }
-        if (area === "shared") {
-          const packageName = specifier.split("/")[0];
-          if (["react", "hono", "drizzle-orm", "cloudflare:workers"].includes(packageName) || (target && !target.startsWith(`${shared}/`))) {
-            errors.push(`${file}: shared import is not runtime-neutral: ${specifier}`);
-          }
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  };
-  for (const file of filesUnder(frontend)) inspect(file, "frontend");
-  for (const file of filesUnder(shared)) inspect(file, "shared");
+  function visit(file: string) {
+    if (complete.has(file)) return;
+    const start = visiting.get(file);
+    if (start !== undefined) {
+      errors.push("import cycle: " + [...path.slice(start), file].join(" -> "));
+      return;
+    }
+    visiting.set(file, path.length);
+    path.push(file);
+    for (const target of graph[file]) visit(target);
+    path.pop();
+    visiting.delete(file);
+    complete.add(file);
+  }
+  for (const file of Object.keys(graph)) visit(file);
   return errors;
 }
 
+export function checkBoundaries(root: string) {
+  const name = (file: string) => relative(root, file).split(sep).join("/");
+  const backend = compilerOptions(resolve(root, "tsconfig.json"));
+  const frontend = compilerOptions(resolve(root, "frontend/tsconfig.app.json"));
+  const files = ["src", "shared", "frontend/src"].flatMap(dir =>
+    ts.sys.readDirectory(resolve(root, dir), [".ts", ".tsx"], ["**/*.test.ts", "**/*.test.tsx", "**/test-utils/**"]),
+  ).sort();
+  const sources = new Set(files);
+  const imports: ImportGraph = {};
+  const errors: string[] = [];
+  for (const file of files) {
+    const from = name(file);
+    const isFrontend = from.startsWith("frontend/src/");
+    const targets = new Set<string>();
+    for (const { fileName: specifier } of ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles) {
+      const result = ts.resolveModuleName(specifier, file, isFrontend ? frontend : backend, ts.sys).resolvedModule;
+      const local = result && !result.isExternalLibraryImport ? result.resolvedFileName :
+        specifier.startsWith(".") ? resolve(dirname(file), specifier) : undefined;
+      const to = local && name(local);
+      if (isFrontend && (specifier.startsWith("@/") || to?.startsWith("src/"))) {
+        errors.push(`${from}: frontend import resolves into backend src: ${specifier}`);
+      }
+      if (from.startsWith("src/") && to?.startsWith("frontend/")) {
+        errors.push(`${from}: backend import resolves into frontend: ${specifier}`);
+      }
+      if (from.startsWith("shared/") && ((to && !to.startsWith("shared/")) ||
+          isBuiltin(specifier) || ["react", "hono", "drizzle-orm", "cloudflare:workers"].includes(specifier.split("/")[0]))) {
+        errors.push(`${from}: shared import is not runtime-neutral: ${specifier}`);
+      }
+      if (local && sources.has(local)) targets.add(name(local));
+    }
+    imports[from] = [...targets].sort();
+  }
+  return { imports, errors: [...errors, ...importCycles(imports)] };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const errors = checkBoundaries(resolve(process.argv[2] ?? process.cwd()));
+  const args = process.argv.slice(2);
+  const { imports, errors } = checkBoundaries(resolve(args.find(arg => arg !== "--graph") ?? process.cwd()));
+  if (args.includes("--graph")) console.log(JSON.stringify(imports, null, 2));
   if (errors.length) {
     console.error(errors.join("\n"));
     process.exitCode = 1;
-  } else {
-    console.log("Import boundaries verified");
+  } else if (!args.includes("--graph")) {
+    console.log(`Import boundaries verified (${Object.keys(imports).length} TypeScript modules)`);
   }
 }

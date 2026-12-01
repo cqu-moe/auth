@@ -31,7 +31,7 @@ flowchart TD
     Auth --> Mail
 ```
 
-箭头表示运行时调用或写入。TypeScript import 反映源码依赖，Service Binding、DO、队列和 Python 进程之间的边界还要看绑定与线上消息格式。Worker 入口和绑定分别见 [src/index.ts](../src/index.ts) 与 [wrangler.jsonc](../wrangler.jsonc)。
+箭头表示运行时调用或写入。读取当前检出的 TypeScript 文件级依赖图可运行 `pnpm exec tsx scripts/check-boundaries.ts --graph`，JSON 中每个键对应一个模块，值列出它直接引用的本地模块。Service Binding、DO、队列和 Python 进程之间的边界还要看绑定与消息格式。Worker 入口和绑定分别见 [src/index.ts](../src/index.ts) 与 [wrangler.jsonc](../wrangler.jsonc)。
 
 ## 变更从哪里开始
 

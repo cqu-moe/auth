@@ -52,7 +52,7 @@ export interface OAuthTokenAdapter {
   }): Promise<unknown>;
 }
 
-async function hashStoredToken(token: string): Promise<string> {
+export async function hashStoredOAuthToken(token: string): Promise<string> {
   const digest = await createHash("SHA-256").digest(
     new TextEncoder().encode(token)
   );
@@ -66,7 +66,7 @@ export async function authorizationCodeOwner(db: D1Database, code: unknown) {
   if (typeof code !== "string" || !code) return null;
   return db.prepare(`SELECT CASE WHEN json_valid(value) THEN
     CASE WHEN json_extract(value,'$.type')='authorization_code' THEN json_extract(value,'$.userId') END
-    END AS owner FROM verification WHERE identifier=?`).bind(await hashStoredToken(code)).first<string>("owner");
+    END AS owner FROM verification WHERE identifier=?`).bind(await hashStoredOAuthToken(code)).first<string>("owner");
 }
 
 // The provider can still exchange an outstanding authorization code after the original session has ended.
@@ -75,14 +75,15 @@ export function deletePendingOAuthCodes(db: D1Database, userId: string) {
     json_extract(value,'$.type')='authorization_code' AND json_extract(value,'$.userId')=? ELSE 0 END`).bind(userId);
 }
 
-// Ban cascade: better-auth banUser only deletes session rows, while OAuth
-// access/refresh tokens survive and keep minting Bearer tokens via the
-// refresh grant. Mirror the client-deletion cascade at user level.
-export async function revokeUserOAuthTokens(
-  adapter: OAuthTokenAdapter,
-  userId: string
-): Promise<void> {
-  const where = [{ field: "userId", value: userId }];
+type RevocationScope =
+  | { kind: "user"; userId: string }
+  | { kind: "grant"; userId: string; clientId: string; grantId: string };
+
+export async function revokeOAuthTokens(adapter: OAuthTokenAdapter, scope: RevocationScope): Promise<void> {
+  const where: WhereField[] = [{ field: "userId", value: scope.userId }];
+  if (scope.kind === "grant") {
+    where.push({ field: "clientId", value: scope.clientId }, { field: "referenceId", value: scope.grantId });
+  }
   await adapter.deleteMany({ model: "oauthAccessToken", where });
   for (;;) {
     const rows = await adapter.findMany<OAuthTokenRow>({
@@ -103,6 +104,8 @@ export async function revokeUserOAuthTokens(
       });
     }
   }
+  // The grant outbox also sweeps access rows issued while the family was being revoked.
+  if (scope.kind === "grant") await adapter.deleteMany({ model: "oauthAccessToken", where });
 }
 
 // Fail-closed gate for every refresh_token grant: a banned user must not be
@@ -118,7 +121,7 @@ export async function assertRefreshTokenUserNotBanned(
   const row = await adapter.findOne<RefreshTokenRow>({
     model: "oauthRefreshToken",
     where: [
-      { field: "token", value: await hashStoredToken(refreshToken) },
+      { field: "token", value: await hashStoredOAuthToken(refreshToken) },
     ],
   });
   if (!row?.userId) return;

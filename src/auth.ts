@@ -6,7 +6,7 @@ import { accountFlows, ownedFlow } from "./services/account-flows";
 import { blockLegacySession, legacyLogin } from "./services/legacy-login";
 import { accountFactors, finishTotpEnrollment } from "./services/account-factors";
 import { accountPassword } from "./services/account-password";
-import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-codes";
+import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-code-plugin";
 import { securityActivity } from "./services/security-events";
 import { adminDeviceReferencePrefix, deviceManagement } from "./services/device-management";
 import { recordNewBrowserLogin, renewBrowserNoticeMarker } from "./services/browser-notices";
@@ -61,7 +61,7 @@ import {
   revokeSessionOAuthTokens,
   clearDeviceTrust,
   isBanned,
-  revokeUserOAuthTokens,
+  revokeOAuthTokens,
   type OAuthTokenAdapter,
 } from "./services/oauth-tokens";
 
@@ -173,7 +173,7 @@ export function createAuth(env: Env, request: Request) {
           revokeSessionsOnPasswordReset: true,
           onPasswordReset: async ({ user }) => {
             const { adapter } = await createAuth(env, request).$context;
-            await revokeUserOAuthTokens(adapter, user.id);
+            await revokeOAuthTokens(adapter, { kind: "user", userId: user.id });
             await clearDeviceTrust(adapter, user.id);
           },
           sendResetPassword: async ({ user, url }) => {
@@ -219,9 +219,9 @@ export function createAuth(env: Env, request: Request) {
                   banExpires?: Date | string | null;
                 };
                 if (!context || !isBanned(banned)) return;
-                await revokeUserOAuthTokens(
+                await revokeOAuthTokens(
                   context.context.adapter as OAuthTokenAdapter,
-                  user.id
+                  { kind: "user", userId: user.id },
                 );
               },
             },
@@ -256,7 +256,7 @@ export function createAuth(env: Env, request: Request) {
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
               // Also covers an empty session deletion; write hooks already revoked non-empty sets.
               await revokeDeviceGrants(ctx.context.session.user.id, ctx.context);
-              if (ctx.path === "/revoke-sessions") await revokeUserOAuthTokens(ctx.context.adapter, ctx.context.session.user.id);
+              if (ctx.path === "/revoke-sessions") await revokeOAuthTokens(ctx.context.adapter, { kind: "user", userId: ctx.context.session.user.id });
             }
             if (["/revoke-sessions", "/revoke-other-sessions", "/revoke-session"].includes(ctx.path) &&
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
@@ -266,7 +266,7 @@ export function createAuth(env: Env, request: Request) {
                 !(ctx.context.returned instanceof APIError) && ctx.body?.userId != null) {
               const userId = String(ctx.body.userId);
               await revokeDeviceGrants(userId, ctx.context);
-              await revokeUserOAuthTokens(ctx.context.adapter, userId);
+              await revokeOAuthTokens(ctx.context.adapter, { kind: "user", userId });
             }
             if (ctx.path === "/admin/list-user-sessions" && !(ctx.context.returned instanceof APIError)) {
               const result = ctx.context.returned as { sessions: { id: string; token: string }[] };
