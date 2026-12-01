@@ -144,7 +144,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
   const rejectedPasskey = await obsoletePasskey;
   const passkeyError = await rejectedPasskey.json<{ code: string }>();
   expect({ status: rejectedPasskey.status, code: passkeyError.code }).toEqual({ status: 401, code: 'PASSKEY_NOT_FOUND' });
-  await expect(screen.getByText('Passkey 登录未完成，请重试或使用密码登录')).toBeVisible();
+  await expect(screen.getByText('Passkey 登录未完成，请重试', { exact: true })).toBeVisible();
   expect((await sessionAfterRateLimit()).body).toBeNull();
   await app.open('/login');
   await selectEmail(screen, member.account.username);
