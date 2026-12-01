@@ -4,8 +4,9 @@ import json
 import urllib.parse
 
 from cqu_data_harvest import StageTrace, run_serial_inpage_gets
-from cqu_external_capture import (
-    ExternalCaptureTransientError, _current_session, _json_entry,
+from cqu_timetable_shared import (
+    ExternalCaptureRecipeError, ExternalCaptureTransientError,
+    _current_session, _json_entry,
     _required_text, _optional_text, _clear_selected_targets,
     SESSION_INFO_PATH, SESSION_LIST_PATH,
 )
@@ -74,7 +75,6 @@ SELECT_JS = """async ({id,name}) => {
 
 
 def parse_course_recipe(body):
-    from cqu_external_capture import ExternalCaptureRecipeError
     if not isinstance(body, dict):
         raise ExternalCaptureRecipeError('invalid course recipe')
     action = body.get('action')

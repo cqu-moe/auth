@@ -576,7 +576,7 @@ def _room_items(value: object, source_type: str = "room") -> tuple[list[dict], b
 def parse_external_search_recipe(body: dict) -> dict:
     if isinstance(body, dict) and body.get("action") in {"course_catalog_search", "teaching_class_search"}:
         from cqu_course_teaching import parse_course_recipe
-        from cqu_external_capture import ExternalCaptureRecipeError
+        from cqu_timetable_shared import ExternalCaptureRecipeError
         try:
             return parse_course_recipe(body)
         except ExternalCaptureRecipeError:
@@ -783,7 +783,7 @@ async def external_search(state: dict, recipe: dict) -> dict:
 
         if recipe["action"] in {"course_catalog_search", "teaching_class_search"}:
             from cqu_course_teaching import search_course_catalog, search_teaching_classes
-            from cqu_external_capture import ExternalCaptureTransientError
+            from cqu_timetable_shared import ExternalCaptureTransientError
             try:
                 action = search_course_catalog if recipe["action"] == "course_catalog_search" else search_teaching_classes
                 return await action(browser, recipe)
