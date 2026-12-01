@@ -110,6 +110,7 @@ import { quickloginBrowserRoute } from "../services/quicklogin/browser-routing";
 import { QuickloginAccountClient } from "../services/quicklogin/account-client";
 import { quickloginDeviceModeEnabled } from "../services/quicklogin/mode";
 import { CQU_PROACTIVE_RELOGIN_MS as PROACTIVE_RELOGIN_MS, sampleCquReloginAt } from "../services/cqu-maintenance-policy";
+import type { CquServiceId } from "../../shared/cqu-service-scopes";
 
 const RETRY_INTERVAL_MS = 60 * 1000;
 // keepalive 探活铸票的审计/限流身份: 专属哨兵 clientId 自成桶(不挤占真实 per-client 配额), source 标 keepalive。
@@ -144,7 +145,7 @@ export const SERVICE_URLS: Record<string, string> = {
   library: "https://lib.cqu.edu.cn/cas/validate",
   card: "https://card.cqu.edu.cn/cas/validate",
   friends: "https://friends.cqu.edu.cn/mobile/sso",
-};
+} satisfies Record<CquServiceId, string>;
 
 interface SessionState {
   userId: string;

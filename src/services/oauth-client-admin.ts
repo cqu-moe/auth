@@ -1,7 +1,7 @@
 import { APIError } from "better-auth/api";
 import { isLoopbackHost } from "@better-auth/core/utils/host";
 import type { z } from "@hono/zod-openapi";
-import { OAUTH_CLIENT_SCOPES } from "../auth";
+import { OAUTH_CLIENT_SCOPES } from "./oauth-scopes";
 import {
   hashOAuthClientSecret,
   generateOAuthClientSecret,

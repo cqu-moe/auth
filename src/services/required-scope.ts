@@ -1,3 +1,5 @@
+import { cquTicketScope } from "../../shared/cqu-service-scopes";
+
 // 纯函数:把取票目标({service, serviceUrl})映射到所需 cqu scope。
 // 单独成模块(不 import 任何 Workers 运行时虚拟模块如 cloudflare:workers),
 // 以便在 Node-pool vitest 里单测 —— rpc.ts 的 RPC/DO 集成本身不可单测。
@@ -11,6 +13,6 @@ export function requiredScopeForTarget(target: {
   serviceUrl?: string | null;
 }): { required: string } | { error: string } {
   if (target.serviceUrl) return { required: "cqu:ticket:any" };
-  if (target.service) return { required: `cqu:ticket:${target.service}` };
+  if (target.service) return { required: cquTicketScope(target.service) };
   return { error: "MISSING_TARGET" };
 }

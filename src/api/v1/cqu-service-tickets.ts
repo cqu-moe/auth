@@ -11,6 +11,7 @@ import { validateCquServiceUrl } from "../../services/service-url";
 import { problem } from "../problem";
 import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../validation";
 import { TicketTargetSchema } from "./cqu-service-tickets.schema";
+import { cquTicketScope } from "../../../shared/cqu-service-scopes";
 
 type TicketTarget = z.infer<typeof TicketTargetSchema>;
 
@@ -23,7 +24,7 @@ async function cquScopeRejection(
     return problem(c, "UNAUTHORIZED", "取票需要 Bearer 访问令牌", 401);
   }
 
-  const requiredScope = `cqu:ticket:${service}`;
+  const requiredScope = cquTicketScope(service);
   if (!scopeSatisfies(principal.scopes, requiredScope)) {
     return problem(c, "FORBIDDEN", `缺少所需的 scope: ${requiredScope}`, 403);
   }

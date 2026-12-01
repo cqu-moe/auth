@@ -1,10 +1,19 @@
 import { Check } from "lucide-react";
 import { Alert, AlertDescription } from "@cqu-moe/ui";
+import { CQU_SERVICES, type CquServiceId } from "../../../shared/cqu-service-scopes";
 
 interface ScopeInfo {
   label: string;
   description: string;
 }
+
+const schoolDescriptions: Record<CquServiceId, string> = {
+  jwxt: "代表您访问重庆大学教务系统",
+  jxpj: "代表您访问重庆大学教学评价系统",
+  library: "代表您访问重庆大学图书馆系统",
+  card: "代表您访问重庆大学校园卡系统",
+  friends: "代表您访问重庆大学第二课堂系统",
+};
 
 const SCOPE_MAP: Record<string, ScopeInfo> = {
   openid: { label: "身份验证", description: "确认您的身份" },
@@ -12,11 +21,9 @@ const SCOPE_MAP: Record<string, ScopeInfo> = {
   email: { label: "邮箱地址", description: "访问您的邮箱地址" },
   offline_access: { label: "离线访问", description: "在您不在线时保持访问权限（刷新令牌）" },
   roles: { label: "角色信息", description: "访问您的账户角色" },
-  "cqu:ticket:jwxt": { label: "教务系统", description: "代表您访问重庆大学教务系统" },
-  "cqu:ticket:jxpj": { label: "教学评价", description: "代表您访问重庆大学教学评价系统" },
-  "cqu:ticket:library": { label: "图书馆", description: "代表您访问重庆大学图书馆系统" },
-  "cqu:ticket:card": { label: "校园卡", description: "代表您访问重庆大学校园卡系统" },
-  "cqu:ticket:friends": { label: "第二课堂", description: "代表您访问重庆大学第二课堂系统" },
+  ...Object.fromEntries(CQU_SERVICES.map(({ id, label, scope }) => [
+    scope, { label, description: schoolDescriptions[id] },
+  ])),
   "cqu:quicklogin:device": {
     label: "QuickLogin 浏览器设备",
     description: "授权当前浏览器作为您的 QuickLogin 设备，并维护学校登录",

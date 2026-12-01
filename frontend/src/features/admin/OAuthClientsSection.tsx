@@ -13,6 +13,7 @@ import {
 } from "@cqu-moe/ui";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
 import type { OAuthClientView } from "../../lib/api/types";
+import { CQU_SERVICES } from "../../../../shared/cqu-service-scopes";
 import MenuSelect from "../../components/MenuSelect";
 import { OAuthClientEditorSkeleton, OAuthClientsSkeleton } from "./AdminSkeletons";
 import { CopyButton, FieldLabel, Modal, StringListInput, Toggle } from "./ui";
@@ -41,14 +42,7 @@ interface ClientPayload {
   metadata?: unknown;
 }
 
-const ALL_CQU_SCOPES = [
-  { key: "cqu:ticket:jwxt", label: "教务系统 (jwxt)" },
-  { key: "cqu:ticket:jxpj", label: "教学评价 (jxpj)" },
-  { key: "cqu:ticket:library", label: "图书馆 (library)" },
-  { key: "cqu:ticket:card", label: "校园卡 (card)" },
-  { key: "cqu:ticket:friends", label: "第二课堂 (friends)" },
-];
-const CQU_SCOPE_KEYS = new Set(ALL_CQU_SCOPES.map((s) => s.key));
+const CQU_SCOPE_KEYS = new Set(CQU_SERVICES.map((service) => service.scope));
 
 const GRANT_TYPE_OPTIONS = [
   { value: "authorization_code", label: "授权码 (authorization_code)" },
@@ -725,17 +719,17 @@ function OAuthClientEditor({
             <fieldset className="border-t border-border pt-4">
               <legend className="mb-2 text-xs font-medium text-foreground">CQU 服务权限</legend>
               <div className="space-y-1">
-                {ALL_CQU_SCOPES.map((scope) => (
+                {CQU_SERVICES.map((service) => (
                   <label
-                    key={scope.key}
+                    key={service.id}
                     className="flex cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-muted"
                   >
                     <Checkbox
-                      checked={state.cqu_scopes.includes(scope.key)}
-                      onCheckedChange={() => toggleCquScope(scope.key)}
+                      checked={state.cqu_scopes.includes(service.scope)}
+                      onCheckedChange={() => toggleCquScope(service.scope)}
                     />
-                    <span className="text-sm text-foreground">{scope.label}</span>
-                    <span className="ml-auto font-mono text-xs text-muted-foreground">{scope.key}</span>
+                    <span className="text-sm text-foreground">{service.label} ({service.id})</span>
+                    <span className="ml-auto font-mono text-xs text-muted-foreground">{service.scope}</span>
                   </label>
                 ))}
               </div>

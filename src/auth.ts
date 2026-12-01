@@ -50,6 +50,7 @@ import { QuickloginAccountClientError } from "./services/quicklogin/account-clie
 import { getCquBinding } from "./services/cqu-binding";
 import { authUrls } from "./auth-config";
 import { DEVICE_SCOPE } from "./services/quicklogin/contracts";
+import { OAUTH_CLIENT_SCOPES } from "./services/oauth-scopes";
 import {
   assertQuickloginRefreshAllowed,
   createQuickloginConsentReference,
@@ -98,20 +99,8 @@ export const roles = {
   }),
 };
 
-// Scopes the OAuth provider accepts. Single source of truth: the oauthProvider
-// config below and the admin client-update validation both reference this.
-export const OAUTH_CLIENT_SCOPES = [
-  "openid",
-  "profile",
-  "email",
-  "offline_access",
-  "cqu:ticket:jwxt",
-  "cqu:ticket:jxpj",
-  "cqu:ticket:library",
-  "cqu:ticket:card",
-  "cqu:ticket:friends",
-  "cqu:ticket:any",
-];
+// Scopes the OAuth provider accepts. The ordinary list lives in
+// services/oauth-scopes; the device scope is appended only for the provider config.
 export const OAUTH_SCOPES = [...OAUTH_CLIENT_SCOPES, DEVICE_SCOPE];
 
 const supersededEmailProofs = new Set([
