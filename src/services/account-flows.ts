@@ -8,6 +8,7 @@ import { Resend } from "resend";
 import { z } from "zod";
 import type { Env } from "../types";
 import { getSudo } from "./auth-strength";
+import { renderAccountProofEmail } from "./auth-emails";
 
 export type FlowPurpose = "registration" | "change_email" | "passkey_recovery" | "legacy_login";
 export type AccountFlow = {
@@ -188,27 +189,19 @@ async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: Accoun
   flow.expiresAt = expires;
   const url = new URL("/verify-email", env.BETTER_AUTH_URL);
   url.hash = new URLSearchParams({ token }).toString();
-  const purpose = {
-    registration: "确认注册邮箱",
-    change_email: "确认更换登录邮箱",
-    legacy_login: "验证登录邮箱",
-    passkey_recovery: "确认找回 Passkey",
-  }[flow.purpose];
-  const detail = flow.stage === "awaiting_old_email" ? "拟换入的新邮箱为 " + flow.targetEmail + "。" : "";
-  const text = [
-    purpose,
-    detail,
-    url.href,
-    code && "如在其他设备上打开邮件，请在原注册页面输入验证码 " + code + "。",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  const email = renderAccountProofEmail({
+    purpose: flow.purpose,
+    url: url.href,
+    targetEmail: flow.stage === "awaiting_old_email" ? flow.targetEmail : null,
+    code,
+  });
   try {
     const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send({
       from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>",
       to: recipient,
-      subject: purpose,
-      text,
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
     });
     if (error) throw new Error();
   } catch {

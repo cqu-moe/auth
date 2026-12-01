@@ -35,13 +35,15 @@ export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete
   };
 
   return (
-    <section aria-labelledby="backup-codes-heading">
-      <h2 id="backup-codes-heading" className="text-base font-semibold text-foreground">保存备用恢复码</h2>
-      <p className="mt-1 text-sm text-muted-foreground">每个恢复码只能使用一次。请将它们保存在安全的位置。</p>
-      <div className="mt-4 grid grid-cols-1 gap-2 rounded-lg border border-border bg-muted p-3 font-mono text-sm text-foreground sm:grid-cols-2">
+    <section className="grid max-w-lg gap-4" aria-labelledby="backup-codes-heading">
+      <div>
+        <h2 id="backup-codes-heading">保存备用恢复码</h2>
+        <p className="field-hint">每个恢复码只能使用一次，请保存在安全的位置。</p>
+      </div>
+      <div className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 rounded-md border border-border bg-muted p-4 font-mono text-sm text-foreground max-sm:grid-cols-1">
         {codes.map((code) => <code key={code} className="break-all">{code}</code>)}
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button type="button" onClick={downloadAll}>
           <Download aria-hidden="true" />
           下载恢复码
@@ -50,16 +52,18 @@ export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete
           {copied ? "已复制" : "复制全部"}
         </Button>
       </div>
-      <label className="mt-4 flex items-start gap-2 text-sm text-foreground">
+      <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2 text-sm leading-relaxed">
         <Checkbox
           checked={acknowledged}
           onCheckedChange={(checked) => setAcknowledged(checked === true)}
         />
         <span>我已保存这些恢复码，知道关闭此页面后将无法再次查看。</span>
       </label>
-      <Button type="button" disabled={!acknowledged} onClick={onComplete} className="mt-4">
-        完成设置
-      </Button>
+      <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+        <Button type="button" disabled={!acknowledged} onClick={onComplete}>
+          完成设置
+        </Button>
+      </div>
     </section>
   );
 }

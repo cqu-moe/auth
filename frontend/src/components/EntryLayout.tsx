@@ -1,5 +1,4 @@
 import { Button, ThemeMenu } from "@cqu-moe/ui";
-import { ArrowUpRight } from "lucide-react";
 import { authClient } from "../lib/auth-client";
 import { postLoginRedirectFromSearch, withRedirectParam } from "../lib/post-login-redirect";
 import { Link, Outlet, useLocation } from "react-router-dom";
@@ -44,7 +43,6 @@ export default function EntryLayout() {
           <Button asChild variant="ghost">
             <Link to={destination}>
               {action.label}
-              <ArrowUpRight aria-hidden="true" size={16} />
             </Link>
           </Button>
         </nav>

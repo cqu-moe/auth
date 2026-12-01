@@ -3,7 +3,8 @@ import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { useState, useRef, FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { ActionButton, Input, Label } from "@cqu-moe/ui";
+import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
+import { Fingerprint } from "lucide-react";
 import PassportStep from "../components/PassportStep";
 import { authClient } from "../lib/auth-client";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
@@ -159,17 +160,20 @@ export default function Login() {
   if (location.state?.challengeMethods) return <TwoFactorChallenge methods={location.state.challengeMethods} onRestart={restart} />;
   if (step?.challenge) return <TwoFactorChallenge methods={methods} onRestart={restart} />;
   if (step?.entry.next === "register" || searchParams.has("registration")) {
-    return <Register initialEmail={step?.email} invitationRequired={step?.entry.invitationRequired} onRestart={restart} />;
+    return <Register initialEmail={step?.email} invitationRequired={step?.entry.invitationRequired} />;
   }
 
   return (
     <PassportStep
-      title={requiresFreshSession ? "重新登录" : "注册或登录"}
-      description={requiresFreshSession ? "为了确保安全，请重新登录后查看登录设备。" : scheduleSource ? "继续使用重庆大学课表" : undefined}
+      title={requiresFreshSession ? "重新登录" : step ? "登录" : "注册或登录"}
+      description={requiresFreshSession ? "请重新登录后查看登录设备。" : scheduleSource ? "继续使用重庆大学课表" : !step ? "使用邮箱登录，首次使用会引导你注册。" : undefined}
     >
-      <form onSubmit={handleSubmit} className="space-y-4" aria-busy={loading !== null}>
+      <form onSubmit={handleSubmit} className="grid gap-4" aria-busy={loading !== null}>
         <div className="field">
-          <Label htmlFor="email">邮箱</Label>
+          <div className="field-heading">
+            <Label htmlFor="email">邮箱</Label>
+            {step && <button type="button" onClick={restart} disabled={loading !== null} className="text-sm text-link hover:underline">更换邮箱</button>}
+          </div>
           <Input
             id="email"
             type="email"
@@ -180,16 +184,15 @@ export default function Login() {
             name="email"
             aria-describedby={error ? "login-error" : undefined}
             autoComplete="username"
-            placeholder="your@email.com"
+            placeholder="name@example.com"
             autoCapitalize="none"
             spellCheck={false}
             inputMode="email"
           />
         </div>
 
-        {step && <button type="button" onClick={restart} disabled={loading !== null} className="text-sm text-link hover:underline">更换邮箱</button>}
         {hasPassword && <div className="field">
-          <div className="flex items-center justify-between">
+          <div className="field-heading">
             <Label htmlFor="password">密码</Label>
             <Link
               to={withRedirectParam("/recover", postLoginRedirect)}
@@ -208,29 +211,28 @@ export default function Login() {
             readOnly={loading !== null}
             aria-describedby={error ? "login-error" : undefined}
             autoComplete="current-password"
-            placeholder="输入密码"
           />
         </div>}
-        <div className="login-feedback" aria-live="polite">
-          {error && <p className="field-error" id="login-error">{error}</p>}
-        </div>
         {hasPassword && <TurnstileVerification verification={verification} />}
         {(!step || hasPassword) && <ActionButton
           type="submit" className="w-full" disabled={loading !== null}
           state={loading === "entry" || loading === "password" ? "loading" : error || verification.status === "error" ? "error" : "idle"}
           labels={{
             idle: step ? "登录" : "继续",
-            loading: verification.waiting ? "正在完成安全验证…" : "请稍候…",
+            loading: verification.waiting ? "正在完成安全验证…" : step ? "正在登录…" : "正在检查邮箱…",
             success: "完成",
             error: step ? "重试登录" : "重试",
           }}
         />}
       </form>
-      {supportsPasskey && (!step || methods.includes("passkey")) && <ActionButton
-        type="button" variant="outline" className="mt-3 w-full" disabled={loading !== null}
-        onClick={() => void loginWithPasskey()} state={loading === "passkey" ? "loading" : "idle"}
-        labels={{ idle: "使用 Passkey 登录", loading: "正在验证 Passkey…", success: "已登录", error: "重试登录" }}
-      />}
+      {supportsPasskey && (!step || methods.includes("passkey")) && <Button
+        type="button" variant={step && !hasPassword ? "default" : "outline"} className="mt-3 w-full" disabled={loading !== null}
+        onClick={() => void loginWithPasskey()} aria-busy={loading === "passkey"}
+        aria-label={loading === "passkey" ? "正在验证 Passkey…" : "使用 Passkey 登录"}
+      ><Fingerprint aria-hidden="true" />{loading === "passkey" ? "正在验证 Passkey…" : "使用 Passkey 登录"}</Button>}
+      <div aria-live="polite" aria-atomic="true">
+        {error && <p className="field-error mt-3" id="login-error">{error}</p>}
+      </div>
       {step && methods.includes("passkey") && !supportsPasskey && <p role="status" className="mt-3 text-sm">
         当前浏览器不支持 Passkey，请换用支持 Passkey 的浏览器{hasPassword ? "，或使用密码继续" : ""}。
       </p>}

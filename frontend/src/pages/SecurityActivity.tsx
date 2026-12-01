@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Button } from "@cqu-moe/ui";
+import { Button, PageState } from "@cqu-moe/ui";
 import { SecurityPage } from "./AccountSecurity";
 
 type Event = {
@@ -40,27 +40,30 @@ export default function SecurityActivity() {
     return () => abort.abort();
   }, [request]);
   return (
-    <SecurityPage title="最近安全记录">
-      {status === "error" && <p role="alert">无法读取安全记录，请重试。</p>}
-      {status === "ready" && records.length === 0 && <p>最近 90 天暂无安全记录。</p>}
+    <SecurityPage title="最近安全记录" description="保留最近 90 天的登录、验证和账号变更记录。">
+      {status === "loading" && records.length === 0 && <p role="status" className="field-hint">正在读取安全记录…</p>}
+      {status === "error" && <PageState state="error" title="无法读取安全记录" description="请检查网络后重试。" />}
+      {status === "ready" && records.length === 0 && <p className="field-hint">最近 90 天暂无安全记录</p>}
       <ol className="divide-y divide-border">
         {records.map((event) => (
-          <li key={event.id} className="py-3">
-            <p>{event.label}</p>
-            <time dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString("zh-CN")}</time>
-            {event.browserName && (
-              <p>
-                {event.browserName} · {event.ip}
+          <li key={event.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 py-4">
+            <p className="text-sm font-medium">{event.label}</p>
+            <time className="text-xs tabular-nums text-muted-foreground" dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString("zh-CN")}</time>
+            {(event.browserName || event.ip) && (
+              <p className="col-span-full text-xs text-muted-foreground">
+                {[event.browserName, event.ip].filter(Boolean).join(" · ")}
               </p>
             )}
-            {event.detail && <p>{event.detail}</p>}
+            {event.detail && <p className="col-span-full text-sm leading-relaxed">{event.detail}</p>}
           </li>
         ))}
       </ol>
       {(cursor || status === "error") && (
-        <Button disabled={status === "loading"} onClick={() => setRequest({ after: cursor })}>
-          {status === "error" ? "重试读取" : "查看更多"}
-        </Button>
+        <div className="flex justify-center">
+          <Button variant="outline" disabled={status === "loading"} onClick={() => setRequest({ after: cursor })}>
+            {status === "error" ? "重试读取" : "查看更多"}
+          </Button>
+        </div>
       )}
     </SecurityPage>
   );

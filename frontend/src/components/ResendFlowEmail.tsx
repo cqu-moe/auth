@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button } from "@cqu-moe/ui";
+import { Alert, AlertDescription, Button } from "@cqu-moe/ui";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "./TurnstileVerification";
@@ -17,6 +17,7 @@ export default function ResendFlowEmail({ flowId, resendAt }: { flowId: string; 
     return () => window.clearTimeout(timer);
   }, [seconds]);
   async function resend() {
+    if (busy) return;
     setBusy(true);
     setMessage("");
     try {
@@ -27,27 +28,31 @@ export default function ResendFlowEmail({ flowId, resendAt }: { flowId: string; 
         headers: { "content-type": "application/json", [TURNSTILE_TOKEN_HEADER]: token },
         body: "{}",
       });
-      verification.reset();
       const result = await response.json();
       if (!response.ok) {
         if (result.code === "SUDO_REQUIRED") window.dispatchEvent(new Event("auth:sudo-ended"));
-        throw new Error(result.message ?? "重发失败");
+        throw new Error(result.message ?? "重新发送失败，请稍后重试");
       }
       setNow(Date.now());
       setNext(Date.parse(result.data.resendAt));
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "重发失败，请重试");
+      setMessage(error instanceof Error ? error.message : "重新发送失败，请检查网络后重试");
     } finally {
+      verification.reset();
       setBusy(false);
     }
   }
   return (
     <>
       <TurnstileVerification verification={verification} />
-      <Button type="button" variant="outline" disabled={busy || seconds > 0} onClick={() => void resend()}>
-        {seconds ? `${seconds} 秒后可重新发送` : "重新发送邮件"}
+      <Button type="button" variant="outline" className="w-full" disabled={busy || seconds > 0} onClick={() => void resend()}>
+        {busy ? "正在发送…" : seconds ? `${seconds} 秒后可重新发送` : "重新发送邮件"}
       </Button>
-      {message && <p role="alert">{message}</p>}
+      {message && (
+        <Alert variant="destructive">
+          <AlertDescription>{message}</AlertDescription>
+        </Alert>
+      )}
     </>
   );
 }

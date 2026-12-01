@@ -14,7 +14,7 @@ export default function SettingsCard({ title, description, action, children }: S
       <div className="settings-card-header flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h2 className="font-semibold text-foreground">{title}</h2>
-          {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+          {description && <p className="field-hint mt-1">{description}</p>}
         </div>
         {action && <div className="shrink-0 pt-0.5">{action}</div>}
       </div>

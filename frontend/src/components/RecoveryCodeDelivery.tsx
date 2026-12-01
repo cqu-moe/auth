@@ -1,6 +1,6 @@
 import type { Delivery } from "../lib/save-issued-codes";
 import { useEffect, useState } from "react";
-import { Dialog, DialogContent, DialogTitle } from "@cqu-moe/ui";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@cqu-moe/ui";
 import { BackupCodes } from "./BackupCodes";
 
 export default function RecoveryCodeDelivery() {
@@ -20,6 +20,7 @@ export default function RecoveryCodeDelivery() {
         onEscapeKeyDown={(e) => e.preventDefault()}
       >
         <DialogTitle>账号恢复码</DialogTitle>
+        <DialogDescription>请先保存恢复码，再继续当前操作。</DialogDescription>
         <BackupCodes
           codes={delivery.codes}
           onComplete={() => {

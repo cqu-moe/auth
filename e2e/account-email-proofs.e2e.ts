@@ -44,7 +44,7 @@ async function confirmMail(phone: Page, email: string, heading: string) {
   await phone.getByRole("link", { name: "跳到主要内容" }).press("Enter");
   expect(await phone.locator("main").evaluate(main => main === document.activeElement)).toBe(true);
   await phone.getByRole("button", { name: "确认", exact: true }).click();
-  await phone.getByText("邮箱已确认，请回到发起申请的页面继续。").waitFor();
+  await phone.getByText("邮箱已确认。请回到发起申请的页面继续", { exact: false }).waitFor();
   expect(await (await phone.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
 }
 
@@ -82,7 +82,7 @@ test(
       await verify(first);
       await start(second);
       // The second request's own mail is subject to the shared 60-second cooldown.
-      await second.getByText(/本次申请还未发信/).waitFor();
+      await second.getByText(/倒计时结束后可重新发送邮件/).waitFor();
       const resentButton = second.getByRole("button", { name: "重新发送邮件", exact: true });
       await resentButton.waitFor({ timeout: 75000 });
       const resent = second.waitForResponse((r) => r.url().endsWith("/resend"));
@@ -171,11 +171,11 @@ test("virtual WebAuthn replaces lost passkeys after a separate browser confirms 
     await isolate(phoneContext);
     await confirmMail(await phoneContext.newPage(), account.username, "确认找回 Passkey");
     await page.getByLabel("恢复码", { exact: true }).fill(recoveryCode);
-    await page.getByRole("button", { name: "使用恢复码" }).click();
-    await page.getByRole("button", { name: "绑定新 Passkey" }).waitFor();
+    await page.getByRole("button", { name: "验证恢复码" }).click();
+    await page.getByRole("button", { name: "创建新 Passkey" }).waitFor();
     expect(await (await page.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
     await virtualAuthenticator();
-    await page.getByRole("button", { name: "绑定新 Passkey" }).click();
+    await page.getByRole("button", { name: "创建新 Passkey" }).click();
     await page.waitForURL("**/login");
     await hideRevealedCodes();
     expect(await (await page.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
@@ -210,7 +210,7 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
   const confirmation = await surface().context().newPage();
   try {
     await confirmMail(confirmation, account.username, "确认注册邮箱");
-    const back = confirmation.getByRole("link", { name: "返回原任务" });
+    const back = confirmation.getByRole("link", { name: "返回注册页面" });
     const original = new URL((await back.getAttribute("href"))!, origin());
     expect(original.searchParams.get("redirect")).toBe("/settings?from=registration");
     await back.click();
@@ -391,7 +391,7 @@ for (const kind of ["TOTP", "Passkey"] as const) {
       await signIn(fixture, account);
       await expect(browser).toHaveURL(/\/settings$/);
       await unlockPersonalSudo(fixture, account, "/settings/security/recovery-codes");
-      await expect(screen.getByRole("link", "绑定 Passkey 或身份验证器后即可领取恢复码")).toBeVisible();
+      await expect(screen.getByRole("link", "前往设置二次验证")).toBeVisible();
     },
   );
 }

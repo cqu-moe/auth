@@ -153,6 +153,13 @@ describe("email verification route integration", () => {
 
 
 describe("session loading continuity", () => {
+  it("shows the requested security page title while checking the session", async () => {
+    authState.pending = true;
+    await renderFlow("/settings/security/password");
+    expect(container.querySelector("h1")?.textContent).toBe("登录密码");
+    expect(container.querySelector("input")).toBeNull();
+  });
+
   it("keeps the login form mounted while a signed-out session is refreshed", async () => {
     await renderFlow("/login");
     const draft = container.querySelector('input')!;

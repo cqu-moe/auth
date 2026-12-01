@@ -299,7 +299,7 @@ describe("email proof confirmation", () => {
       if (ownsFlow) {
         expect(confirm).toBeDefined();
         await act(async () => confirm!.click());
-        expect(anchor("返回原任务")?.getAttribute("href")).toBe("/login?registration=application");
+        expect(anchor("返回注册页面")?.getAttribute("href")).toBe("/login?registration=application");
       } else {
         expect(confirm).toBeUndefined();
         expect(container.textContent).toContain("填回发起注册的页面");
@@ -320,6 +320,6 @@ it("keeps the selected email and return target while a registration waits for pr
     expect(container.querySelector("#password")).toBeNull();
     expect(container.textContent).toContain("验证注册邮箱");
     expect(container.querySelector("[data-location]")?.textContent).toContain("registration=pending");
-    expect(anchor("立即登录")?.getAttribute("href")).toBe(withRedirectParam("/login",binding));
+    expect(anchor("更换邮箱")?.getAttribute("href")).toBe(withRedirectParam("/login",binding));
   } finally { request.mockRestore(); }
 });

@@ -9,7 +9,7 @@
 .verification-code-display {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: var(--space-1, 0.25rem);
+  gap: var(--space-2, 0.5rem);
   pointer-events: none;
 }
 
@@ -17,16 +17,26 @@
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 3rem;
+  min-height: 3.25rem;
   border: 1px solid var(--input);
   border-radius: var(--radius-md, var(--radius));
   background: var(--surface);
   color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-lg);
+  font-size: var(--text-xl);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
+}
+
+@media (max-width: 360px) {
+  .verification-code-display {
+    gap: var(--space-1, 0.25rem);
+  }
+
+  .verification-code-digit {
+    font-size: var(--text-lg);
+  }
 }
 
 .verification-code-digit[data-active="true"] {
@@ -60,14 +70,15 @@
   position: absolute;
   inset: 0;
   z-index: 1;
-  min-height: 3rem;
+  min-height: 3.25rem;
   padding: 0;
   border-color: transparent;
   background: transparent;
   color: transparent;
   caret-color: transparent;
   font-family: var(--font-mono);
-  font-size: var(--text-lg);
+  /* Keep the real field at 16px so iOS never zooms on focus. */
+  font-size: max(1rem, var(--text-base));
   font-weight: 600;
   transition: none;
   box-shadow: none;

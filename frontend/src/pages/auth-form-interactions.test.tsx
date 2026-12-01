@@ -162,7 +162,7 @@ describe("authentication form interactions", () => {
     await blur(email);
     expect(container.querySelector("#email-error")?.textContent).toBe("请输入有效的邮箱地址");
     expect(email.getAttribute("aria-invalid")).toBe("true");
-    expect(email.getAttribute("aria-describedby")).toBe("email-error");
+    expect(email.getAttribute("aria-describedby")).toBe("email-error email-help");
 
     await setInputValue(email, "user@example.com");
     expect(container.querySelector("#email-error")).toBeNull();

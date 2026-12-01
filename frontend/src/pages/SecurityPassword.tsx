@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Input, Label } from "@cqu-moe/ui";
+import { ActionButton, Alert, AlertDescription, Button, Input, Label } from "@cqu-moe/ui";
 import { SecurityPage } from "./AccountSecurity";
 import { securityRequest } from "../lib/security-request";
 import { authenticateWithPasskey } from "../lib/passkey-operations";
@@ -13,6 +13,7 @@ export default function SecurityPassword() {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [fieldError, setFieldError] = useState<"new-password" | "repeat-password" | "">("");
   useEffect(() => {
     let active = true;
     securityRequest<{ data: Overview }>("security/overview")
@@ -29,11 +30,14 @@ export default function SecurityPassword() {
   async function save(remove: boolean) {
     if (!info || busy) return;
     if (!remove && (Array.from(password).length < 15 || repeat !== password)) {
-      setError(repeat !== password ? "两次输入的密码不一致" : "新密码至少需要 15 个字符");
+      const mismatch = repeat !== password;
+      setError(mismatch ? "两次输入的密码不一致" : "新密码至少需要 15 个字符");
+      setFieldError(mismatch ? "repeat-password" : "new-password");
       return;
     }
     setBusy(true);
     setError("");
+    setFieldError("");
     try {
       if ((remove || !info.hasPassword) && info.sudoMethod !== "passkey")
         await authenticateWithPasskey("sudo");
@@ -57,53 +61,96 @@ export default function SecurityPassword() {
   }
   return (
     <SecurityPage title="登录密码">
-      {error && <p role="alert">{error}</p>}
+      {!info && !error && <p role="status" className="field-hint">正在读取登录方式…</p>}
+      {error && !fieldError && <Alert variant="destructive"><AlertDescription>
+        <p id="password-error" role="alert">{error}</p>
+      </AlertDescription></Alert>}
       {info && (
         <>
           <form
-            className="space-y-4"
+            className="grid max-w-lg gap-5"
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
               void save(false);
             }}
           >
-            <Label htmlFor="new-password">新密码</Label>
-            <Input
-              id="new-password"
-              type="password"
-              required
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <p>至少 15 个字符，并通过泄露密码检测。</p>
-            <Label htmlFor="repeat-password">再次输入新密码</Label>
-            <Input
-              id="repeat-password"
-              type="password"
-              required
-              autoComplete="new-password"
-              value={repeat}
-              onChange={(e) => setRepeat(e.target.value)}
-            />
-            <Button disabled={busy}>{info.hasPassword ? "修改密码" : "设置首个密码"}</Button>
-          </form>
-          {info.hasPassword && info.disabledReasons?.delete_password && <p className="mt-4 text-sm text-muted-foreground">{info.disabledReasons.delete_password}</p>}
-          {info.allowedActions.includes("delete_password") && (
-            <section className="mt-6 space-y-3">
-              {confirm && <p>删除后需要使用 Passkey 登录。已发出的密码重置链接和所有旧会话将失效。</p>}
-              <Button
-                variant="destructive"
+            <div className="grid gap-4">
+              <div className="field">
+                <Label htmlFor="new-password">新密码</Label>
+                <Input
+                  id="new-password"
+                  name="new-password"
+                  type="password"
+                  required
+                  minLength={15}
+                  disabled={busy}
+                  autoComplete="new-password"
+                  aria-describedby={fieldError === "new-password" ? "new-password-help new-password-error" : "new-password-help"}
+                  aria-invalid={fieldError === "new-password" || undefined}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setFieldError("");
+                    setError("");
+                  }}
+                />
+                <p id="new-password-help" className="field-hint">至少 15 个字符，请使用未在其他网站用过的密码。</p>
+                {fieldError === "new-password" && <p id="new-password-error" role="alert" className="field-error">{error}</p>}
+              </div>
+              <div className="field">
+                <Label htmlFor="repeat-password">再次输入新密码</Label>
+                <Input
+                  id="repeat-password"
+                  name="repeat-password"
+                  type="password"
+                  required
+                  minLength={15}
+                  disabled={busy}
+                  autoComplete="new-password"
+                  aria-describedby={fieldError === "repeat-password" ? "repeat-password-error" : undefined}
+                  aria-invalid={fieldError === "repeat-password" || undefined}
+                  value={repeat}
+                  onChange={(e) => {
+                    setRepeat(e.target.value);
+                    setFieldError("");
+                    setError("");
+                  }}
+                />
+                {fieldError === "repeat-password" && <p id="repeat-password-error" className="field-error" role="alert">{error}</p>}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ActionButton
+                type="submit"
                 disabled={busy}
-                onClick={() => (confirm ? void save(true) : setConfirm(true))}
-              >
-                {confirm ? "确认删除密码" : "删除密码"}
-              </Button>
-              {confirm && (
-                <Button variant="outline" onClick={() => setConfirm(false)}>
-                  取消
+                state={busy ? "loading" : error && !fieldError ? "error" : "idle"}
+                labels={{ idle: info.hasPassword ? "修改密码" : "设置首个密码", loading: "正在保存…", success: "已保存", error: "重试保存" }}
+              />
+            </div>
+          </form>
+          {info.hasPassword && info.disabledReasons?.delete_password && <p className="field-hint">{info.disabledReasons.delete_password}</p>}
+          {info.allowedActions.includes("delete_password") && (
+            <section className="grid gap-3 border-t border-border pt-5">
+              <div>
+                <h3>删除密码</h3>
+                <p>删除后需要使用 Passkey 登录，已发出的密码重置链接和所有旧会话将失效。</p>
+              </div>
+              {confirm && <div className="rounded-md border border-border bg-warning-soft p-4" role="alert"><p>确认后无法撤销，请确保已添加可用的 Passkey。</p></div>}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant={confirm ? "destructive" : "outline"}
+                  disabled={busy}
+                  onClick={() => (confirm ? void save(true) : setConfirm(true))}
+                >
+                  {confirm ? "确认删除密码" : "删除密码"}
                 </Button>
-              )}
+                {confirm && (
+                  <Button variant="outline" onClick={() => setConfirm(false)}>
+                    取消
+                  </Button>
+                )}
+              </div>
             </section>
           )}
         </>

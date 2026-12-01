@@ -30,13 +30,13 @@ const render = (element: ReactNode) => act(async () => {
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 it.each([
-  { page: <ChangeEmail />, stage: "ready_to_commit", label: "提交换绑" },
-  { page: <PasskeyRecovery />, stage: "email_verified", label: "使用恢复码" },
-])("recovers a temporarily interrupted flow and displays $label", async ({ page, stage, label }) => {
+  { page: <ChangeEmail />, purpose: "change_email", stage: "ready_to_commit", label: "提交换绑" },
+  { page: <PasskeyRecovery />, purpose: "passkey_recovery", stage: "email_verified", label: "验证恢复码" },
+])("recovers a temporarily interrupted flow and displays $label", async ({ page, purpose, stage, label }) => {
   const fetcher = vi.spyOn(globalThis, "fetch")
     .mockRejectedValueOnce(new TypeError("offline"))
     .mockResolvedValueOnce(new Response("upstream unavailable", { status: 502 }))
-    .mockResolvedValueOnce(Response.json({ data: { flowId: "example", stage, expiresAt: new Date().toISOString() } }));
+    .mockResolvedValueOnce(Response.json({ data: { flowId: "example", purpose, stage, expiresAt: new Date().toISOString() } }));
   await render(page);
   expect(container.textContent).toContain("正在自动重试");
   await tick(3000);

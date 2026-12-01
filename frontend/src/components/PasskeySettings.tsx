@@ -85,8 +85,12 @@ export default function PasskeySettings() {
   const title = deleting ? "删除 Passkey" : editor?.kind === "rename" ? "重命名 Passkey" : "添加 Passkey";
 
   return <>
-    <SettingsCard title="Passkey" description="使用指纹、面容或设备 PIN 登录和验证身份。可添加多个 Passkey，密码登录仍可使用。">
-      <div className="space-y-4" aria-busy={loading}>
+    <SettingsCard title="Passkey" description="使用指纹、面容或设备 PIN 登录和验证身份。" action={
+      <Button ref={addButton} type="button" variant="outline" className="min-h-11" disabled={busy || loading} onClick={event => openEditor({ kind: "add" }, event.currentTarget)}>
+        <Plus aria-hidden="true" />添加 Passkey
+      </Button>
+    }>
+      <div className="grid gap-3" aria-busy={loading}>
         {loadError && <Alert variant="destructive">
           <AlertDescription>
             <p>{loadError}</p>
@@ -94,25 +98,20 @@ export default function PasskeySettings() {
           </AlertDescription>
         </Alert>}
         {loading && keys.length === 0 && <PasskeySkeleton />}
-        {!loading && !loadError && keys.length === 0 && <p className="text-sm text-muted-foreground">尚未添加 Passkey。添加后即可使用设备解锁登录。</p>}
+        {!loading && !loadError && keys.length === 0 && <p className="field-hint">尚未添加 Passkey。</p>}
         {keys.length > 0 && <ul aria-label="已添加的 Passkey" className="divide-y divide-border">
-          {keys.map(key => <li key={key.id} className="flex flex-col gap-3 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+          {keys.map(key => <li key={key.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 py-3 max-sm:grid-cols-1">
             <div className="flex min-w-0 items-center gap-3">
-              <KeyRound className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0 break-all text-sm font-medium">{key.name || "未命名 Passkey"}</span>
+              <KeyRound size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 break-all">{key.name || "未命名 Passkey"}</span>
             </div>
-            <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
+            <div className="flex items-center gap-1">
               <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy || loading} aria-label={`重命名 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "rename", key }, event.currentTarget)}>重命名</Button>
               <Button type="button" variant="destructive" size="sm" className="min-h-11" disabled={busy || loading || !!key.deleteDisabledReason} aria-label={`删除 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "delete", key }, event.currentTarget)}>删除</Button>
             </div>
-            {key.deleteDisabledReason && <p className="text-sm text-muted-foreground">{key.deleteDisabledReason}</p>}
+            {key.deleteDisabledReason && <p className="col-span-full">{key.deleteDisabledReason}</p>}
           </li>)}
         </ul>}
-        <div className={keys.length || loading ? "border-t border-border pt-4" : undefined}>
-          <Button ref={addButton} type="button" variant="outline" className="min-h-11" disabled={busy || loading} onClick={event => openEditor({ kind: "add" }, event.currentTarget)}>
-            <Plus aria-hidden="true" />添加 Passkey
-          </Button>
-        </div>
       </div>
     </SettingsCard>
     <Dialog open={editor !== null} onOpenChange={open => { if (!open && !busyRef.current) setEditor(null); }}>
@@ -147,7 +146,7 @@ export default function PasskeySettings() {
               setError("");
             }} placeholder="例如：我的手机" maxLength={100} disabled={busy} autoComplete="off" spellCheck={false} data-1p-ignore data-lpignore="true"
               required aria-invalid={Boolean(nameError)} aria-describedby={nameError ? "passkey-name-error" : undefined} />
-            {nameError && <p id="passkey-name-error" role="alert" className="text-sm text-destructive">{nameError}</p>}
+            {nameError && <p id="passkey-name-error" role="alert" className="field-error">{nameError}</p>}
           </div>}
           {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
           <DialogFooter>

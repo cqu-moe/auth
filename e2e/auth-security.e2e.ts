@@ -614,7 +614,8 @@ test('recovery codes are delivered once, then only the remaining count is readab
   await openSecurityTask({ app, screen, browser }, '/settings/security/recovery-codes');
   await hideRevealedCodes();
   await expect(screen.getByRole('heading', '恢复码', { exact: true })).toBeVisible();
-  await expect(screen.getByText('剩余 10 枚恢复码。重新生成后，所有旧码立即失效。')).toBeVisible();
+  await expect(screen.getByText('剩余 10 枚恢复码', { exact: true })).toBeVisible();
+  await expect(screen.getByText(/所有旧码立即失效/)).toBeVisible();
   await expect(screen.getByRole('button', '下载恢复码')).toHaveCount(0);
 
   const regenerated = responseFor(/\/api\/v1\/auth\/two-factor\/generate-backup-codes$/, 'POST');
@@ -658,7 +659,8 @@ test('recovery codes are delivered once, then only the remaining count is readab
   await expect(regeneratedDone).toBeEnabled();
   await regeneratedDone.click();
   await expect(screen.getByRole('heading', '保存备用恢复码', { exact: true })).toBeHidden();
-  await expect(screen.getByText('剩余 10 枚恢复码。重新生成后，所有旧码立即失效。')).toBeVisible();
+  await expect(screen.getByText('剩余 10 枚恢复码', { exact: true })).toBeVisible();
+  await expect(screen.getByText(/所有旧码立即失效/)).toBeVisible();
 
   // The retired code is refused at login; the fresh one still completes the step.
   await screen.getByRole('button', '退出登录', { exact: true }).click();

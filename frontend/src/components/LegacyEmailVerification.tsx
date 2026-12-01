@@ -1,6 +1,7 @@
 import { useAccountFlowStatus } from "../lib/use-account-flow-status";
 import { useState } from "react";
-import { Button } from "@cqu-moe/ui";
+import { Alert, AlertDescription, Button } from "@cqu-moe/ui";
+import { MailCheck } from "lucide-react";
 import PassportStep from "./PassportStep";
 import ResendFlowEmail from "./ResendFlowEmail";
 import type { LegacyLoginFlow } from "../lib/legacy-login-flow";
@@ -42,15 +43,33 @@ export default function LegacyEmailVerification({
   });
   return (
     <PassportStep title="验证登录邮箱">
-      <p>请打开{email || "登记邮箱"}，点击邮件中的确认按钮。验证后此页面会继续登录。</p>
-      {!error && !readProblem?.terminal && (confirmed ? (
-        <p role="status">邮箱已确认，正在继续登录…</p>
-      ) : (
-        <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />
-      ))}
-      {readProblem && <p role="alert">{readProblem.message}</p>}
-      {error && <p role="alert">{error}</p>}
-      <Button variant="outline" onClick={onRestart}>
+      <div className="space-y-4">
+        {!error && !readProblem?.terminal && (confirmed ? (
+          <p role="status" className="text-sm">邮箱已确认，正在继续登录…</p>
+        ) : (
+          <>
+            <div className="flex items-start gap-3">
+              <MailCheck aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" size={20} />
+              <p className="text-sm text-muted-foreground">
+                请打开 <span className="font-medium text-foreground">{email || "你的登记邮箱"}</span>
+                 收到的确认邮件。确认后，此浏览器会继续登录。
+              </p>
+            </div>
+            <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />
+          </>
+        ))}
+        {readProblem && (
+          <Alert variant="destructive">
+            <AlertDescription>{readProblem.message}</AlertDescription>
+          </Alert>
+        )}
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+      </div>
+      <Button type="button" variant="outline" className="mt-4 w-full" onClick={onRestart}>
         返回登录
       </Button>
     </PassportStep>

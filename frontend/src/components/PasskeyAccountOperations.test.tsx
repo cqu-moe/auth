@@ -28,7 +28,9 @@ function render(element: React.ReactElement) {
 
 async function button(container: HTMLElement, label: string) {
   return vi.waitFor(() => {
-    const found = Array.from(container.querySelectorAll("button")).find(element => element.textContent?.trim() === label);
+    const found = Array.from(container.querySelectorAll("button")).find(element =>
+      element.querySelector(`[data-action-state="idle"] [data-active="true"]`)?.textContent === label
+      || (element.querySelector(".ds-action-labels") === null && element.textContent?.trim() === label));
     if (!found) throw new Error(`button not found: ${label}`);
     return found;
   });

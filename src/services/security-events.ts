@@ -3,6 +3,7 @@ import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api
 import { Resend } from "resend";
 import { z } from "zod";
 import type { Env } from "../types";
+import { renderSecurityNoticeEmail } from "./auth-emails";
 
 export const eventKinds = {
   admin_recovery: ["管理员重置了账号验证方式", "two-factor"],
@@ -74,23 +75,22 @@ async function deliverEvent(env: Env, id: string, now = Date.now()) {
       .first<StoredEvent>();
     if (!event?.recipient) return;
     const [label, page] = eventKinds[event.type];
-    const address = new URL("/settings/security/" + page, env.BETTER_AUTH_URL).href;
-    const text = [
+    const email = renderSecurityNoticeEmail({
+      type: event.type,
       label,
-      "时间 " + event.createdAt,
-      event.browserName && "浏览器 " + event.browserName,
-      event.detail,
-      event.type !== "email_changed" && "查看账号安全设置 " + address,
-      "如需申诉，请联系 support@cqu.moe。",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+      page,
+      origin: env.BETTER_AUTH_URL,
+      createdAt: event.createdAt,
+      browserName: event.browserName,
+      detail: event.detail,
+    });
     const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send(
       {
         from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>",
         to: event.recipient,
-        subject: "账号安全提醒 · " + label,
-        text,
+        subject: email.subject,
+        text: email.text,
+        html: email.html,
       },
       { idempotencyKey: "account-security/" + id },
     );

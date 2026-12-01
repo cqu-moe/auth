@@ -1,4 +1,3 @@
-import { Check, ShieldCheck } from "lucide-react";
 import { useLoginCompletion } from "../lib/use-login-completion";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { FormEvent, useRef, useState } from "react";
@@ -34,21 +33,12 @@ const nativeTwoFactorActions: LoginChallengeActions = {
   verifyBackupCode: (input) => authClient.twoFactor.verifyBackupCode(input, { disableSignal: true }),
 };
 
-function ChallengeProgress() {
-  return <div className="challenge-progress" aria-hidden="true">
-    <span className="challenge-origin"><Check size={16} />账号登录</span>
-    <span className="challenge-bridge" />
-    <span className="challenge-destination"><ShieldCheck size={18} />身份确认</span>
-  </div>;
-}
-
 export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { methods?: string[]; onRestart?: () => void } = {}) {
   const handoff = useAuthHandoff();
   const [searchParams] = useSearchParams();
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
   const completion = useLoginCompletion(handoff.go, postLoginRedirect);
   const [method, setMethod] = useState<LoginChallengeMethod>(methods.includes("totp") ? "totp" : "backup-code");
-  const [methodChanged, setMethodChanged] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [challengeExpired, setChallengeExpired] = useState(false);
@@ -63,7 +53,6 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
 
   const selectMethod = (nextMethod: string) => {
     if (nextMethod === method || loadingRef.current) return;
-    setMethodChanged(true);
     setMethod(nextMethod as LoginChallengeMethod);
     setCode("");
     setError("");
@@ -108,11 +97,15 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
   };
 
   const isBackupCode = method === "backup-code";
+  const fieldLabel = isBackupCode ? "备用恢复码" : "六位验证码";
+  const fieldHint = isBackupCode
+    ? "输入启用二次验证时保存的备用恢复码。每条只能使用一次。"
+    : "打开身份验证器 App，输入当前显示的 6 位数字。";
 
   return (
-    <PassportStep title="二次验证" description="请选择一种已启用的方式完成登录。" progress={<ChallengeProgress />}>
+    <PassportStep title="二次验证" description="选择一种方式完成登录。">
       {methods.includes("passkey") && <ActionButton
-        type="button" variant="outline" className="mb-4 w-full" disabled={loading} state={loading ? "loading" : "idle"}
+        type="button" variant="outline" className="mb-6 w-full" disabled={loading} state={loading ? "loading" : "idle"}
         labels={{ idle: "使用 Passkey 验证", loading: "验证中…", success: "已验证", error: "重试验证" }}
         onClick={async () => {
           if (loadingRef.current) return;
@@ -130,30 +123,34 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
         }}
       />}
       <Tabs value={method} onValueChange={selectMethod}>
-        <TabsList aria-label="验证方式" className="challenge-methods w-full" data-method={method}>
+        <TabsList aria-label="验证方式" className="w-full">
           {loginChallengeMethods.filter(({ value }) => value !== "totp" || methods.includes("totp")).map(({ value, label }) => (
-            <TabsTrigger key={value} value={value} className="challenge-method flex-1" disabled={loading}>
+            <TabsTrigger key={value} value={value} className="min-h-11 flex-1" disabled={loading}>
               {label}
             </TabsTrigger>
           ))}
         </TabsList>
         <TabsContent value={method} className="mt-5">
           <form id="two-factor-challenge" method="post" onSubmit={handleVerify} className="space-y-4" aria-busy={loading} noValidate>
-            <div className="field" key={method} data-challenge-field={methodChanged ? method : undefined}>
-              <Label htmlFor="twoFactorCode">{isBackupCode ? "备用恢复码" : "六位验证码"}</Label>
+            <div className="field" key={method}>
+              <Label htmlFor="twoFactorCode">{fieldLabel}</Label>
               {isBackupCode ? (
                 <Input
                   id="twoFactorCode"
+                  name="backupCode"
                   value={code}
                   onChange={(event) => { setCode(event.target.value); if (!challengeExpired) setError(""); }}
                   inputMode="text"
                   autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
                   disabled={challengeExpired}
                   readOnly={loading}
                   placeholder="输入备用恢复码"
                   aria-invalid={Boolean(error)}
-                  aria-describedby={error ? errorId : undefined}
+                  aria-describedby={error ? `${errorId} two-factor-code-help` : "two-factor-code-help"}
                 />
               ) : (
                 <VerificationCodeInput
@@ -166,14 +163,15 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
                   disabled={challengeExpired}
                   readOnly={loading}
                   aria-invalid={Boolean(error)}
-                  aria-describedby={error ? errorId : undefined}
+                  aria-describedby={error ? `${errorId} two-factor-code-help` : "two-factor-code-help"}
                 />
               )}
-              <div className="login-feedback" aria-live="polite">
+              <div aria-live="polite">
                 {error && <p className="field-error" id={errorId}>
                   <span>{error}{challengeExpired && <> <Link to={withRedirectParam("/login", postLoginRedirect)} className="underline">返回登录</Link></>}</span>
                 </p>}
               </div>
+              <p id="two-factor-code-help" className="field-hint">{fieldHint}</p>
             </div>
 
             <ActionButton

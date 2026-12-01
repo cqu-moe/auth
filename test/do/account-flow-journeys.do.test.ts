@@ -4,7 +4,7 @@ import { createApiFixture } from "./api-fixture";
 import { authenticator } from "./passkey-authenticator";
 
 async function setup() {
-  const mail: Array<{ to: string | string[]; subject: string; text?: string }> = [];
+const mail: Array<{ to: string | string[]; subject: string; text?: string; html?: string }> = [];
   const api = await createApiFixture((message) => mail.push(message));
   const original = await api.signIn("user");
   const emailToken = (address: string) => {
@@ -81,6 +81,19 @@ it("confirms both email addresses on another device and commits only in the orig
   expect([notices[0].to].flat()).toEqual([user.email]);
   expect(notices[0].text).toContain("support@cqu.moe");
   expect(notices[0].text).not.toContain(newEmail);
+  expect(notices[0].html).toContain("账号安全提醒");
+  expect(notices[0].html).toContain(">新邮箱为 n***@example.test。<");
+  expect(notices[0].html).not.toContain(`>${newEmail}<`);
+  expect(notices[0].html).not.toContain("/settings/security/");
+  const proof = mail.find((m) => m.subject === "确认更换登录邮箱" && [m.to].flat().includes(newEmail));
+  expect(proof?.html).toContain("确认更换登录邮箱");
+  expect(proof?.html).toContain("这是新邮箱的确认步骤");
+  expect(proof?.html).not.toContain("拟换入的新邮箱");
+  expect(proof?.html).toContain('class="email-button"');
+  const oldMailboxProof = mail.find((m) => m.subject === "确认更换登录邮箱" && [m.to].flat().includes(user.email));
+  expect(oldMailboxProof?.html).toContain("拟换入的新邮箱");
+  expect(oldMailboxProof?.html).toContain(`>${newEmail}<`);
+  expect(oldMailboxProof?.html).toContain("新邮箱还会收到一封确认邮件");
 
   await env.DATABASE.prepare("INSERT OR REPLACE INTO entitlement_config(key,value) VALUES('invitation_required','0')").run();
   const newOwner = browser();

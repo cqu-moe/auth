@@ -1,11 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@cqu-moe/ui";
+import { ShieldCheck } from "lucide-react";
 import { requestAuthentication } from "../lib/recent-authentication";
+import AdminLayout, { AdminPage } from "../pages/Admin";
 import SessionPending from "./SessionPending";
+
 export default function AdminAuthentication({ children }: { children: ReactNode }) {
   const [strong, setStrong] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [verifying, setVerifying] = useState(false);
   useEffect(() => {
     let active = true;
     fetch("/api/v1/auth/security/status").then(async response => response.ok ? response.json() : null)
@@ -15,5 +19,19 @@ export default function AdminAuthentication({ children }: { children: ReactNode 
   }, []);
   if (loading) return <SessionPending message="正在验证管理权限…" />;
   if (strong) return <>{children}</>;
-  return <main className="mx-auto max-w-md space-y-4 p-6"><h1 className="text-xl font-semibold">验证管理身份</h1><p>管理功能需要 Passkey，或密码与身份验证器、恢复码。尚未设置时，请先完成安全设置。</p><Button onClick={async () => setStrong(await requestAuthentication("admin"))}>验证并进入</Button><Link className="ml-4 underline" to="/settings/two-factor">安全设置</Link></main>;
+  return <AdminLayout>
+    <AdminPage title="验证管理身份" description="进入管理控制台前，需要再确认一次身份。">
+      <p className="text-sm">使用 Passkey，或在输入密码后提供身份验证器验证码或恢复码。</p>
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <Button disabled={verifying} aria-busy={verifying} onClick={async () => {
+          setVerifying(true);
+          try { setStrong(await requestAuthentication("admin")); }
+          finally { setVerifying(false); }
+        }}>
+          <ShieldCheck aria-hidden="true" />{verifying ? "正在验证…" : "验证并进入"}
+        </Button>
+        <Button asChild variant="ghost"><Link to="/settings/security/two-factor">安全设置</Link></Button>
+      </div>
+    </AdminPage>
+  </AdminLayout>;
 }
