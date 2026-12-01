@@ -54,6 +54,11 @@ projection also drops `pattern` constraints; the application still enforces them
 
 ## OAuth client edits
 
+Creation and editing accept the same enumerated authentication methods, client
+types, subject types, grants and response types. The `authorization_code` grant
+requires the `code` response type. A client with only `client_credentials` uses
+`response_types: []`.
+
 On `PATCH /api/v1/admin/oauth-clients/{id}`, omitting `token_endpoint_auth_method`
 keeps the existing method. An explicit `null` resets it to `client_secret_basic`.
 The resulting configuration must be valid for the client type. To convert a

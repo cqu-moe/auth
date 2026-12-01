@@ -155,20 +155,22 @@ export function validateOAuthClientUpdate(
   if (!isPublic && type !== "web") {
     return "机密客户端的类型必须是 web";
   }
-  const grantTypes = update.grant_types !== undefined
-    ? asStringArray(update.grant_types)
-    : asStringArray(existing.grantTypes);
+  // NULL on older rows uses the provider defaults. An explicit empty array
+  // has its own meaning, especially for clients with only client_credentials.
+  const grants = update.grant_types === undefined ? existing.grantTypes : update.grant_types;
+  const grantTypes = asStringArray(grants ?? ["authorization_code"]);
+  if (grantTypes.length === 0) return "grant_types 至少需要一个授权类型";
+  const hasCodeGrant = grantTypes.includes("authorization_code");
   const redirectUris = update.redirect_uris !== undefined
     ? asStringArray(update.redirect_uris)
     : asStringArray(existing.redirectUris);
-  if ((grantTypes.length === 0 || grantTypes.includes("authorization_code")) && redirectUris.length === 0) {
+  if (hasCodeGrant && redirectUris.length === 0) {
     return "authorization_code 授权类型需要至少一个回调 URI";
   }
-  const responseTypes = update.response_types !== undefined
-    ? asStringArray(update.response_types)
-    : asStringArray(existing.responseTypes);
-  if (grantTypes.includes("authorization_code") && responseTypes.length > 0 && !responseTypes.includes("code")) {
-    return "使用 authorization_code 时 response_types 必须包含 code";
+  const responses = update.response_types === undefined ? existing.responseTypes : update.response_types;
+  const hasCodeResponse = responses == null ? hasCodeGrant : asStringArray(responses).includes("code");
+  if (hasCodeGrant !== hasCodeResponse) {
+    return "authorization_code 授权类型与 code 响应类型必须同时配置";
   }
   // Validate redirect URI formats supplied by this update; existing values were
   // already validated at create time.

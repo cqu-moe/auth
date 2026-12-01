@@ -7503,14 +7503,14 @@ export interface operations {
                     logo_uri?: string | null;
                     tos_uri?: string | null;
                     policy_uri?: string | null;
-                    token_endpoint_auth_method?: string | null;
-                    type?: string | null;
-                    subject_type?: string | null;
+                    token_endpoint_auth_method?: ("none" | "client_secret_basic" | "client_secret_post") | null;
+                    type?: ("web" | "native" | "user-agent-based") | null;
+                    subject_type?: ("public" | "pairwise") | null;
                     contacts?: string[] | null;
                     redirect_uris?: string[] | null;
                     post_logout_redirect_uris?: string[] | null;
-                    grant_types?: string[] | null;
-                    response_types?: string[] | null;
+                    grant_types?: ("authorization_code" | "client_credentials" | "refresh_token")[] | null;
+                    response_types?: "code"[] | null;
                     skip_consent?: boolean;
                     enable_end_session?: boolean;
                     /** @constant */

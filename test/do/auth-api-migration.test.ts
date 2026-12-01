@@ -18,6 +18,86 @@ function mergeSetCookies(headers: Headers, response: Response) {
 import { createApiFixture } from "./api-fixture";
 
 describe("Better Auth v1 migration", () => {
+  it("validates client metadata enums and grant/response combinations on both create and edit", async () => {
+    const fixture = await createApiFixture();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      headers.set("content-type", "application/json");
+      const collection = "/api/v1/admin/oauth-clients";
+      const initial = {
+        redirect_uris: ["https://client.example/callback"],
+        grant_types: ["authorization_code"],
+        response_types: ["code"],
+      };
+      const create = (fields: Record<string, unknown>) => fixture.request(collection, {
+        method: "POST", headers, body: JSON.stringify({ ...initial, ...fields }),
+      });
+      const created = await create({});
+      expect(created.status).toBe(201);
+      const { data: { client_id } } = await created.json<{ data: { client_id: string } }>();
+      const edit = (fields: Record<string, unknown>) => fixture.request(`${collection}/${client_id}`, {
+        method: "PATCH", headers, body: JSON.stringify(fields),
+      });
+      const readClient = () => fixture.database.prepare("SELECT * FROM oauthClient WHERE clientId = ?")
+        .bind(client_id).first();
+      const before = await readClient();
+      const countClients = () => fixture.database.prepare("SELECT count(*) FROM oauthClient").first<number>("count(*)");
+      const countBefore = await countClients();
+
+      // Each PATCH omits the other fields. On create those fields have the
+      // same values as the stored client, so both paths validate the same pair.
+      for (const [fields, patchCode] of [
+        [{ token_endpoint_auth_method: "client_secret_typo" }, "INVALID_BODY"],
+        [{ grant_types: ["authorization-code"] }, "INVALID_BODY"],
+        [{ response_types: ["token"] }, "INVALID_BODY"],
+        [{ type: "desktop" }, "INVALID_BODY"],
+        [{ subject_type: "pairwize" }, "INVALID_BODY"],
+        [{ grant_types: ["client_credentials"] }, "INVALID_CLIENT_METADATA"],
+        [{ response_types: [] }, "INVALID_CLIENT_METADATA"],
+        [{ grant_types: [] }, "INVALID_BODY"],
+      ] as const) {
+        expect((await create(fields)).status, JSON.stringify(fields)).toBe(400);
+        const rejected = await edit(fields);
+        expect(rejected.status, JSON.stringify(fields)).toBe(400);
+        expect(await rejected.json()).toMatchObject({ code: patchCode });
+      }
+      expect(await countClients()).toBe(countBefore);
+      expect(await readClient()).toEqual(before);
+
+      const machine = { grant_types: ["client_credentials"], response_types: [] };
+      expect((await create(machine)).status).toBe(201);
+      expect((await edit(machine)).status).toBe(200);
+      expect((await edit({ response_types: ["code"] })).status).toBe(400);
+      expect((await edit({ client_name: "Machine client" })).status).toBe(200);
+      expect(await readClient()).toMatchObject({
+        name: "Machine client", grantTypes: '["client_credentials"]', responseTypes: "[]",
+      });
+    } finally {
+      await fixture.close();
+    }
+  });
+
+  it("keeps provider defaults on legacy clients with NULL grant and response types", async () => {
+    const fixture = await createApiFixture();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      headers.set("content-type", "application/json");
+      const id = "legacy-null-metadata";
+      await fixture.database.prepare(`INSERT INTO oauthClient
+        (id, clientId, redirectUris, tokenEndpointAuthMethod, applicationType, requirePKCE)
+        VALUES (?1, ?1, '["https://legacy.example/callback"]', 'none', 'web', 1)`)
+        .bind(id).run();
+      const renamed = await fixture.request(`/api/v1/admin/oauth-clients/${id}`, {
+        method: "PATCH", headers, body: JSON.stringify({ client_name: "Renamed legacy" }),
+      });
+      expect(renamed.status).toBe(200);
+      expect(await fixture.database.prepare("SELECT name, grantTypes, responseTypes FROM oauthClient WHERE clientId = ?")
+        .bind(id).first()).toEqual({ name: "Renamed legacy", grantTypes: null, responseTypes: null });
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it("keeps the canonical session endpoint and retires legacy get-session", async () => {
     const fixture = await createApiFixture();
     try {

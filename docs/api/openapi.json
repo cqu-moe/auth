@@ -5739,6 +5739,7 @@
                     "default": [
                       "authorization_code"
                     ],
+                    "minItems": 1,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -5976,21 +5977,47 @@
                     ]
                   },
                   "token_endpoint_auth_method": {
-                    "type": [
-                      "string",
-                      "null"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "client_secret_basic",
+                          "client_secret_post"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "type": {
-                    "type": [
-                      "string",
-                      "null"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "web",
+                          "native",
+                          "user-agent-based"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "subject_type": {
-                    "type": [
-                      "string",
-                      "null"
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "public",
+                          "pairwise"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   },
                   "contacts": {
@@ -6035,9 +6062,15 @@
                   "grant_types": {
                     "anyOf": [
                       {
+                        "minItems": 1,
                         "type": "array",
                         "items": {
-                          "type": "string"
+                          "type": "string",
+                          "enum": [
+                            "authorization_code",
+                            "client_credentials",
+                            "refresh_token"
+                          ]
                         }
                       },
                       {
@@ -6050,7 +6083,8 @@
                       {
                         "type": "array",
                         "items": {
-                          "type": "string"
+                          "type": "string",
+                          "const": "code"
                         }
                       },
                       {
