@@ -5,7 +5,7 @@ import { createApiRouter } from "../validation";
 import type { HonoEnv } from "../../types";
 import { createCquBindingApi } from "./cqu-binding";
 import { createCquServiceTicketsApi } from "./cqu-service-tickets";
-import { createCquQuickloginApi } from "./cqu-quicklogin";
+import { cquQuicklogin } from "../../routes/cqu-quicklogin";
 import { createAdminUsersApi } from "./admin/users";
 import {
   createAdminInvitationsApi,
@@ -47,7 +47,7 @@ export function createV1Api() {
   api.route("/cqu/quicklogin", createQuickloginDownloadsApi());
   api.route("/cqu/quicklogin", cquQuickloginV3);
   api.route("/cqu/quicklogin/devices", cquQuickloginDevices);
-  api.route("/cqu/quicklogin", createCquQuickloginApi());
+  api.route("/cqu/quicklogin", cquQuicklogin);
   api.route("/auth/entry", createAuthEntryApi());
   api.route("/admin/users", createAdminUsersApi());
   api.route("/admin", createAdminInvitationsApi());
