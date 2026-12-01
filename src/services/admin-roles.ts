@@ -1,4 +1,6 @@
 import { deletePendingOAuthCodes } from "./oauth-tokens";
+import { checkNewPassword } from "./password-policy";
+import { requireAdminAuthorityAtCommit } from "./auth-strength";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
 import { bumpAccountRevision, includeAuthAccount, authResetRevision, batchWithUserUpdate } from "./auth-reset-revision";
@@ -57,17 +59,12 @@ export function administratorRoles(
     const needsFactor = roles.some(isManagementRole) ? "management" : "";
     const statements = [
       bumpAccountRevision(db, userId, expected),
-      // Fences the actor's authority, the target's prior role and the target's
-      // strong factor inside the same transaction as the revocation writes.
-      db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM session s JOIN user u ON u.id = s.userId
-          WHERE (u.id = ? OR u.authRevision <= ?) AND s.id = ? AND s.userId = ? AND julianday(s.expiresAt) > julianday('now')
-          AND (coalesce(u.banned, 0) = 0 OR julianday(u.banExpires) <= julianday('now'))
-          AND instr(',' || u.role || ',', ',superAdmin,') > 0)
-        AND EXISTS (SELECT 1 FROM user WHERE id = ? AND role IS ?)
+      requireAdminAuthorityAtCommit(db, actor, userId, expected),
+      db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM user WHERE id = ? AND role IS ?)
         AND (? <> 'management' OR EXISTS (SELECT 1 FROM passkey WHERE userId = ?)
           OR EXISTS (SELECT 1 FROM twoFactor f JOIN user u ON u.id = f.userId WHERE f.userId = ? AND f.verified = 1 AND u.twoFactorEnabled = 1))
         THEN revision ELSE NULL END WHERE id = 1`).bind(
-        userId, expected, actor.session.id, actor.user.id, userId, previousRole,
+        userId, previousRole,
         needsFactor, userId, userId,
       ),
       db.prepare("DELETE FROM oauthAccessToken WHERE userId = ? OR refreshId IN (SELECT id FROM oauthRefreshToken WHERE userId = ?)").bind(userId, userId),
@@ -106,6 +103,7 @@ export function administratorRoles(
                     message: "新账号尚未绑定强认证因子，请先以普通角色创建后再授予管理角色",
                   });
                 }
+                if (ctx.body.password !== undefined) await checkNewPassword(ctx, ctx.body.password);
               },
             },
           },

@@ -1,5 +1,5 @@
 import { createAuth } from "./auth";
-import { migrateRecoveryCodes } from "./services/recovery-codes";
+import { migratePendingRecoveryCodes } from "./services/recovery-codes";
 import { maintainSecurityEvents } from "./services/security-events";
 import { maintainBrowserNoticeMarkers } from "./services/browser-notices";
 import { handleEmail } from "./email-handler";
@@ -31,11 +31,9 @@ export default {
     await maintainBrowserNoticeMarkers(env, controller.scheduledTime);
     await env.DATABASE.prepare("DELETE FROM account_flow WHERE expiresAt<=?").bind(controller.scheduledTime).run();
     await env.DATABASE.prepare("DELETE FROM account_email_cooldown WHERE resendAt<=?").bind(controller.scheduledTime).run();
-    const legacy = await env.DATABASE.prepare("SELECT userId FROM twoFactor WHERE backupCodes<>'' AND backupCodes<>'[]' LIMIT 20").all<{userId:string}>();
-    if (legacy.results.length) {
-      const context = await createAuth(env,new Request(env.BETTER_AUTH_URL)).$context;
-      for (const row of legacy.results) await migrateRecoveryCodes(env,{context},row.userId);
-    }
+    await migratePendingRecoveryCodes(env, controller.scheduledTime, async () => ({
+      context: await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context,
+    }));
   },
   async queue(batch, env, _ctx) {
     if (batch.queue === "schedule-notifications") {

@@ -37,19 +37,43 @@ export async function newRecoveryCodes(db: D1Database, userId: string, legacy?: 
   return { codes, statements: [...clearRecoveryCodes(db, userId), ...entries] };
 }
 
+type LegacyFactor = { id: string; userId: string; backupCodes: string; verified: number };
+type RecoveryCrypto = { context: Pick<GenericEndpointContext["context"], "secretConfig"> };
+
 export async function migrateRecoveryCodes(
   env: Env,
-  ctx: { context: Pick<GenericEndpointContext["context"], "secretConfig"> },
+  ctx: RecoveryCrypto,
   userId: string,
 ) {
   const db = env.DATABASE;
   const factor = await db
     .prepare(
-      "SELECT id,backupCodes,verified FROM twoFactor WHERE userId=? AND backupCodes<>'' AND backupCodes<>'[]'",
+      "SELECT id,userId,backupCodes,verified FROM twoFactor WHERE userId=? AND backupCodes<>'' AND backupCodes<>'[]'",
     )
     .bind(userId)
-    .first<{ id: string; backupCodes: string; verified: number }>();
-  if (!factor) return;
+    .first<LegacyFactor>();
+  if (factor) await migrateLegacyFactor(db, ctx, factor);
+}
+
+export async function migratePendingRecoveryCodes(env: Env, scheduledTime: number, getCrypto: () => Promise<RecoveryCrypto>) {
+  const db = env.DATABASE;
+  const { results } = await db.prepare(`SELECT id,userId,backupCodes,verified FROM twoFactor
+    WHERE backupCodes<>'' AND backupCodes<>'[]' ORDER BY backupCodesLastAttempt,id LIMIT 20`).all<LegacyFactor>();
+  if (!results.length) return;
+  const ctx = await getCrypto();
+  for (const factor of results) {
+    try {
+      await migrateLegacyFactor(db, ctx, factor);
+    } catch {
+      await db.prepare("UPDATE twoFactor SET backupCodesLastAttempt=max(backupCodesLastAttempt,?) WHERE id=? AND backupCodes=?")
+        .bind(scheduledTime, factor.id, factor.backupCodes).run();
+      console.warn("Recovery code migration deferred", { factorId: factor.id });
+    }
+  }
+}
+
+async function migrateLegacyFactor(db: D1Database, ctx: RecoveryCrypto, factor: LegacyFactor) {
+  const userId = factor.userId;
   const existing: unknown = factor.verified
     ? JSON.parse(await symmetricDecrypt({ key: ctx.context.secretConfig, data: factor.backupCodes }))
     : [];

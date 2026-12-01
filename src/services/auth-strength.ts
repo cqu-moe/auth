@@ -11,6 +11,22 @@ type SecuritySession = { user: { id: string; twoFactorEnabled?: boolean | null }
 const scope = (purpose: string) => ["password", "email", "mfa"].includes(purpose) ? "sudo" : purpose;
 const prefix = (sessionId: string, purpose: string) => `security-proof:${sessionId}:${scope(purpose)}`;
 
+/** Run after the target revision bump, in the transaction that changes authority. */
+export function requireAdminAuthorityAtCommit(db: D1Database, actor: SecuritySession, targetId: string, expected: number) {
+  return db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (
+    SELECT 1 FROM session s JOIN user u ON u.id = s.userId
+    WHERE (u.id = ? OR u.authRevision <= ?) AND s.id = ? AND s.userId = ?
+      AND julianday(s.expiresAt) > julianday('now')
+      AND instr(',' || u.role || ',', ',superAdmin,') > 0
+      AND (coalesce(u.banned, 0) = 0 OR julianday(u.banExpires) <= julianday('now')))
+    AND EXISTS (SELECT 1 FROM user WHERE id = ?)
+    AND (SELECT count(DISTINCT identifier) FROM verification WHERE identifier IN (?, ?)
+      AND julianday(expiresAt) > julianday('now')
+      AND (value = ? OR CASE WHEN json_valid(value) THEN json_extract(value, '$.userId') END = ?)) = 2
+    THEN revision ELSE NULL END WHERE id = 1`).bind(targetId, expected, actor.session.id, actor.user.id,
+      targetId, prefix(actor.session.id, "admin"), prefix(actor.session.id, "strong"), actor.user.id, actor.user.id);
+}
+
 export async function getSudo(context: Pick<AuthContext, "internalAdapter">, session: SecuritySession) {
   const row = await context.internalAdapter.findVerificationValue(prefix(session.session.id, "sudo"));
   if (!row || row.expiresAt.getTime() <= Date.now()) return null;

@@ -7,7 +7,7 @@ import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api
 import { generateRandomString } from "better-auth/crypto";
 import { z } from "zod";
 import { bumpAccountRevision, authResetRevision } from "./auth-reset-revision";
-import { hasAuthenticationProof } from "./auth-strength";
+import { hasAuthenticationProof, requireAdminAuthorityAtCommit } from "./auth-strength";
 
 export function administratorRecovery(
   env: Env,
@@ -36,7 +36,6 @@ export function administratorRecovery(
     await checkNewPassword(ctx, password);
     const hash = await ctx.context.password.hash(password);
     const now = new Date().toISOString();
-    const proof = (purpose: string) => `security-proof:${actor.session.id}:${purpose}`;
     const previous = await ctx.context.internalAdapter.findCredentialAccount(target.id);
     const event = securityEvent(env, {
       userId: target.id,
@@ -47,29 +46,7 @@ export function administratorRecovery(
     });
     const statements = [
       bumpAccountRevision(db, target.id, expected),
-      db
-        .prepare(
-          `UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM session s JOIN user u ON u.id = s.userId
-              WHERE (u.id = ? OR u.authRevision <= ?) AND s.id = ? AND s.userId = ? AND julianday(s.expiresAt) > julianday('now')
-              AND instr(',' || u.role || ',', ',superAdmin,') > 0
-              AND (coalesce(u.banned, 0) = 0 OR julianday(u.banExpires) <= julianday('now')))
-            AND EXISTS (SELECT 1 FROM user WHERE id = ?)
-            AND (SELECT count(DISTINCT identifier) FROM verification WHERE identifier IN (?, ?)
-              AND julianday(expiresAt) > julianday('now')
-              AND (value = ? OR CASE WHEN json_valid(value) THEN json_extract(value, '$.userId') END = ?)) = 2
-            THEN revision ELSE NULL END WHERE id = 1`,
-        )
-        .bind(
-          target.id,
-          expected,
-          actor.session.id,
-          actor.user.id,
-          target.id,
-          proof("admin"),
-          proof("strong"),
-          actor.user.id,
-          actor.user.id,
-        ),
+      requireAdminAuthorityAtCommit(db, actor, target.id, expected),
       db
         .prepare(
           "DELETE FROM verification WHERE identifier IN (SELECT '2fa-attempts-' || identifier FROM verification WHERE value = ? AND identifier LIKE '2fa-%')",

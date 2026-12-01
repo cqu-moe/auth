@@ -140,6 +140,74 @@ describe("password reset link lifecycle", () => {
     return workerRequest("/api/v1/auth/reset-password", { method: "POST", headers, body: JSON.stringify({ token, newPassword }) });
   }
 
+  it("invalidates both outstanding links and browser authorizations when an administrator changes the mailbox", async () => {
+    const api = await createApiFixture();
+    const { session: { user } } = await verifiedUser(api);
+    const admin = await api.signIn("superAdmin");
+    admin.set("content-type", "application/json");
+    admin.set("origin", ORIGIN);
+    const external = stubExternalServices();
+    try {
+      const changeEmail = async (email: string) => {
+        const response = await workerRequest("/api/v1/auth/admin/update-user", {
+          method: "POST", headers: admin, body: JSON.stringify({ userId: user.id, data: { email } }),
+        });
+        expect(response.status, await response.clone().text()).toBe(200);
+      };
+      const issue = async (address: string) => {
+        expect((await requestReset(api, address)).status).toBe(200);
+        return tokenFrom(resetUrlFrom(external.mails.at(-1)!));
+      };
+      const openedToken = await issue(user.email);
+      const opener = await openAndAuthorize(openedToken, "192.0.2.90");
+      await env.DATABASE.prepare("DELETE FROM account_email_cooldown WHERE recipient=?").bind(user.email).run();
+      const unopenedToken = await issue(user.email);
+      const newEmail = "changed-mailbox@example.com";
+      await changeEmail(newEmail);
+      expect(await env.DATABASE.prepare("SELECT id FROM verification WHERE authUserId=? AND identifier GLOB 'password-reset-authorization:*'").bind(user.id).first()).toBeNull();
+      await changeEmail(user.email);
+      expect((await submitReset(opener, openedToken, NEW_PASSWORD)).status).toBe(401);
+      expect((await workerRequest("/api/v1/auth/password-reset/open", {
+        method: "POST", headers: jsonHeaders(), body: JSON.stringify({ token: unopenedToken }),
+      })).status).toBe(401);
+      await changeEmail(newEmail);
+      const fresh = await issue(newEmail);
+      expect((await submitReset(await openAndAuthorize(fresh, "192.0.2.91"), fresh, NEW_PASSWORD)).status).toBe(200);
+    } finally {
+      external.restore();
+    }
+  });
+
+  it("checks every supplied initial admin-created password before persisting the account", async () => {
+    const api = await createApiFixture();
+    const admin = await api.signIn("superAdmin");
+    admin.set("content-type", "application/json");
+    admin.set("origin", ORIGIN);
+    const external = stubExternalServices();
+    const create = (email: string, password?: string) => workerRequest("/api/v1/auth/admin/create-user", {
+      method: "POST", headers: admin, body: JSON.stringify({ name: "测试账号", email, password }),
+    });
+    try {
+      const email = "created-by-admin@example.com";
+      for (const [password, code] of [["", "PASSWORD_TOO_SHORT"], ["short", "PASSWORD_TOO_SHORT"], [COMPROMISED_PASSWORD, "PASSWORD_COMPROMISED"]]) {
+        const response = await create(email, password);
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({ code });
+      }
+      external.hibp.unavailable = true;
+      const unavailable = await create(email, NEW_PASSWORD);
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.json()).toMatchObject({ code: "PASSWORD_CHECK_UNAVAILABLE" });
+      expect(await env.DATABASE.prepare("SELECT id FROM user WHERE email=?").bind(email).first()).toBeNull();
+      expect((await create("no-initial-password@example.com")).status).toBe(200);
+      external.hibp.unavailable = false;
+      expect((await create(email, NEW_PASSWORD)).status).toBe(200);
+      expect(await env.DATABASE.prepare("SELECT a.id FROM account a JOIN user u ON a.userId=u.id WHERE u.email=? AND a.providerId='credential' AND a.password IS NOT NULL").bind(email).first()).toBeTruthy();
+    } finally {
+      external.restore();
+    }
+  });
+
   it("binds authorization to the browser that manually continues from the email", async () => {
     const api = await createApiFixture();
     const { userHeaders, session } = await verifiedUser(api);

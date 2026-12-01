@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useAccountFlowStatus } from "../lib/use-account-flow-status";
+import { useState, type FormEvent } from "react";
 import { Button, Input, Label } from "@cqu-moe/ui";
 import { useLocation, useNavigate } from "react-router-dom";
 import { securityRequest } from "../lib/security-request";
@@ -15,26 +16,7 @@ export default function ChangeEmail() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = flow?.stage !== "ready_to_commit";
-  useEffect(() => {
-    if (!id) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const result = await securityRequest<{ data: Flow }>("flows/" + encodeURIComponent(id!));
-        if (!active) return;
-        setFlow(result.data);
-        if (result.data.stage !== "ready_to_commit") timer = setTimeout(refresh, 3000);
-      } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "无法读取申请");
-      }
-    }
-    void refresh();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [id]);
+  const readProblem = useAccountFlowStatus<Flow>(id, setFlow);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -52,7 +34,8 @@ export default function ChangeEmail() {
   return (
     <SecurityPage title="登录邮箱">
       {error && <p role="alert">{error}</p>}
-      {flow && flow.flowId === id && (
+      {readProblem && <p role="alert">{readProblem.message}</p>}
+      {!readProblem?.terminal && flow && flow.flowId === id && (
         <section className="space-y-4">
           <p>
             {flow.stage === "awaiting_old_email"

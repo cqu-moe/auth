@@ -8,7 +8,7 @@ import { APIError, createAuthEndpoint, originCheck } from "better-auth/api";
 import { createCookieGetter } from "better-auth/cookies";
 import { generateId } from "@better-auth/core/utils/id";
 import { z } from "zod";
-import { bumpAccountRevision, includeAuthAccount, isAccountRevisionConflict, authResetRevision } from "./auth-reset-revision";
+import { bumpAccountRevision, isAccountRevisionConflict, authResetRevision } from "./auth-reset-revision";
 
 /**
  * Link-based password reset for an existing password.
@@ -231,12 +231,12 @@ export function passwordReset(env: Env, request: Request): BetterAuthPlugin {
         const statements = [
           bumpAccountRevision(db, userId, expected),
           event.statement,
-          db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM user WHERE id = ? AND emailVerified = 1)
+          db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM user WHERE id = ? AND email = ? AND emailVerified = 1)
             AND EXISTS (SELECT 1 FROM account WHERE userId = ? AND providerId = 'credential' AND password IS NOT NULL)
             AND EXISTS (SELECT 1 FROM verification WHERE identifier = ? AND value = ? AND julianday(expiresAt) > julianday('now'))
             AND EXISTS (SELECT 1 FROM verification WHERE identifier = ? AND value = ? AND julianday(expiresAt) > julianday('now'))
             THEN revision ELSE NULL END WHERE id = 1`).bind(
-            userId, userId, resetIdentifier(token), userId, AUTHORIZATION_IDENTIFIER_PREFIX + nonce, authorizationValue(userId, token)),
+            userId, user.email, userId, resetIdentifier(token), userId, AUTHORIZATION_IDENTIFIER_PREFIX + nonce, authorizationValue(userId, token)),
           // This link, every sibling link, every browser authorization and the
           // device-trust markers (the same rows clearDeviceTrust removes).
           db.prepare(`DELETE FROM verification WHERE (value = ? AND (identifier LIKE 'reset-password:%' OR identifier LIKE 'trust-device-%' OR identifier LIKE '2fa-%')) OR (identifier LIKE 'password-reset-authorization:%' AND instr(value, ? || ':') = 1)`).bind(userId, userId),
@@ -283,14 +283,16 @@ export function passwordReset(env: Env, request: Request): BetterAuthPlugin {
         const verification = await findLiveReset(ctx, ctx.body.token);
         const user = await requireVerifiedUser(ctx, verification.value);
         await requireCredentialPassword(ctx, user.id);
-        await includeAuthAccount(user.id);
         const nonce = generateId(32);
-        await ctx.context.internalAdapter.createVerificationValue({
-          identifier: AUTHORIZATION_IDENTIFIER_PREFIX + nonce,
-          value: authorizationValue(user.id, ctx.body.token),
-          // The authorization never outlives the email it came from.
-          expiresAt: verification.expiresAt,
-        });
+        const expected = await authResetRevision(db, request);
+        const now = new Date().toISOString();
+        const issued = await db.prepare(`INSERT INTO verification(id,identifier,value,expiresAt,createdAt,updatedAt,authUserId)
+          SELECT ?,?,?,v.expiresAt,?,?,u.id FROM verification v JOIN user u ON u.id=v.value
+          WHERE v.id=? AND v.identifier=? AND julianday(v.expiresAt)>julianday('now')
+            AND u.id=? AND u.email=? AND u.emailVerified=1 AND u.authRevision<=?`)
+          .bind(crypto.randomUUID(), AUTHORIZATION_IDENTIFIER_PREFIX + nonce, authorizationValue(user.id, ctx.body.token),
+            now, now, verification.id, resetIdentifier(ctx.body.token), user.id, user.email, expected).run();
+        if (!issued.meta.changes) throw new APIError("UNAUTHORIZED", { code: "INVALID_TOKEN", message: "重置链接无效或已过期，请重新申请" });
         const cookie = resetCookie(ctx, Math.max(0, Math.floor((verification.expiresAt.getTime() - Date.now()) / 1000)));
         await ctx.setSignedCookie(cookie.name, cookieValue(ctx.body.token, nonce), ctx.context.secret, cookie.attributes);
         ctx.setHeader("Cache-Control", "no-store");

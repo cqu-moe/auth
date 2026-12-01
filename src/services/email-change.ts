@@ -52,9 +52,6 @@ export function emailChange(env: Env, request: Request, revoke: RevokeGrants): B
               .prepare("UPDATE user SET email=?,emailVerified=1,updatedAt=? WHERE id=?")
               .bind(flow.targetEmail, new Date().toISOString(), user.id),
             db
-              .prepare("DELETE FROM verification WHERE value=? AND identifier LIKE 'reset-password:%'")
-              .bind(user.id),
-            db
               .prepare("DELETE FROM account_flow WHERE userId=? OR (purpose='registration' AND email=?)")
               .bind(user.id, flow.targetEmail),
           ];

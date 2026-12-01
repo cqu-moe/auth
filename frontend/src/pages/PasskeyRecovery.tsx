@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useAccountFlowStatus } from "../lib/use-account-flow-status";
+import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Input, Label } from "@cqu-moe/ui";
 import { startRegistration } from "@simplewebauthn/browser";
@@ -21,32 +22,11 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const verification = useTurnstile("password-reset");
-  useEffect(() => {
-    if (!id) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
-      try {
-        const { data } = await securityRequest<{ data: { stage: string; resendAt?: string } }>(
-          "flows/" + encodeURIComponent(id),
-        );
-        if (!active) return;
-        setStage(data.stage);
-        setResendAt(data.resendAt);
-        if (data.stage === "awaiting_email") timer = setTimeout(refresh, 3000);
-      } catch (e) {
-        if (active) {
-          if (e instanceof SecurityRequestError && e.code === "FLOW_EXPIRED") setStage("expired");
-          setError(e instanceof Error ? e.message : "无法读取申请");
-        }
-      }
-    };
-    void refresh();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [id]);
+  const readProblem = useAccountFlowStatus<{ stage: string; resendAt?: string }>(id, (flow) => {
+    setStage(flow.stage);
+    setResendAt(flow.resendAt);
+  });
+  const visibleStage = readProblem?.terminal ? "expired" : stage;
   async function submit() {
     setBusy(true);
     setError("");
@@ -102,9 +82,9 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
             <TurnstileVerification verification={verification} />
           </>
         )}
-        {stage === "awaiting_email" && <p>请打开邮件并点击确认，然后回到此页面。</p>}
-        {stage === "awaiting_email" && id && <ResendFlowEmail flowId={id} resendAt={resendAt} />}
-        {stage === "email_verified" && (
+        {visibleStage === "awaiting_email" && <p>请打开邮件并点击确认，然后回到此页面。</p>}
+        {visibleStage === "awaiting_email" && id && <ResendFlowEmail flowId={id} resendAt={resendAt} />}
+        {visibleStage === "email_verified" && (
           <>
             <Label htmlFor="recover-key-code">恢复码</Label>
             <Input
@@ -116,17 +96,18 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
             />
           </>
         )}
-        {stage === "bind_passkey" && (
+        {visibleStage === "bind_passkey" && (
           <p>请在 15 分钟内绑定新 Passkey。绑定成功后，使用新钥匙重新登录并领取新恢复码。</p>
         )}
         {error && <p role="alert">{error}</p>}
-        {(!id || stage === "email_verified" || stage === "bind_passkey") && (
+        {readProblem && <p role="alert">{readProblem.message}</p>}
+        {(!id || visibleStage === "email_verified" || visibleStage === "bind_passkey") && (
           <Button disabled={busy} type="submit">
             {!id ? "发送确认邮件" : stage === "email_verified" ? "使用恢复码" : "绑定新 Passkey"}
           </Button>
         )}
       </form>
-      {id && error && <Link className="text-link" to={withRedirectParam("/recover", redirect)}>重新开始找回</Link>}
+      {id && (error || readProblem?.terminal) && <Link className="text-link" to={withRedirectParam("/recover", redirect)}>重新开始找回</Link>}
       <p className="mt-4">
         无法使用恢复码？联系 <a href="mailto:support@cqu.moe">support@cqu.moe</a> 申诉。
       </p>

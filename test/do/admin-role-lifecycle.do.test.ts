@@ -179,6 +179,32 @@ describe("administrator role lifecycle", () => {
     expect(rotated.request()).toBeDefined();
   });
 
+  it.each(["admin", "strong"])("rolls back the role and central credentials if the %s proof expires during revocation", async (purpose) => {
+    const { api, operator, oauth, target, targetHeaders, send } = await roleFixture({ enrollTarget: true });
+    const install = await authorizeWithOverrides(oauth, {
+      websiteSession: { userId: target.user.id, headers: targetHeaders },
+      clientId: OTHER_CLIENT_ID, redirectUri: OTHER_REDIRECT_URI, scopes: ["openid", "offline_access"],
+    });
+    const actor = await createAuth(env, new Request(env.BETTER_AUTH_URL)).api.getSession({ headers: operator });
+    const revoke = QuickloginAccountClient.prototype.revokeAllGrants;
+    const spy = vi.spyOn(QuickloginAccountClient.prototype, "revokeAllGrants").mockImplementationOnce(async function(this: QuickloginAccountClient, ...args) {
+      const result = await revoke.apply(this, args);
+      await env.DATABASE.prepare("UPDATE verification SET expiresAt=? WHERE identifier=?")
+        .bind(new Date(0).toISOString(), `security-proof:${actor!.session.id}:${purpose}`).run();
+      return result;
+    });
+    try {
+      const response = await send("canonical", "admin");
+      expect(response.status).toBe(409);
+      expect(await response.json()).toMatchObject({ code: "ROLE_CHANGE_NOT_APPLIED" });
+      expect(spy).toHaveBeenCalledOnce();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await env.DATABASE.prepare("SELECT role FROM user WHERE id=?").bind(target.user.id).first("role")).toBe("user");
+    await targetStillSignedIn(api, targetHeaders, install);
+  });
+
   it("rejects role changes when the operator's admin-purpose proof is stale", async () => {
     const { api, operator, target, send } = await roleFixture({ enrollTarget: true });
     const auth = createAuth(env, new Request(env.BETTER_AUTH_URL));
