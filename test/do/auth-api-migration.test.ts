@@ -220,15 +220,30 @@ describe("Better Auth v1 migration", () => {
         }).toString(),
       });
       expect(refreshed.status).toBe(200);
-      expect(await refreshed.json()).toMatchObject({ access_token: expect.any(String) });
+      const rotated = await refreshed.json<{ access_token: string; refresh_token: string }>();
+      expect(rotated).toMatchObject({ access_token: expect.any(String), refresh_token: expect.any(String) });
 
       const converted = await fixture.request(clientPath, {
         method: "PATCH", headers: admin, body: JSON.stringify({ type: "web", token_endpoint_auth_method: null }),
       });
       expect(converted.status).toBe(200);
-      expect(await converted.json()).toMatchObject({ data: { client_id: clientId, client_secret: expect.any(String) } });
-      expect(await fixture.database.prepare("SELECT tokenEndpointAuthMethod FROM oauthClient WHERE clientId = ?")
-        .bind(clientId).first("tokenEndpointAuthMethod")).toBe("client_secret_basic");
+      const { data } = await converted.json<{ data: { client_id: string; client_secret: string } }>();
+      expect(data).toMatchObject({ client_id: clientId, client_secret: expect.any(String) });
+      const retry = await fixture.request(clientPath, {
+        method: "PATCH", headers: admin, body: JSON.stringify({ client_name: "Retried edit", token_endpoint_auth_method: null }),
+      });
+      expect(retry.status).toBe(200);
+      expect(await retry.json()).toEqual({ data: { client_id: clientId } });
+      const confidential = await fixture.request("/api/v1/auth/oauth2/token", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          authorization: `Basic ${btoa(`${clientId}:${data.client_secret}`)}`,
+        },
+        body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: rotated.refresh_token }).toString(),
+      });
+      expect(confidential.status).toBe(200);
+      expect(await confidential.json()).toMatchObject({ access_token: expect.any(String) });
     } finally {
       await fixture.close();
     }
