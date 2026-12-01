@@ -3,7 +3,7 @@ import { cquQuickloginV3 } from "../../routes/cqu-quicklogin-v3";
 import { createRoute, z } from "@hono/zod-openapi";
 import { createApiRouter } from "../validation";
 import type { HonoEnv } from "../../types";
-import { createCquBindingApi } from "./cqu-binding";
+import { cquBinding } from "../../routes/cqu-bind";
 import { createCquServiceTicketsApi } from "./cqu-service-tickets";
 import { cquQuicklogin } from "../../routes/cqu-quicklogin";
 import { createAdminUsersApi } from "./admin/users";
@@ -42,7 +42,7 @@ export function createV1Api() {
   api.openapi(healthRoute, (c) =>
     c.json({ data: { status: "ok" as const, timestamp: new Date().toISOString() } }, 200)
   );
-  api.route("/cqu/binding", createCquBindingApi());
+  api.route("/cqu/binding", cquBinding);
   api.route("/cqu/service-tickets", createCquServiceTicketsApi());
   api.route("/cqu/quicklogin", createQuickloginDownloadsApi());
   api.route("/cqu/quicklogin", cquQuickloginV3);

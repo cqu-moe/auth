@@ -1,47 +1,40 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { HonoEnv } from "../types";
 import { encrypt } from "../services/crypto";
-import { errorResponse } from "../utils/error";
+import { problem } from "../api/problem";
 import { cquBindAddresses, cquCredentials } from "../db/schema";
 import { genAddressToken } from "../services/cqu-2fa/token";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, sql } from "drizzle-orm";
 import { getCquBinding } from "../services/cqu-binding";
 import { requireSession } from "../middleware/authentication";
-import { JsonBodyError, parseJsonBody } from "../api/validation";
+import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../api/validation";
 import { CquCredentialsBody, CreateCquBindingBody } from "../api/v1/cqu-binding.schema";
 import { captureAuthFlowFinished, captureAuthFlowStarted } from "../lib/posthog";
 
-// CQU 绑定资源路由（RESTful 重构）。
-//
-// 资源 = 单数 `/api/cqu/binding`（每用户至多一条绑定行）。挂载于 `/api/cqu/binding`。
-//   POST   /api/cqu/binding              创建绑定、签发专属地址（幂等：已存在→200，新建→201）
-//   GET    /api/cqu/binding              绑定状态 + DO 会话状态
-//   PUT    /api/cqu/binding/credentials  设凭证 + 触发首登，成功后标记 active
-//   GET    /api/cqu/binding/events       升级 WS，转发到本用户 DO（bind_confirm 码秒推）
-//   DELETE /api/cqu/binding              彻底解绑（删两表 + DO destroy），成功 204
-//
-// 安全契约（关键）：每条路由的 DO/用户身份 **只** 从已认证的 session 推导
-// （`c.get("user").id`），**绝不** 取自客户端请求体/查询参数。
-// #21：绑定管理收敛为 session-only —— Bearer 分支不检查 scope 内容，任意
-// scope 的 token 都能读地址/换凭据/销毁绑定；SPA 本就全程 cookie，无合法
-// Bearer 调用方。程序化取票走 /api/cqu/service-ticket（scope+D1 双检）。
 const cquBinding = new Hono<HonoEnv>();
 
-cquBinding.use("/*", requireSession);
+const requireBindingSession: MiddlewareHandler<HonoEnv> = async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  if ((c.req.method === "GET" || c.req.method === "DELETE") && new URL(c.req.url).search) {
+    return problem(c, "INVALID_QUERY", "请求参数无效", 400);
+  }
+  return requireSession(c, next);
+};
 
-// POST /api/cqu/binding （← 原 POST /address）
+// POST /api/v1/cqu/binding （← 原 POST /address）
 // 创建绑定、签发专属地址。
 // 幂等：用户已有绑定地址行则直接返回现状（200），不因本次请求改 kind/whitelist；
 //       新建成功返回 201。
 // body { kind?: "direct"|"forward" }：
 //   - 缺省 / "direct"：whitelist=["sso@cqu.edu.cn"]（现状）。
 //   - "forward"：新建仍被硬性禁用；旧 forward 记录的读取和邮件处理不受影响。
-// userId 只取自 session/JWT（绝不取客户端入参）；域名只取自 c.env.BIND_EMAIL_DOMAIN。
-cquBinding.post("/", async (c) => {
+// userId 只取自 session（绝不取客户端入参）；域名只取自 c.env.BIND_EMAIL_DOMAIN。
+cquBinding.post("/", requireBindingSession, async (c) => {
   // Same-site siblings still send host-only SameSite=Lax session cookies.
   if (c.req.header("Origin") !== new URL(c.env.BETTER_AUTH_URL).origin) {
-    return errorResponse(c, "FORBIDDEN_ORIGIN", "请求来源不被允许", 403);
+    return problem(c, "FORBIDDEN_ORIGIN", "请求来源不被允许", 403);
   }
   const user = c.get("user") as { id: string };
   const db = drizzle(c.env.DATABASE);
@@ -53,18 +46,13 @@ cquBinding.post("/", async (c) => {
     body = await parseJsonBody(c.req.raw, CreateCquBindingBody, { optionalEmpty: true });
   } catch (error) {
     if (!(error instanceof JsonBodyError)) throw error;
-    return errorResponse(c, error.code, error.code === "UNSUPPORTED_MEDIA_TYPE"
-      ? "仅支持 JSON 请求体" : "请求体无效", error.status);
+    return jsonBodyProblem(c, error);
   }
 
   // 解析绑定方式。仅在创建新行时生效；已存在行保持原 kind（幂等，见下）。
-  let kind: "direct" | "forward" = "direct";
-  let senderWhitelist = JSON.stringify(["sso@cqu.edu.cn"]);
   if (body.kind === "forward") {
     // 转发模式暂时禁用：前端已置灰不可选，此处再做后端硬拦截，防止绕过前端直接调用。
-    return errorResponse(c, "FORWARD_MODE_DISABLED", "转发模式暂未开放，请使用直设模式", 403);
-  } else if (body.kind !== undefined && body.kind !== "direct") {
-    return errorResponse(c, "INVALID_KIND", "未知的绑定方式", 400);
+    return problem(c, "FORWARD_MODE_DISABLED", "转发模式暂未开放，请使用直设模式", 403);
   }
 
   const existing = await db
@@ -75,10 +63,7 @@ cquBinding.post("/", async (c) => {
 
   // 幂等：已存在绑定行直接返回现状（200），**不**因本次请求改 kind/whitelist。
   if (existing) {
-    return c.json({
-      address: `${existing.token}@${c.env.BIND_EMAIL_DOMAIN}`,
-      status: existing.status,
-    });
+    return c.json({ data: { address: `${existing.token}@${c.env.BIND_EMAIL_DOMAIN}`, status: existing.status } });
   }
 
   const token = genAddressToken();
@@ -86,8 +71,8 @@ cquBinding.post("/", async (c) => {
     await db.insert(cquBindAddresses).values({
       token,
       userId: user.id,
-      kind,
-      senderWhitelist,
+      kind: "direct",
+      senderWhitelist: JSON.stringify(["sso@cqu.edu.cn"]),
       status: "pending",
       // 显式写真实时间戳：即便列默认值损坏（历史遗留），新行也拿到正确时间。
       boundAt: sql`(datetime('now'))`,
@@ -101,27 +86,18 @@ cquBinding.post("/", async (c) => {
       .where(eq(cquBindAddresses.userId, user.id))
       .get();
     if (!raced) throw err;
-    return c.json({
-      address: `${raced.token}@${c.env.BIND_EMAIL_DOMAIN}`,
-      status: raced.status,
-    });
+    return c.json({ data: { address: `${raced.token}@${c.env.BIND_EMAIL_DOMAIN}`, status: raced.status } });
   }
 
   // 新建成功 → 201 Created。
-  return c.json(
-    {
-      address: `${token}@${c.env.BIND_EMAIL_DOMAIN}`,
-      status: "pending",
-    },
-    201
-  );
+  return c.json({ data: { address: `${token}@${c.env.BIND_EMAIL_DOMAIN}`, status: "pending" } }, 201);
 });
 
-// GET /api/cqu/binding （← 原 GET /status）
+// GET /api/v1/cqu/binding （← 原 GET /status）
 // 返回 { address?, bindStatus, sessionStatus }：
 //   - bindStatus 优先取凭证状态；address 用邮箱绑定 token + 域名重建
 //   - sessionStatus 来自 DO 的 status action
-cquBinding.get("/", async (c) => {
+cquBinding.get("/", requireBindingSession, async (c) => {
   const user = c.get("user") as { id: string };
   const binding = await getCquBinding(c.env.DATABASE, user.id);
 
@@ -136,21 +112,22 @@ cquBinding.get("/", async (c) => {
     sessionStatus = { error: true };
   }
 
-  return c.json({
+  const data = {
     // #7: bindStatus 始终返回，无绑定时为 "unbound"，让客户端能区分「无绑定」与「响应异常」。
     address: binding.token ? `${binding.token}@${c.env.BIND_EMAIL_DOMAIN}` : undefined,
     bindStatus: binding.bindStatus,
     kind: binding.token ? binding.kind : undefined,
     forwardAddress: binding.token ? binding.forwardAddress : undefined,
     sessionStatus,
-  });
+  };
+  return c.json({ data });
 });
 
-// PUT /api/cqu/binding/credentials （← 原 POST /credentials）
+// PUT /api/v1/cqu/binding/credentials （← 原 POST /credentials）
 // body { studentId, password }。要求已存在绑定地址行（否则 400 "先获取绑定地址"）。
 // 加密密码 → 触发 DO /init 首登 → 成功后 upsert cqu_credentials 并把两表标记 active。
 // 首登失败不写 D1 凭据，绑定地址保留原状态；并发提交也不会覆盖当前有效凭据。
-cquBinding.put("/credentials", async (c) => {
+cquBinding.put("/credentials", requireBindingSession, async (c) => {
   const user = c.get("user") as { id: string };
   const startedAt = Date.now();
   const flowProperties = { operation: "credentials", stage: "credentials", method: "PUT" };
@@ -170,8 +147,7 @@ cquBinding.put("/credentials", async (c) => {
   } catch (error) {
     if (!(error instanceof JsonBodyError)) throw error;
     finish("failure", error.code);
-    return errorResponse(c, error.code, error.code === "UNSUPPORTED_MEDIA_TYPE"
-      ? "仅支持 JSON 请求体" : "请求体无效", error.status);
+    return jsonBodyProblem(c, error);
   }
   const { studentId, password } = body;
 
@@ -184,11 +160,11 @@ cquBinding.put("/credentials", async (c) => {
     .get();
   if (bind?.status === "deleting" || bind?.status === "revoked") {
     finish("failure", "BINDING_UNAVAILABLE");
-    return errorResponse(c, "BINDING_UNAVAILABLE", "绑定已停用或正在解绑", 409);
+    return problem(c, "BINDING_UNAVAILABLE", "绑定已停用或正在解绑", 409);
   }
   if (!bind) {
     finish("failure", "NO_BIND_ADDRESS");
-    return errorResponse(c, "NO_BIND_ADDRESS", "先获取绑定地址", 400);
+    return problem(c, "NO_BIND_ADDRESS", "先获取绑定地址", 400);
   }
 
   const { ciphertext, iv } = await encrypt(password, c.env.ENCRYPTION_KEY);
@@ -226,7 +202,7 @@ cquBinding.put("/credentials", async (c) => {
     // DO 未成功时尚未写 D1，现有凭据与绑定状态保持原样。
     const inFlight = initResult.code === "CQU_LOGIN_IN_FLIGHT";
     finish("failure", inFlight ? "CQU_LOGIN_IN_FLIGHT" : "CQU_LOGIN_FAILED");
-    return errorResponse(
+    return problem(
       c,
       inFlight ? "CQU_LOGIN_IN_FLIGHT" : "CQU_LOGIN_FAILED",
       initResult.error ?? "CQU 登录失败",
@@ -257,7 +233,7 @@ cquBinding.put("/credentials", async (c) => {
     ]);
     if (!writes[0].meta.changes || !writes[1].meta.changes) {
       finish("failure", "BINDING_UNAVAILABLE");
-      return errorResponse(c, "BINDING_UNAVAILABLE", "绑定已停用或正在解绑", 409);
+      return problem(c, "BINDING_UNAVAILABLE", "绑定已停用或正在解绑", 409);
     }
   } catch (err) {
     console.error("[cqu-binding] activate update failed after successful init", {
@@ -265,7 +241,7 @@ cquBinding.put("/credentials", async (c) => {
       err,
     });
     finish("failure", "BIND_ACTIVATE_FAILED");
-    return errorResponse(
+    return problem(
       c,
       "BIND_ACTIVATE_FAILED",
       "首登成功但激活状态写入失败，请重试",
@@ -275,15 +251,15 @@ cquBinding.put("/credentials", async (c) => {
 
   finish("success");
 
-  return c.json({ success: true, studentId });
+  return c.json({ data: { studentId } });
 });
 
-// GET /api/cqu/binding/events （← 原 GET /ws）
+// GET /api/v1/cqu/binding/events （← 原 GET /ws）
 // 认证后把原始请求 **原样** 转发给本用户 DO，让 DO 看到 Upgrade: websocket 并回 101。
-// 用户 id 只来自 session/JWT；DO 按 idFromName(user.id) 寻址。
-cquBinding.get("/events", async (c) => {
+// 用户 id 只来自 session；DO 按 idFromName(user.id) 寻址。
+cquBinding.get("/events", requireBindingSession, async (c) => {
   if (c.req.header("Upgrade") !== "websocket") {
-    return errorResponse(c, "UPGRADE_REQUIRED", "需要 WebSocket 升级请求", 426);
+    return problem(c, "UPGRADE_REQUIRED", "需要 WebSocket 升级请求", 426);
   }
   // CSWSH 防护：WS 握手不受 CORS 约束，但浏览器会在跨源握手时携带 session cookie。
   // 恶意站点可借受害者 cookie 打开本端点并接收推送的 bind_code。session 级 DO 寻址
@@ -292,17 +268,30 @@ cquBinding.get("/events", async (c) => {
   const origin = c.req.header("Origin");
   const allowedOrigin = new URL(c.env.BETTER_AUTH_URL).origin;
   if (!origin || origin !== allowedOrigin) {
-    return errorResponse(c, "FORBIDDEN_ORIGIN", "WebSocket 来源不被允许", 403);
+    return problem(c, "FORBIDDEN_ORIGIN", "WebSocket 来源不被允许", 403);
   }
   const user = c.get("user") as { id: string };
   const stub = c.env.CQU_SESSION.get(c.env.CQU_SESSION.idFromName(user.id));
-  // 原始请求不可改：DO 的 WS 升级分支依赖 Upgrade 头返回 101 + webSocket。
-  return stub.fetch(c.req.raw);
+  const response = await stub.fetch(new Request(new URL("/events", c.req.url), c.req.raw));
+  if (response.status === 101 || response.status === 204 ||
+      !response.headers.get("content-type")?.includes("json")) return response;
+
+  // The DO can fail during initialization before accepting the WebSocket.
+  const body = await response.json<{
+    status?: number; code?: string; detail?: { error?: { code?: string; message?: string } };
+  }>();
+  if (response.ok) return c.json({ data: body }, response.status as ContentfulStatusCode);
+  if (typeof body.status === "number" && typeof body.code === "string") {
+    return new Response(JSON.stringify(body), response);
+  }
+  const error = body.detail?.error;
+  return problem(c, typeof error?.code === "string" ? error.code : "INTERNAL_ERROR",
+    typeof error?.message === "string" ? error.message : "服务器内部错误", response.status);
 });
 
 // D1 keeps the deletion intent until DO cleanup is acknowledged. A failed
 // request can be retried without losing the identity of the pending binding.
-cquBinding.delete("/", async (c) => {
+cquBinding.delete("/", requireBindingSession, async (c) => {
   const user = c.get("user") as { id: string };
   const db = drizzle(c.env.DATABASE);
   try {
@@ -319,7 +308,7 @@ cquBinding.delete("/", async (c) => {
     ]);
     return c.body(null, 204);
   } catch {
-    return errorResponse(c, "UNBIND_FAILED", "解绑尚未完成，请稍后重试", 503);
+    return problem(c, "UNBIND_FAILED", "解绑尚未完成，请稍后重试", 503);
   }
 });
 
