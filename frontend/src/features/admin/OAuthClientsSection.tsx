@@ -177,7 +177,6 @@ interface EditorState {
   post_logout_redirect_uris: string[];
   require_pkce: boolean;
   token_endpoint_auth_method: string;
-  response_types: string[];
   enable_end_session: boolean;
   metadata: string;
   // CQU scopes
@@ -200,7 +199,6 @@ function emptyEditorState(): EditorState {
     post_logout_redirect_uris: [],
     require_pkce: true,
     token_endpoint_auth_method: "client_secret_basic",
-    response_types: ["code"],
     enable_end_session: false,
     metadata: "",
     cqu_scopes: [],
@@ -228,7 +226,6 @@ function stateFromClient(client: OAuthClientView, cquScopes: string[]): EditorSt
     post_logout_redirect_uris: client.post_logout_redirect_uris ?? [],
     require_pkce: client.require_pkce ?? false,
     token_endpoint_auth_method: client.token_endpoint_auth_method ?? "client_secret_basic",
-    response_types: client.response_types?.length ? client.response_types : ["code"],
     enable_end_session: client.enable_end_session ?? false,
     metadata:
       client.metadata == null
@@ -260,6 +257,7 @@ function OAuthClientEditor({
 }) {
   const isEdit = client !== null;
   const [state, setState] = useState<EditorState>(emptyEditorState);
+  const responseTypes = state.grant_types.includes("authorization_code") ? ["code"] : [];
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [loading, setLoading] = useState(false);
   const [initLoading, setInitLoading] = useState(isEdit);
@@ -347,7 +345,7 @@ function OAuthClientEditor({
     const payload: ClientPayload = {
       redirect_uris: redirectUris,
       grant_types: state.grant_types,
-      response_types: state.response_types.length ? state.response_types : ["code"],
+      response_types: responseTypes,
       skip_consent: state.skip_consent,
       require_pkce: true,
       enable_end_session: state.enable_end_session,
@@ -689,11 +687,11 @@ function OAuthClientEditor({
                   />
                 </div>
                 <div>
-                  <FieldLabel htmlFor="oauth-response-types" hint="固定为 code">响应类型 (response_types)</FieldLabel>
+                  <FieldLabel htmlFor="oauth-response-types" hint="由授权类型决定">响应类型 (response_types)</FieldLabel>
                   <Input
                     id="oauth-response-types"
                     type="text"
-                    value={state.response_types.join(" ")}
+                    value={responseTypes.join(" ") || "无"}
                     readOnly
                     className="bg-muted font-mono text-muted-foreground"
                   />

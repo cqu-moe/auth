@@ -92,10 +92,29 @@ afterEach(async () => {
   Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
 });
 
-// Creation, ordinary edits, rotation, deletion and cancel are covered by
-// e2e/admin.e2e.ts against the real provider. This is the only chain that needs
-// a controlled failure: a public→confidential PATCH mints a one-time secret, and
-// the following CQU scope PUT must not be able to discard it.
+it("displays and submits the response type implied by the selected grants", async () => {
+  const client = { ...PUBLIC_CLIENT, type: "web", token_endpoint_auth_method: "client_secret_basic" };
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === "/admin/oauth-clients") return Response.json({ data: [client] });
+    if (path.endsWith("/scopes")) return Response.json({ data: { scopes: [] } });
+    if (init?.method === "PATCH") return Response.json({ data: { client_id: client.client_id } });
+    throw new Error(`unexpected admin path: ${path}`);
+  });
+  await renderUi(createElement(OAuthClientsSection));
+  await click(button("编辑"));
+  await click(button("展开完整配置"));
+  const responseType = element<HTMLInputElement>("#oauth-response-types");
+  expect(responseType.value).toBe("code");
+  await click(checkbox("客户端凭据"));
+  await click(checkbox("授权码"));
+  expect(responseType.value).toBe("无");
+  expect(requests("PATCH")).toHaveLength(0);
+  await click(button("保存"));
+  expect(requests("PATCH").map(({ body }) => body)).toEqual([
+    expect.objectContaining({ grant_types: ["client_credentials"], response_types: [] }),
+  ]);
+});
+
 it("shows the minted secret before the scope PUT settles and saves later form edits on retry without minting again", async () => {
   let releaseFirstPut!: (response: Response) => void;
   const firstPut = new Promise<Response>((resolve) => { releaseFirstPut = resolve; });
