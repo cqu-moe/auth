@@ -177,6 +177,22 @@ describe("production imports", () => {
     });
   });
 
+  it("treats the repository-root e2e directory as test-only", () => {
+    const result = checkBoundaries(fixture({
+      "src/worker.ts": 'import type { Runtime } from "../e2e/runtime"; export type Worker = Runtime;\n',
+      "frontend/src/page.tsx": 'import { runtime } from "../../e2e/runtime"; export const page = runtime;\n',
+      "e2e/runtime.ts": 'export type Runtime = "browser"; export const runtime: Runtime = "browser";\n',
+    }));
+    expect(result.errors.sort()).toEqual([
+      "frontend/src/page.tsx: production import reaches a test-only file: ../../e2e/runtime",
+      "src/worker.ts: production import reaches a test-only file: ../e2e/runtime",
+    ]);
+    expect(result.imports).toEqual({
+      "frontend/src/page.tsx": [],
+      "src/worker.ts": [],
+    });
+  });
+
   it("keeps production modules named fixtures without the .fixtures suffix", () => {
     const result = checkBoundaries(fixture({
       "src/fixtures.ts": "export const fixture = 1;\n",

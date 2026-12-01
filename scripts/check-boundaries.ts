@@ -84,7 +84,7 @@ function importCycles(graph: ImportGraph): string[] {
 }
 
 function isTestFile(name: string) {
-  return name.startsWith("test/") || TEST_FILE.test(name) || TEST_DIRECTORY.test(name);
+  return /^(?:e2e|test)\//.test(name) || TEST_FILE.test(name) || TEST_DIRECTORY.test(name);
 }
 
 export function checkBoundaries(root: string) {
