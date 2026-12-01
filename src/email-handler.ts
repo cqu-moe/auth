@@ -226,8 +226,7 @@ export async function handleEmail(
     return;
   }
 
-  // 投递到用户的 Durable Object —— 复用 src/routes/cqu.ts 的寻址约定：
-  // idFromName(userId) → get(id) → fetch(new Request(...))。
+  // 会话 DO 按中央账号的 userId 寻址，HTTP 和邮件入口共用同一个实例。
   // deposit-code action 已在 DO 实现（src/durable-objects/cqu-session.ts 的 case "deposit-code"）。
   // DO 恒返回 200 {success:true, delivered}；delivered 才反映码是否真送达「容器路径」。
   // 注意 login_2fa 现在永不「凭空丢弃」：DO 会无条件先把码广播给用户实时面板（WS）+ 暂存兜底，

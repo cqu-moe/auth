@@ -4,8 +4,8 @@
 //   - serviceUrl(广路径快捷登录) → "cqu:ticket:any"(优先级高于 service);
 //   - service(符号 key)         → "cqu:ticket:" + service;
 //   - 两者皆缺                    → { error: "MISSING_TARGET" }。
-// 与 route 的 pickServiceTicketMode 同样以 serviceUrl 优先,语义对齐:这里只决定
-// scope,host 校验仍由 DO chokepoint 权威再做(本函数不校验 URL 合法性)。
+// 这里只决定 scope:serviceUrl 映射 any、service 映射同名 scope,与公开取票 POST
+// 的两种模式一致;host 校验仍由 DO chokepoint 权威再做(本函数不校验 URL 合法性)。
 export function requiredScopeForTarget(target: {
   service?: string | null;
   serviceUrl?: string | null;
