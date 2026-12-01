@@ -15,7 +15,7 @@ import EmailProof from "./EmailProof";
 import { LegacyResetRedirect } from "../App";
 
 // ThemeProvider 监听系统主题偏好，node/jsdom 测试环境没有 matchMedia。
-vi.stubGlobal("matchMedia", (query: string) => ({
+const matchMedia = (query: string) => ({
   matches: false,
   media: query,
   onchange: null,
@@ -24,7 +24,7 @@ vi.stubGlobal("matchMedia", (query: string) => ({
   addEventListener: () => undefined,
   removeEventListener: () => undefined,
   dispatchEvent: () => false,
-}));
+});
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -111,6 +111,8 @@ function setInput(selector: string, value: string) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", matchMedia);
+  vi.stubGlobal("PublicKeyCredential", class {});
   installPassingTurnstile();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -121,6 +123,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 describe("authentication continuation links", () => {

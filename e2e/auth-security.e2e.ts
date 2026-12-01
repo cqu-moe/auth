@@ -164,6 +164,8 @@ test('password recovery binds to the opening browser, rejects invalid, expired a
     await surface.page().goto(validUrl, { waitUntil: 'commit' });
     await expect(screen.getByRole('heading', '继续重置密码')).toBeVisible();
     expect(!surface.page().url().includes(validToken)).toBe(true);
+    await surface.page().getByRole('link', { name: '跳到主要内容' }).press('Enter');
+    expect(await surface.page().locator('main').evaluate(main => main === document.activeElement)).toBe(true);
     await expect(browser.locator('#password')).toHaveCount(0);
     await screen.getByRole('button', '继续', { exact: true }).click();
     await expect(screen.getByRole('heading', '设置新密码')).toBeVisible();
@@ -526,7 +528,7 @@ test('password change and whole-device logout invalidate restored interactive co
   await expect(screen.getByRole('heading', '登录设备', { exact: true })).toBeVisible();
   await expect(browser.locator('#login-devices li')).toHaveCount(2);
   await screen.getByRole('button', '退出全部设备（包括当前设备）').click();
-  await screen.getByRole('button', '确认退出').click();
+  await screen.getByRole('dialog', '退出全部设备？', { exact: true }).getByRole('button', '确认退出').click();
   await expect(browser).toHaveURL(/login/);
   await context.clearCookies();
   await context.addCookies(secondSession);

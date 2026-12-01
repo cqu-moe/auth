@@ -22,6 +22,7 @@ let widgets: TurnstileOptions[];
 let remove: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  vi.stubGlobal("PublicKeyCredential", class {});
   widgets = [];
   remove = vi.fn();
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));

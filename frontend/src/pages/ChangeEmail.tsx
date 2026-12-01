@@ -7,6 +7,11 @@ import { SecurityPage } from "./AccountSecurity";
 import ResendFlowEmail from "../components/ResendFlowEmail";
 
 type Flow = { flowId: string; stage: string; expiresAt: string; resendAt?: string; targetEmail?: string };
+const stageMessage: Record<string, string> = {
+  awaiting_old_email: "请打开旧邮箱中的邮件，确认新地址。",
+  awaiting_new_email: "请打开新邮箱中的邮件并确认。",
+  ready_to_commit: "新旧邮箱都已确认，可以提交换绑。",
+};
 export default function ChangeEmail() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -17,6 +22,7 @@ export default function ChangeEmail() {
   const [busy, setBusy] = useState(false);
   const pending = flow?.stage !== "ready_to_commit";
   const readProblem = useAccountFlowStatus<Flow>(id, setFlow);
+  const current = !readProblem?.terminal && flow?.flowId === id ? flow : null;
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -35,21 +41,15 @@ export default function ChangeEmail() {
     <SecurityPage title="登录邮箱">
       {error && <p role="alert">{error}</p>}
       {readProblem && <p role="alert">{readProblem.message}</p>}
-      {!readProblem?.terminal && flow && flow.flowId === id && (
+      <p role="status">{current && stageMessage[current.stage]}</p>
+      {current && (
         <section className="space-y-4">
           <p>
-            {flow.stage === "awaiting_old_email"
-              ? "请打开旧邮箱中的邮件，确认新地址。"
-              : pending
-                ? "请打开新邮箱中的邮件并确认。"
-                : "新旧邮箱都已确认，可以提交换绑。"}
-          </p>
-          <p>
-            {flow.targetEmail && <>拟换入邮箱 {flow.targetEmail} · </>}申请有效至{" "}
-            {new Date(flow.expiresAt).toLocaleTimeString()}
+            {current.targetEmail && <>拟换入邮箱 {current.targetEmail} · </>}申请有效至{" "}
+            {new Date(current.expiresAt).toLocaleTimeString()}
           </p>
           {pending && (
-            <ResendFlowEmail key={flow.flowId + flow.stage} flowId={flow.flowId} resendAt={flow.resendAt} />
+            <ResendFlowEmail key={current.flowId + current.stage} flowId={current.flowId} resendAt={current.resendAt} />
           )}
           {!pending && (
             <Button
@@ -57,7 +57,7 @@ export default function ChangeEmail() {
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await securityRequest("security/email-changes/" + flow.flowId + "/commit", {});
+                  await securityRequest("security/email-changes/" + current.flowId + "/commit", {});
                   navigate("/settings/security/email", { replace: true });
                   window.dispatchEvent(new Event("auth:sudo-ended"));
                 } catch (e) {

@@ -17,6 +17,7 @@ vi.mock("../lib/refresh-login-session", () => ({
 }));
 
 beforeEach(() => {
+  vi.stubGlobal("PublicKeyCredential", class {});
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   getAuthEntry.mockResolvedValue({ next: "login", methods: ["password"] });
 });
@@ -51,5 +52,18 @@ describe("login email routing", () => {
     expect(getAuthEntry).toHaveBeenCalledWith("user@example.com");
     expect(ui.querySelector("#password")).not.toBeNull();
     expect(authClient.signIn.email).not.toHaveBeenCalled();
+  });
+
+  it("explains an unsupported browser to a passkey-only user and keeps recovery available", async () => {
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    getAuthEntry.mockResolvedValue({ next: "login", methods: ["passkey"] });
+    const ui = await renderLogin();
+    await setInputValue(ui.querySelector<HTMLInputElement>("#email")!, "key@example.test");
+    await act(async () => { ui.querySelector("form")!.requestSubmit(); });
+    await settleUi();
+    expect(ui.querySelector('[role="status"]')?.textContent).toContain("当前浏览器不支持 Passkey");
+    expect(ui.querySelector('button[aria-label="使用 Passkey 登录"]')).toBeNull();
+    expect(ui.querySelector('input[type="password"]')).toBeNull();
+    expect(ui.querySelector('a[href^="/recover"]')?.textContent).toBe("无法使用 Passkey？");
   });
 });

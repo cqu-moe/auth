@@ -64,6 +64,12 @@ it("renders browser names without session tokens and revokes another device by m
   expect(container.textContent).not.toContain("other-session");
   await click(container.querySelectorAll("li button")[1]!);
   expect(container.querySelector("dialog")?.getAttribute("open")).toBe("");
+  const dialog = container.querySelector("dialog")!;
+  expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe("退出此设备？");
+  const description = dialog.getAttribute("aria-describedby")!.split(" ")
+    .map(id => document.getElementById(id)?.textContent).join(" ");
+  expect(description).toContain("Firefox");
+  expect(description).toContain("需要重新登录");
   await submit(container.querySelector("dialog form")!);
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith("/api/v1/auth/revoke-session", expect.objectContaining({ method: "POST" })));
   const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;

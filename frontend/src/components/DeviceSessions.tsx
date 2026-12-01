@@ -98,11 +98,12 @@ export default function DeviceSessions() {
         退出全部设备（包括当前设备）
       </Button>}
     </>}
-    <dialog ref={dialog} className="rounded-lg p-6 shadow-lg" onClose={() => setConfirming(null)}>
+    <dialog ref={dialog} className="rounded-lg p-6 shadow-lg" onClose={() => setConfirming(null)}
+      aria-labelledby="revoke-device-title" aria-describedby="revoke-device-target revoke-device-impact">
       {confirming && <form method="dialog" onSubmit={event => { event.preventDefault(); void revoke(); }}>
-        <h2 className="text-lg font-semibold">退出此设备？</h2>
-        <p className="mt-2 text-sm text-muted-foreground">{confirming.label}</p>
-        <p className="mt-2 text-sm">该设备上的应用需要重新登录，后台课表同步保持运行。</p>
+        <h2 id="revoke-device-title" className="text-lg font-semibold">{confirming.id === "all" ? "退出全部设备？" : "退出此设备？"}</h2>
+        <p id="revoke-device-target" className="mt-2 text-sm text-muted-foreground">{confirming.label}</p>
+        <p id="revoke-device-impact" className="mt-2 text-sm">所选设备上的应用需要重新登录，后台课表同步保持运行。</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => setConfirming(null)}>取消</Button>
           <Button type="submit" variant="destructive" disabled={busy !== null}>{busy ? "正在退出…" : "确认退出"}</Button>

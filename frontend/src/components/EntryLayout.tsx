@@ -23,7 +23,15 @@ export default function EntryLayout() {
   return (
     <div className="entry">
       <header className="entry-header">
-        <a className="skip-link" href="#main-content">
+        <a className="skip-link" href="#main-content" onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          const main = document.getElementById("main-content");
+          if (!main) return;
+          // Move within the document without replacing the email or login route's history state.
+          event.preventDefault();
+          main.focus({ preventScroll: true });
+          main.scrollIntoView({ block: "start" });
+        }}>
           跳到主要内容
         </a>
         <Link className="entry-brand" to="/" aria-label="CQU Auth 首页">

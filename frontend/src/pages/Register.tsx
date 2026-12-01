@@ -168,7 +168,11 @@ export default function Register({ initialEmail = "", invitationRequired = true,
             required maxLength={8} pattern="[A-Z0-9]{8}" value={code} onChange={e => setCode(e.target.value.toUpperCase())} /></div>
       </>}
       {stage === "email_verified" && <>
-        <p>{email} 已验证。创建 Passkey 即可登录，也可以设置密码。</p>
+        <div className="field">
+          <Label htmlFor="registration-username">已验证邮箱</Label>
+          <Input id="registration-username" name="username" type="email" autoComplete="username" value={email} readOnly />
+        </div>
+        <p>创建 Passkey 即可登录，也可以设置密码。</p>
         <Button className="w-full" variant="outline" type="button" disabled={busy} onClick={e => void submit(e, true)}>创建 Passkey</Button>
         <div className="field"><Label htmlFor="name">昵称</Label><Input id="name" autoComplete="nickname" required
           maxLength={80} value={name} onChange={e => setName(e.target.value)} /></div>

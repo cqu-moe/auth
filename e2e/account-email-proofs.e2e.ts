@@ -41,6 +41,8 @@ async function confirmMail(phone: Page, email: string, heading: string) {
   await protectArtifacts([proofUrl, new URLSearchParams(new URL(proofUrl).hash.slice(1)).get("token")!]);
   await phone.goto(proofUrl);
   await phone.getByRole("heading", { name: heading, exact: true }).waitFor();
+  await phone.getByRole("link", { name: "跳到主要内容" }).press("Enter");
+  expect(await phone.locator("main").evaluate(main => main === document.activeElement)).toBe(true);
   await phone.getByRole("button", { name: "确认", exact: true }).click();
   await phone.getByText("邮箱已确认，请回到发起申请的页面继续。").waitFor();
   expect(await (await phone.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
@@ -70,6 +72,8 @@ test(
         await mail.close();
       }
       await page.getByRole("heading", { name: "设置登录方式" }).waitFor();
+      const username = page.locator('form:has(input[autocomplete="new-password"]) input[autocomplete="username"][readonly]');
+      expect(await username.inputValue()).toBe(email);
     }
     try {
       await isolate(other);
@@ -123,7 +127,7 @@ test("email changes confirm both mailboxes on a phone and finish in the requesti
     expect((await started).status).toBe(200);
     await confirmMail(phone, account.username, "确认更换登录邮箱");
     await confirmMail(phone, "replacement@example.test", "确认更换登录邮箱");
-    await page.reload();
+    await page.getByRole("status").filter({ hasText: "新旧邮箱都已确认，可以提交换绑。" }).waitFor();
     const commit = page.getByRole("button", { name: "提交换绑", exact: true });
     await commit.waitFor();
     const finished = responseFor(/\/email-changes\/[^/]+\/commit$/, "POST");

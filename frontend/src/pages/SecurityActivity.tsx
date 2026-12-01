@@ -13,10 +13,11 @@ type Event = {
 export default function SecurityActivity() {
   const [records, setRecords] = useState<Event[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [after, setAfter] = useState("");
+  const [request, setRequest] = useState<{ after: string | null }>({ after: null });
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   useEffect(() => {
     const abort = new AbortController();
+    const { after } = request;
     setStatus("loading");
     (async () => {
       const response = await fetch(
@@ -37,10 +38,10 @@ export default function SecurityActivity() {
       if (!abort.signal.aborted) setStatus("error");
     });
     return () => abort.abort();
-  }, [after]);
+  }, [request]);
   return (
     <SecurityPage title="最近安全记录">
-      {status === "error" && <p role="alert">无法读取安全记录，请刷新重试。</p>}
+      {status === "error" && <p role="alert">无法读取安全记录，请重试。</p>}
       {status === "ready" && records.length === 0 && <p>最近 90 天暂无安全记录。</p>}
       <ol className="divide-y divide-border">
         {records.map((event) => (
@@ -56,9 +57,9 @@ export default function SecurityActivity() {
           </li>
         ))}
       </ol>
-      {cursor && (
-        <Button disabled={status === "loading"} onClick={() => setAfter(cursor)}>
-          查看更多
+      {(cursor || status === "error") && (
+        <Button disabled={status === "loading"} onClick={() => setRequest({ after: cursor })}>
+          {status === "error" ? "重试读取" : "查看更多"}
         </Button>
       )}
     </SecurityPage>

@@ -16,6 +16,7 @@ import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
 
 import { getAuthEntry, type AuthEntry } from "../lib/api/auth-entry";
 import { signInWithEmailPasskey } from "../lib/api/passkey-login";
+import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useLoginCompletion } from "../lib/use-login-completion";
 import LegacyEmailVerification from "../components/LegacyEmailVerification";
 import Register from "./Register";
@@ -37,6 +38,7 @@ export default function Login() {
   const [email, setEmail] = useState(step?.email ?? "");
   const methods = step?.entry.methods ?? [];
   const hasPassword = methods.includes("password");
+  const supportsPasskey = browserSupportsWebAuthn();
   function setStep(next?: LoginStep) {
     navigate({ pathname: "/login", search: location.search }, { replace: true, state: next ? { loginStep: next } : null });
   }
@@ -134,7 +136,7 @@ export default function Login() {
       const { data, error } = email.trim()
         ? await signInWithEmailPasskey(email.trim())
         : await authClient.signIn.passkey();
-      if (error) { setError("Passkey 登录未完成，请重试或使用密码登录"); return; }
+      if (error) { setError("Passkey 登录未完成，请重试"); return; }
       await finishLogin(data);
     } catch { setError("Passkey 登录未完成，请重试"); }
     finally {
@@ -224,11 +226,14 @@ export default function Login() {
           }}
         />}
       </form>
-      {(!step || methods.includes("passkey")) && <ActionButton
+      {supportsPasskey && (!step || methods.includes("passkey")) && <ActionButton
         type="button" variant="outline" className="mt-3 w-full" disabled={loading !== null}
         onClick={() => void loginWithPasskey()} state={loading === "passkey" ? "loading" : "idle"}
         labels={{ idle: "使用 Passkey 登录", loading: "正在验证 Passkey…", success: "已登录", error: "重试登录" }}
       />}
+      {step && methods.includes("passkey") && !supportsPasskey && <p role="status" className="mt-3 text-sm">
+        当前浏览器不支持 Passkey，请换用支持 Passkey 的浏览器{hasPassword ? "，或使用密码继续" : ""}。
+      </p>}
       {step && !hasPassword && <Link to={withRedirectParam("/recover", postLoginRedirect)} state={{email: step.email, passkeyRecovery:true}} className="mt-4 block text-center text-sm text-link">无法使用 Passkey？</Link>}
     </PassportStep>
   );
