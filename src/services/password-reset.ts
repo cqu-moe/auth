@@ -7,7 +7,7 @@ import { APIError, createAuthEndpoint, originCheck } from "better-auth/api";
 import { createCookieGetter } from "better-auth/cookies";
 import { generateId } from "@better-auth/core/utils/id";
 import { z } from "zod";
-import { authResetRevision } from "./auth-reset-revision";
+import { bumpAccountRevision, includeAuthAccount, isAccountRevisionConflict, authResetRevision } from "./auth-reset-revision";
 
 /**
  * Link-based password reset for an existing password.
@@ -34,7 +34,7 @@ function resetCookie(ctx: CookieContext, maxAge: number) {
   return createCookie(AUTHORIZATION_COOKIE, { ...createCookie("session_token").attributes, maxAge });
 }
 
-type ResetVerification = { id?: string; identifier: string; value: string; expiresAt: Date };
+type ResetVerification = { id: string; identifier: string; value: string; expiresAt: Date };
 
 
 
@@ -198,10 +198,14 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
         },
       }, async ctx => {
         const bound = await ctx.getSignedCookie(resetCookie(ctx, 0).name, ctx.context.secret);
-        const token = ctx.body.token || ctx.query?.token || (bound && bound.split(":")[0]);
+        const requestId = ctx.headers?.get("x-auth-reset-request");
+        const token = ctx.body.token || ctx.query?.token || (requestId && bound && bound.split(":")[0]);
         if (!token) throw new APIError("BAD_REQUEST", { code: "INVALID_TOKEN", message: "重置链接无效或已过期，请重新申请" });
         const { newPassword } = ctx.body;
         const verification = await findLiveReset(ctx, token);
+        if (requestId && requestId !== verification.id) {
+          throw new APIError("UNAUTHORIZED", { code: "PASSWORD_RESET_OPEN_REQUIRED", message: "此表单的重置授权已变更，请重新打开对应邮件" });
+        }
         const nonce = await findAuthorization(ctx, token);
         if (!nonce) throw new APIError("UNAUTHORIZED", { code: "PASSWORD_RESET_OPEN_REQUIRED", message: "请先在打开邮件的浏览器中继续重置密码" });
         const authorization = await ctx.context.internalAdapter.findVerificationValue(AUTHORIZATION_IDENTIFIER_PREFIX + nonce);
@@ -224,14 +228,14 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
         // to update and the whole batch is rejected.
         const event = securityEvent(env, { userId, email: user.email, type: "password_reset" });
         const statements = [
+          bumpAccountRevision(db, userId, expected),
           event.statement,
-          db.prepare(`UPDATE auth_reset_revision SET revision = CASE WHEN revision = ?
-            AND EXISTS (SELECT 1 FROM user WHERE id = ? AND emailVerified = 1)
+          db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM user WHERE id = ? AND emailVerified = 1)
             AND EXISTS (SELECT 1 FROM account WHERE userId = ? AND providerId = 'credential' AND password IS NOT NULL)
             AND EXISTS (SELECT 1 FROM verification WHERE identifier = ? AND value = ? AND julianday(expiresAt) > julianday('now'))
             AND EXISTS (SELECT 1 FROM verification WHERE identifier = ? AND value = ? AND julianday(expiresAt) > julianday('now'))
-            THEN revision + 1 ELSE NULL END WHERE id = 1`).bind(
-            expected, userId, userId, resetIdentifier(token), userId, AUTHORIZATION_IDENTIFIER_PREFIX + nonce, authorizationValue(userId, token)),
+            THEN revision ELSE NULL END WHERE id = 1`).bind(
+            userId, userId, resetIdentifier(token), userId, AUTHORIZATION_IDENTIFIER_PREFIX + nonce, authorizationValue(userId, token)),
           // This link, every sibling link, every browser authorization and the
           // device-trust markers (the same rows clearDeviceTrust removes).
           db.prepare(`DELETE FROM verification WHERE (value = ? AND (identifier LIKE 'reset-password:%' OR identifier LIKE 'trust-device-%' OR identifier LIKE '2fa-%')) OR (identifier LIKE 'password-reset-authorization:%' AND instr(value, ? || ':') = 1)`).bind(userId, userId),
@@ -244,7 +248,7 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
         await revokeDeviceGrants(userId, ctx.context);
         try { await db.batch(statements); }
         catch (error) {
-          if (error instanceof Error && error.message.includes("auth_reset_revision.revision")) {
+          if (isAccountRevisionConflict(error) || (error instanceof Error && error.message.includes("auth_model_revision.revision"))) {
             throw new APIError("UNAUTHORIZED", { code: "INVALID_TOKEN", message: "重置链接已被使用或已失效，请重新申请" });
           }
           throw error;
@@ -262,13 +266,14 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
           openapi: {
             operationId: "passwordResetOpen",
             description: "Bind a password reset to the browser that opened the email",
-            responses: { "200": { description: "Success", content: { "application/json": { schema: { type: "object", properties: { status: { type: "boolean" }, expiresAt: { type: "string" } } } } } } },
+            responses: { "200": { description: "Success", content: { "application/json": { schema: { type: "object", properties: { status: { type: "boolean" }, expiresAt: { type: "string" }, requestId: { type: "string" } } } } } } },
           },
         },
       }, async ctx => {
         const verification = await findLiveReset(ctx, ctx.body.token);
         const user = await requireVerifiedUser(ctx, verification.value);
         await requireCredentialPassword(ctx, user.id);
+        includeAuthAccount(ctx, user.id);
         const nonce = generateId(32);
         await ctx.context.internalAdapter.createVerificationValue({
           identifier: AUTHORIZATION_IDENTIFIER_PREFIX + nonce,
@@ -279,7 +284,7 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
         const cookie = resetCookie(ctx, Math.max(0, Math.floor((verification.expiresAt.getTime() - Date.now()) / 1000)));
         await ctx.setSignedCookie(cookie.name, cookieValue(ctx.body.token, nonce), ctx.context.secret, cookie.attributes);
         ctx.setHeader("Cache-Control", "no-store");
-        return ctx.json({ status: true, expiresAt: verification.expiresAt.toISOString() });
+        return ctx.json({ status: true, requestId: verification.id, expiresAt: verification.expiresAt.toISOString() });
       }),
     },
   };

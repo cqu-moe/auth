@@ -1,3 +1,4 @@
+import { includeAuthAccount } from "./auth-reset-revision";
 import type { BetterAuthPlugin } from "better-auth";
 import { generateAuthenticationOptions, verifyAuthenticationResponse, type AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { base64 } from "@better-auth/utils/base64";
@@ -140,6 +141,7 @@ export function passkeyLogin(): BetterAuthPlugin {
           const key = await ctx.context.adapter.findOne<StoredPasskey>({
             model: "passkey", where: [{ field: "credentialID", value: ctx.body.response?.id }],
           });
+          if (key) includeAuthAccount(ctx, key.userId);
           if (scope.userId && key?.userId !== scope.userId) {
             throw new APIError("UNAUTHORIZED", { message: "邮箱或 Passkey 不匹配" });
           }

@@ -265,7 +265,7 @@ describe("administrator role lifecycle", () => {
     const applied = winners.map((body) => body.data?.role ?? body.user?.role);
     expect(applied).toContain(stored!.role);
     expect(await env.DATABASE.prepare("SELECT count(*) AS count FROM session WHERE userId = ?").bind(target.user.id).first<{ count: number }>()).toEqual({ count: 0 });
-    expect(await env.DATABASE.prepare("SELECT revision FROM auth_reset_revision WHERE id = 1").first<{ revision: number }>()).toMatchObject({ revision: expect.any(Number) });
+    expect(await env.DATABASE.prepare("SELECT revision FROM auth_model_revision WHERE id = 1").first<{ revision: number }>()).toMatchObject({ revision: expect.any(Number) });
   });
 
   it("blocks an administrator from disabling TOTP while it is the only strong factor", async () => {

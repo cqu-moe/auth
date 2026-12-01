@@ -11,7 +11,7 @@ import { z } from "zod";
 import type { Env } from "../types";
 import { createAccountFlow, flowState, ownedFlow } from "./account-flows";
 import { clearRecoveryCodes, spendRecoveryCode } from "./recovery-codes";
-import { authResetRevision } from "./auth-reset-revision";
+import { bumpAccountRevision, includeAuthAccount, isAccountRevisionConflict, authResetRevision } from "./auth-reset-revision";
 import { securityEvent } from "./security-events";
 import type { RevokeGrants } from "./credential-change";
 
@@ -56,7 +56,7 @@ export function passkeyRecovery(env: Env): BetterAuthPlugin {
           await spendRecoveryCode(env, ctx, user, ctx.body.recoveryCode, "用于找回 Passkey", [
             db
               .prepare(
-                `UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM account_flow f JOIN user u ON u.id=f.userId
+                `UPDATE auth_model_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM account_flow f JOIN user u ON u.id=f.userId
           WHERE f.id=? AND f.email=u.email AND u.emailVerified=1 AND f.stage='email_verified' AND f.expiresAt>unixepoch('subsec')*1000)
           AND NOT EXISTS (SELECT 1 FROM account WHERE userId=? AND providerId='credential' AND password IS NOT NULL)
           THEN revision ELSE NULL END WHERE id=1`,
@@ -86,6 +86,7 @@ export async function recoverPasskeyCeremony(
   if (flow.stage !== "bind_passkey" || !flow.userId) throw denied();
   const site = new URL(env.BETTER_AUTH_URL);
   const userId = flow.userId;
+  includeAuthAccount(ctx, userId);
   const identifier = "flow-passkey:" + flow.id;
   if (ctx.path === "/passkey/generate-register-options") {
     const options = await generateRegistrationOptions({
@@ -124,14 +125,15 @@ export async function recoverPasskeyCeremony(
     detail: "旧 Passkey 和整组旧恢复码已作废。",
   });
   const writes = [
+    bumpAccountRevision(db, userId, expected),
     db
       .prepare(
-        `UPDATE auth_reset_revision SET revision=CASE WHEN revision=? AND EXISTS(
+        `UPDATE auth_model_revision SET revision=CASE WHEN EXISTS(
       SELECT 1 FROM account_flow f JOIN user u ON u.id=f.userId WHERE f.id=? AND u.email=f.email AND u.emailVerified=1
       AND f.stage='bind_passkey' AND f.expiresAt>unixepoch('subsec')*1000 AND NOT EXISTS(SELECT 1 FROM account WHERE userId=u.id AND providerId='credential' AND password IS NOT NULL))
-      THEN revision+1 ELSE NULL END WHERE id=1`,
+      THEN revision ELSE NULL END WHERE id=1`,
       )
-      .bind(expected, flow.id),
+      .bind(flow.id),
     db.prepare("DELETE FROM passkey WHERE userId=?").bind(userId),
     db
       .prepare(
@@ -168,7 +170,7 @@ export async function recoverPasskeyCeremony(
   try {
     await db.batch(writes);
   } catch (error) {
-    if (error instanceof Error && error.message.includes("auth_reset_revision.revision")) throw denied();
+    if (isAccountRevisionConflict(error) || (error instanceof Error && error.message.includes("auth_model_revision.revision"))) throw denied();
     throw error;
   }
   await event.notify();

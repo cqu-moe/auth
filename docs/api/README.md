@@ -37,7 +37,7 @@ The HTTP adapter in `src/api/v1/auth.ts` applies the Problem Details conversion
 only to custom business endpoints; Cloudflare does not validate responses.
 
 New business operations wrap success in `{data}`, except `password-reset/open`,
-which retains its existing flat `{status, expiresAt}` response. Security events
+which retains its existing flat `{status, requestId, expiresAt}` response. Security events
 return `{data, nextCursor}` at the top level. Registration flows may include
 `email` for restoration in the original browser. While awaiting the first email,
 `emailSent` reports whether this application has its own live message when another

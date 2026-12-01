@@ -154,7 +154,9 @@ describe("central account security contract", () => {
     expect(flow.targetEmail).toEqual({ type: "string", format: "email" });
     const resetOpen = operation(document, "POST", AUTH + "/password-reset/open")
       .responses["200"].content["application/json"].schema;
-    expect(resetOpen.required).toEqual(["status", "expiresAt"]);
+    expect(resetOpen.required).toEqual(["status", "requestId", "expiresAt"]);
+    expect(operation(document, "POST", AUTH + "/reset-password").parameters)
+      .toContainEqual(expect.objectContaining({ name: "x-auth-reset-request", in: "header" }));
     const events = operation(document, "GET", AUTH + "/security/events");
     expect(events.parameters).toEqual(expect.arrayContaining([
       expect.objectContaining({ name: "cursor", in: "query" }),

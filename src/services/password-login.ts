@@ -5,6 +5,8 @@ import type { Env } from "../types";
 import { issuePasswordReset } from "./password-reset";
 import { passwordIsCompromised } from "./pwned-passwords";
 
+import { includeAuthAccount } from "./auth-reset-revision";
+
 const gracePeriod = 7 * 24 * 60 * 60 * 1000;
 type Credential = { id: string; userId: string; passwordVersion: number; passwordExposed: number; passwordCleanAt: number | null };
 export type PasswordSafetyProof = Pick<Credential, "id" | "userId" | "passwordVersion"> & { checkedAt: number | null };
@@ -41,6 +43,7 @@ export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext
     const credential = await env.DATABASE.prepare(`SELECT a.id, a.userId, a.passwordVersion, a.passwordExposed, a.passwordCleanAt
       FROM account a JOIN user u ON u.id = a.userId WHERE u.email = ? AND a.providerId = 'credential' AND a.password IS NOT NULL`)
       .bind(email).first<Credential>();
+    if (credential) includeAuthAccount(ctx, credential.userId);
     await limitPassword(env, "login", credential?.userId ?? email);
     await loginCredential.set(credential);
   } else if (secondSteps.has(ctx.path)) {
@@ -48,7 +51,11 @@ export async function startPasswordAttempt(env: Env, ctx: GenericEndpointContext
     if (!token) return;
     const row = await env.DATABASE.prepare("SELECT passwordLoginProof FROM verification WHERE identifier = ? AND julianday(expiresAt) > julianday('now')")
       .bind(token).first<{ passwordLoginProof: string | null }>();
-    if (row?.passwordLoginProof) await loginProof.set(JSON.parse(row.passwordLoginProof) as PasswordSafetyProof);
+    if (row?.passwordLoginProof) {
+      const proof = JSON.parse(row.passwordLoginProof) as PasswordSafetyProof;
+      includeAuthAccount(ctx, proof.userId);
+      await loginProof.set(proof);
+    }
   }
 }
 

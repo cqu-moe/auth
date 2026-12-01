@@ -60,7 +60,7 @@ export async function migrateRecoveryCodes(
     await db.batch([
       db
         .prepare(
-          "UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM twoFactor WHERE id=? AND backupCodes=?) THEN revision ELSE NULL END WHERE id=1",
+          "UPDATE auth_model_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM twoFactor WHERE id=? AND backupCodes=?) THEN revision ELSE NULL END WHERE id=1",
         )
         .bind(factor.id, factor.backupCodes),
       ...(factor.verified ? group.statements : []),
@@ -70,7 +70,7 @@ export async function migrateRecoveryCodes(
         : []),
     ]);
   } catch (error) {
-    if (!(error instanceof Error && error.message.includes("auth_reset_revision.revision"))) throw error;
+    if (!(error instanceof Error && error.message.includes("auth_model_revision.revision"))) throw error;
   }
 }
 
@@ -106,7 +106,7 @@ export async function spendRecoveryCode(
     await db.batch([
       db
         .prepare(
-          "UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM account_recovery_code WHERE id=? AND userId=?) THEN revision ELSE NULL END WHERE id=1",
+          "UPDATE auth_model_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM account_recovery_code WHERE id=? AND userId=?) THEN revision ELSE NULL END WHERE id=1",
         )
         .bind(id, user.id),
       db.prepare("DELETE FROM account_recovery_code WHERE id=?").bind(id),
@@ -114,7 +114,7 @@ export async function spendRecoveryCode(
       event.statement,
     ]);
   } catch (error) {
-    if (error instanceof Error && error.message.includes("auth_reset_revision.revision")) throw invalid();
+    if (error instanceof Error && error.message.includes("auth_model_revision.revision")) throw invalid();
     throw error;
   }
   await event.notify();
@@ -145,12 +145,12 @@ export async function deliverPendingRecoveryCodes(env: Env, ctx: GenericEndpoint
   try {
     await env.DATABASE.batch([
       env.DATABASE.prepare(
-        "UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM recovery_code_delivery WHERE userId=? AND reason=?) THEN revision ELSE NULL END WHERE id=1",
+        "UPDATE auth_model_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM recovery_code_delivery WHERE userId=? AND reason=?) THEN revision ELSE NULL END WHERE id=1",
       ).bind(userId, pending.reason),
       ...statements,
     ]);
   } catch (error) {
-    if (error instanceof Error && error.message.includes("auth_reset_revision.revision")) return;
+    if (error instanceof Error && error.message.includes("auth_model_revision.revision")) return;
     throw error;
   }
   return codes;
@@ -241,7 +241,7 @@ export function recoveryCodes(env: Env, request: Request, revoke: RevokeGrants):
           await spendRecoveryCode(env, ctx, user, ctx.body.code, "用于找回二次验证", [
             db
               .prepare(
-                "UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM verification WHERE identifier=? AND value=? AND julianday(expiresAt)>julianday('now')) THEN revision ELSE NULL END WHERE id=1",
+                "UPDATE auth_model_revision SET revision=CASE WHEN EXISTS(SELECT 1 FROM verification WHERE identifier=? AND value=? AND julianday(expiresAt)>julianday('now')) THEN revision ELSE NULL END WHERE id=1",
               )
               .bind(token, user.id),
             db

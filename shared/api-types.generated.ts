@@ -2414,7 +2414,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Write a new password with a valid link and this browser's reset authorization
+         * Write a new password with an explicit link token or its form reference and this browser's authorization
          * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
          */
         post: operations["post_api_v1_auth_reset_password"];
@@ -16431,6 +16431,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         status: boolean;
+                        requestId: string;
                         /** Format: date-time */
                         expiresAt: string;
                     };
@@ -17014,7 +17015,10 @@ export interface operations {
             query?: {
                 token?: string;
             };
-            header?: never;
+            header?: {
+                /** @description Reference returned by password-reset/open. Required when no link token is sent. */
+                "x-auth-reset-request"?: string;
+            };
             path?: never;
             cookie?: never;
         };

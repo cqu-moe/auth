@@ -177,7 +177,7 @@ function registrationGuard(
     "WHERE key = 'invitation_required' AND value = '0'))";
   return db
     .prepare(
-      "UPDATE auth_reset_revision SET revision = CASE WHEN EXISTS (" +
+      "UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (" +
         "SELECT 1 FROM account_flow WHERE id = ? AND purpose = 'registration' " +
         "AND stage = 'email_verified' AND email = ? AND userId IS NULL " +
         "AND expiresAt > unixepoch('subsec') * 1000" +
@@ -356,7 +356,7 @@ async function commitRegistration(
   try {
     await db.batch(statements);
   } catch (error) {
-    if (error instanceof Error && error.message.includes("auth_reset_revision.revision")) {
+    if (error instanceof Error && error.message.includes("auth_model_revision.revision")) {
       throw stateChanged();
     }
     throw error;

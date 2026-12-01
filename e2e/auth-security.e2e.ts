@@ -93,14 +93,16 @@ test('profile persists after reload and the email-change task is locked behind p
 });
 
 test('password recovery binds to the opening browser, rejects invalid, expired and reused links, and revokes old sessions', async ({ app, screen, browser }) => {
-  const account = await verifiedAccount({ app, screen, browser }, 'reset');
   const surface = surfaceOf(authWebEngine)!;
   const context = surface.context();
+  const other = await verifiedAccount({ app, screen, browser }, 'profile');
+  await context.clearCookies();
+  const account = await verifiedAccount({ app, screen, browser }, 'reset');
   const origin = new URL(process.env.AUTH_E2E_URL!).origin;
   const oldCookies = await context.cookies();
-  const resetUrl = async (previous?: string) => {
+  const resetUrl = async (previous?: string, email = account.username) => {
     for (let attempt = 0; attempt < 50; attempt++) {
-      const response = await fetch(`${process.env.AUTH_E2E_CONTROL}/mail?email=${encodeURIComponent(account.username)}`);
+      const response = await fetch(`${process.env.AUTH_E2E_CONTROL}/mail?email=${encodeURIComponent(email)}`);
       const mail = await response.json() as { resetUrl?: string };
       if (mail.resetUrl && mail.resetUrl !== previous) return mail.resetUrl;
       await new Promise(resolve => setTimeout(resolve, 100));
@@ -142,6 +144,14 @@ test('password recovery binds to the opening browser, rejects invalid, expired a
   let validToken: string;
   try {
     const requestPath = '/api/v1/auth/request-password-reset';
+    const otherTab = await context.newPage();
+    const otherMail = await requester.request.post(new URL(requestPath, origin).href, {
+      headers: { origin, ...turnstileHeaders(requestPath, origin) }, data: { email: other.username },
+    });
+    expect(otherMail.status()).toBe(200);
+    await otherTab.goto(await resetUrl(undefined, other.username));
+    await otherTab.getByRole('button', {name:'继续', exact:true}).click();
+    await otherTab.getByRole('heading', {name:'设置新密码'}).waitFor();
     const sent = await requester.request.post(new URL(requestPath, origin).href, {
       headers: { origin, ...turnstileHeaders(requestPath, origin) },
       data: { email: account.username, redirectTo: '/recover' },
@@ -156,6 +166,13 @@ test('password recovery binds to the opening browser, rejects invalid, expired a
     await expect(browser.locator('#password')).toHaveCount(0);
     await screen.getByRole('button', '继续', { exact: true }).click();
     await expect(screen.getByRole('heading', '设置新密码')).toBeVisible();
+    // The two forms share browser cookies. Refresh must restore the tab's own form reference.
+    await otherTab.reload();
+    await otherTab.locator('#password').fill('Synthetic-tab-candidate-125');
+    await otherTab.locator('#confirmPassword').fill('Synthetic-tab-candidate-125');
+    await otherTab.getByRole('button', {name:'重置密码', exact:true}).click();
+    await otherTab.getByText('此表单的重置授权已变更，请重新打开对应邮件').waitFor();
+    await otherTab.close();
     const strangerPage = await requester.newPage();
     await strangerPage.goto(new URL('/recover', origin).href);
     const refused = await strangerPage.evaluate(async token => {

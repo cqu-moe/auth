@@ -295,7 +295,7 @@ export function legacyLogin(env: Env): BetterAuthPlugin {
           if (proof.kind === "passkey" && factor?.method !== "passkey") throw changed();
           const guard = db
             .prepare(
-              `UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS(
+              `UPDATE auth_model_revision SET revision=CASE WHEN EXISTS(
           SELECT 1 FROM account_flow f JOIN user u ON u.id=f.userId
           WHERE f.id=? AND f.loginProof=? AND f.purpose='legacy_login' AND f.stage='email_verified'
             AND f.expiresAt>unixepoch('subsec')*1000 AND u.id=? AND u.email=f.email AND u.emailVerified=0
@@ -367,7 +367,7 @@ export function legacyLogin(env: Env): BetterAuthPlugin {
           try {
             await db.batch(statements);
           } catch (error) {
-            if (error instanceof Error && error.message.includes("auth_reset_revision.revision"))
+            if (error instanceof Error && error.message.includes("auth_model_revision.revision"))
               throw changed();
             throw error;
           }

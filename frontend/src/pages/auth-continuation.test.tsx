@@ -186,7 +186,7 @@ describe("authentication continuation links", () => {
   });
 
   it("requires an explicit continue on the opening browser before showing the new-password form", async () => {
-    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, requestId: "form-reference", expiresAt: "2026-11-30T13:00:00.000Z" }));
     try {
       const entry = `${withRedirectParam("/recover", binding)}&token=test-token`;
       await renderPage(createElement(Recover), entry);
@@ -210,7 +210,7 @@ describe("authentication continuation links", () => {
 
       expect(authMocks.resetPassword).toHaveBeenCalledWith({
         newPassword: "correct-horse-battery-staple-125",
-      });
+      }, { headers: { "x-auth-reset-request": "form-reference" } });
       expect(container.querySelector("[data-location]")?.textContent).toBe(withRedirectParam("/login", binding));
     } finally {
       openFetch.mockRestore();
@@ -218,7 +218,7 @@ describe("authentication continuation links", () => {
   });
 
   it("rejects a password shorter than 15 characters beside the field", async () => {
-    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, requestId: "form-reference", expiresAt: "2026-11-30T13:00:00.000Z" }));
     try {
       await renderPage(createElement(Recover), "/recover?token=test-token");
       await act(async () => {
@@ -239,7 +239,7 @@ describe("authentication continuation links", () => {
   });
 
   it("shows a compromised candidate beside the field without leaving the form", async () => {
-    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, requestId: "form-reference", expiresAt: "2026-11-30T13:00:00.000Z" }));
     authMocks.resetPassword.mockResolvedValueOnce({ error: { code: "PASSWORD_COMPROMISED", message: "该密码已出现在泄露数据库中，请更换密码", status: 400, statusText: "Bad Request" } } as never);
     try {
       await renderPage(createElement(Recover), "/recover?token=test-token");

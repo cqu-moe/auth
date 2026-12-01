@@ -273,7 +273,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     method: "POST", path: "/api/v1/auth/password-reset/open", auth: "public",
     summary: "Bind a password reset link to the browser that opened the email",
     request: object({ token: nonEmptyString }),
-    success: object({ status: { type: "boolean" }, expiresAt: isoDateTime }),
+    success: object({ status: { type: "boolean" }, requestId: nonEmptyString, expiresAt: isoDateTime }),
     errors: {
       "400": ["EMAIL_NOT_VERIFIED", "PASSWORD_NOT_SET"],
       "401": ["INVALID_TOKEN"],
@@ -491,9 +491,10 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   },
   {
     method: "POST", path: "/api/v1/auth/reset-password", auth: "public", native: true,
-    summary: "Write a new password with a valid link and this browser's reset authorization",
+    summary: "Write a new password with an explicit link token or its form reference and this browser's authorization",
     parameters: [
       { name: "token", in: "query", required: false, schema: { type: "string" } },
+      { name: "x-auth-reset-request", in: "header", required: false, description: "Reference returned by password-reset/open. Required when no link token is sent.", schema: { type: "string" } },
     ],
     request: object({
       newPassword,

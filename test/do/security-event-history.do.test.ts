@@ -40,7 +40,7 @@ it("retries delivery of the same event, pages owner history in stable order and 
   expect(await pending()).toBe(3);
   const retry = () =>
     withFakeResend(
-      () => maintainSecurityEvents(env),
+      () => maintainSecurityEvents(env, Date.now() + 3_600_000),
       env.BETTER_AUTH_URL,
       (mail) => {
         if (mail.subject.includes("更换了身份验证器")) delivered.push(mail.text ?? "");
@@ -69,4 +69,30 @@ it("retries delivery of the same event, pages owner history in stable order and 
       .bind(userId)
       .first("n"),
   ).toBe(0);
+});
+
+it("delivers later notices even when the oldest full batch keeps failing", async () => {
+  await createApiFixture();
+  const start = Date.now();
+  const recipient = "deliverable@example.com";
+  const failed = "undeliverable@example.com";
+  const events = Array.from({ length: 41 }, (_, index) =>
+    securityEvent(env, { userId: "mail-test", email: index < 40 ? failed : recipient, type: "totp_changed" }),
+  );
+  await env.DATABASE.batch(events.map(event => event.statement));
+  await env.DATABASE.prepare("UPDATE account_security_event SET createdAt=? WHERE id=?")
+    .bind(new Date(start + 60_000).toISOString(), events[40].id).run();
+  const attempts: string[] = [];
+  const deliver = (now: number) => withFakeResend(() => maintainSecurityEvents(env, now), env.BETTER_AUTH_URL, mail => {
+    const address = Array.isArray(mail.to) ? mail.to[0] : mail.to;
+    attempts.push(address);
+    if (address === failed) throw new Error("synthetic permanent delivery failure");
+  });
+  await deliver(start);
+  expect(attempts).toEqual(Array(40).fill(failed));
+  await deliver(start + 3_600_000);
+  await deliver(start + 3_600_000);
+  expect(attempts.filter(address => address === recipient)).toHaveLength(1);
+  expect(await env.DATABASE.prepare("SELECT recipient FROM account_security_event WHERE id=?").bind(events[40].id).first())
+    .toEqual({ recipient: null });
 });

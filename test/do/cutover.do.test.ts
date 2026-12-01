@@ -129,6 +129,8 @@ it("the cutover migration invalidates pre-cutover credentials even if their cook
   await adapter.create({ model: "oauthClient", data: { ...desired, skipConsent: false } });
   const migration = env.TEST_MIGRATIONS.find(migration => migration.name === "0013_official_quicklogin_consent.sql")!;
   expect(migration).toBeDefined();
+  // Exercise 0013 at its historical point, before 0023 retires the original writer.
+  await env.DATABASE.prepare("DELETE FROM auth_model_cutover WHERE version=2").run();
   await env.DATABASE.batch(migration.queries.map(sql => env.DATABASE.prepare(sql)));
   expect(await (await fixture.request("/api/v1/auth/get-session", { headers })).json()).toBeNull();
   expect(await env.DATABASE.prepare("SELECT skipConsent FROM oauthClient WHERE clientId = 'cqu-quicklogin-chrome'").first()).toMatchObject({ skipConsent: 1 });

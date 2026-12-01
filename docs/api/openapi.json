@@ -23051,11 +23051,16 @@
                   "additionalProperties": false,
                   "required": [
                     "status",
+                    "requestId",
                     "expiresAt"
                   ],
                   "properties": {
                     "status": {
                       "type": "boolean"
+                    },
+                    "requestId": {
+                      "type": "string",
+                      "minLength": 1
                     },
                     "expiresAt": {
                       "type": "string",
@@ -24361,6 +24366,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "x-auth-reset-request",
+            "in": "header",
+            "required": false,
+            "description": "Reference returned by password-reset/open. Required when no link token is sent.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -24664,7 +24678,7 @@
             }
           }
         },
-        "summary": "Write a new password with a valid link and this browser's reset authorization",
+        "summary": "Write a new password with an explicit link token or its form reference and this browser's authorization",
         "x-auth-gate": "public"
       }
     },

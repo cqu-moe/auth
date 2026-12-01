@@ -246,14 +246,14 @@ describe("verified email registration", () => {
     const email = "expired@example.test";
     const flow = await startRegistration(auth, email);
     await verifyInBrowser(auth, flow);
-    const revisionBefore = database.prepare("SELECT revision FROM auth_reset_revision WHERE id=1").get();
+    const revisionBefore = database.prepare("SELECT revision FROM auth_model_revision WHERE id=1").get();
 
     // Expired in the database only: the guard must use the transaction clock.
     database.prepare("UPDATE account_flow SET expiresAt=? WHERE id=?").run(Date.now() - 1000, flow.flowId);
     const expired = await completePassword(auth, { ...flow, email });
     expect(expired.status).toBe(400);
     expect(userRow({ auth, database }, email)).toBeUndefined();
-    expect(database.prepare("SELECT revision FROM auth_reset_revision WHERE id=1").get()).toEqual(revisionBefore);
+    expect(database.prepare("SELECT revision FROM auth_model_revision WHERE id=1").get()).toEqual(revisionBefore);
   });
 
   it("registers a Passkey-only account whose user handle is the account id", async () => {

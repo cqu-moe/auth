@@ -1,7 +1,7 @@
 import { deletePendingOAuthCodes } from "./oauth-tokens";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError } from "better-auth/api";
-import { authResetRevision, batchWithUserUpdate } from "./auth-reset-revision";
+import { bumpAccountRevision, includeAuthAccount, authResetRevision, batchWithUserUpdate } from "./auth-reset-revision";
 
 const roleAssignmentPaths = new Set(["/admin/set-role", "/admin/update-user"]);
 const factorRemovalPaths = new Set(["/two-factor/disable", "/security/passkey/two-factor/disable", "/passkey/delete-passkey"]);
@@ -19,7 +19,7 @@ export function adminFactorRemovalGuard(db: D1Database, ctx: RoleEndpointContext
   if (!userId) return;
   // Check the state left by the native write. D1 rolls the write back if two
   // simultaneous removals would leave the administrator without a factor.
-  return db.prepare(`UPDATE auth_reset_revision SET revision = CASE WHEN EXISTS (
+  return db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (
     SELECT 1 FROM user u WHERE u.id = ?
       AND (instr(',' || u.role || ',', ',admin,') > 0 OR instr(',' || u.role || ',', ',superAdmin,') > 0)
       AND NOT EXISTS (SELECT 1 FROM passkey WHERE userId = u.id)
@@ -56,18 +56,18 @@ export function administratorRoles(
     const now = new Date().toISOString();
     const needsFactor = roles.some(isManagementRole) ? "management" : "";
     const statements = [
+      bumpAccountRevision(db, userId, expected),
       // Fences the actor's authority, the target's prior role and the target's
       // strong factor inside the same transaction as the revocation writes.
-      db.prepare(`UPDATE auth_reset_revision SET revision = CASE WHEN revision = ?
-        AND EXISTS (SELECT 1 FROM session s JOIN user u ON u.id = s.userId
-          WHERE s.id = ? AND s.userId = ? AND julianday(s.expiresAt) > julianday('now')
+      db.prepare(`UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM session s JOIN user u ON u.id = s.userId
+          WHERE (u.id = ? OR u.authRevision <= ?) AND s.id = ? AND s.userId = ? AND julianday(s.expiresAt) > julianday('now')
           AND (coalesce(u.banned, 0) = 0 OR julianday(u.banExpires) <= julianday('now'))
           AND instr(',' || u.role || ',', ',superAdmin,') > 0)
         AND EXISTS (SELECT 1 FROM user WHERE id = ? AND role IS ?)
         AND (? <> 'management' OR EXISTS (SELECT 1 FROM passkey WHERE userId = ?)
           OR EXISTS (SELECT 1 FROM twoFactor f JOIN user u ON u.id = f.userId WHERE f.userId = ? AND f.verified = 1 AND u.twoFactorEnabled = 1))
-        THEN revision + 1 ELSE NULL END WHERE id = 1`).bind(
-        expected, actor.session.id, actor.user.id, userId, previousRole,
+        THEN revision ELSE NULL END WHERE id = 1`).bind(
+        userId, expected, actor.session.id, actor.user.id, userId, previousRole,
         needsFactor, userId, userId,
       ),
       db.prepare("DELETE FROM oauthAccessToken WHERE userId = ? OR refreshId IN (SELECT id FROM oauthRefreshToken WHERE userId = ?)").bind(userId, userId),
@@ -77,6 +77,7 @@ export function administratorRoles(
     ];
     // External revocation goes first: a DO failure leaves every D1 row untouched.
     await revokeDeviceGrants(userId, ctx.context);
+    includeAuthAccount(ctx, userId);
     batchWithUserUpdate(ctx, statements);
   };
 

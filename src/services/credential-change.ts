@@ -3,7 +3,7 @@ import type { GenericEndpointContext } from "better-auth";
 import { APIError } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import type { Env } from "../types";
-import { authResetRevision, advanceAuthResetRevision } from "./auth-reset-revision";
+import { bumpAccountRevision, isAccountRevisionConflict, authResetRevision, advanceAuthResetRevision } from "./auth-reset-revision";
 import { securityEvent, type SecurityEventInput } from "./security-events";
 
 export type RevokeGrants = (userId: string, context: object) => Promise<void>;
@@ -32,14 +32,15 @@ export async function commitCredentialChange(
     updatedAt: now,
   };
   const batch = [
+    bumpAccountRevision(db, user.id, expected),
     db
       .prepare(
-        `UPDATE auth_reset_revision SET revision=CASE WHEN revision=? AND EXISTS (
+        `UPDATE auth_model_revision SET revision=CASE WHEN EXISTS (
       SELECT 1 FROM session s JOIN verification v ON v.identifier='security-proof:'||s.id||':sudo'
       WHERE s.id=? AND s.userId=? AND julianday(s.expiresAt)>julianday('now') AND julianday(v.expiresAt)>julianday('now')
-      AND json_extract(v.value,'$.userId')=s.userId) THEN revision+1 ELSE NULL END WHERE id=1`,
+      AND json_extract(v.value,'$.userId')=s.userId) THEN revision ELSE NULL END WHERE id=1`,
       )
-      .bind(expected, session.id, user.id),
+      .bind(session.id, user.id),
     ...writes,
     event.statement,
   ];
@@ -76,13 +77,13 @@ export async function commitCredentialChange(
     await revoke(user.id, ctx.context);
   }
   try {
-    await db.batch(batch);
+    const [change] = await db.batch<{ authRevision: number }>(batch);
+    advanceAuthResetRevision(request, change.results[0].authRevision);
   } catch (error) {
-    if (error instanceof Error && error.message.includes("auth_reset_revision.revision"))
+    if (isAccountRevisionConflict(error) || (error instanceof Error && error.message.includes("auth_model_revision.revision")))
       throw new APIError("CONFLICT", { code: "AUTH_STATE_CHANGED", message: "认证状态已变化，请重新验证" });
     throw error;
   }
-  advanceAuthResetRevision(request, expected + 1);
   if (rotate) {
     const updated = await ctx.context.internalAdapter.findUserById(user.id);
     if (!updated) throw new APIError("UNAUTHORIZED");

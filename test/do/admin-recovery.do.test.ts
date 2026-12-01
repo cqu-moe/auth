@@ -166,7 +166,7 @@ it("rolls back D1 recovery changes but keeps devices revoked if the real batch f
   const grant = await accounts.createPendingGrant(target.user.id, env.QUICKLOGIN_CLIENT_ID, Date.now());
   await accounts.activateGrant(target.user.id, grant.grantId, Date.now());
   const database = new Proxy(env.DATABASE, { get(db, key) {
-    if (key === "batch") return (statements: D1PreparedStatement[]) => db.batch(statements.length > 10 ? [...statements, db.prepare("INSERT INTO auth_reset_revision (id, revision) VALUES (2, 0)")] : statements);
+    if (key === "batch") return (statements: D1PreparedStatement[]) => db.batch(statements.length > 10 ? [...statements, db.prepare("INSERT INTO auth_model_revision (id, revision) VALUES (2, 0)")] : statements);
     const value = Reflect.get(db, key); return typeof value === "function" ? value.bind(db) : value;
   } });
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/admin/reset-authentication`, { method: "POST", headers: admin, body: JSON.stringify({ userId: target.user.id }) });
@@ -229,7 +229,7 @@ it("rejects a verified Passkey login waiting to create its session when recovery
 
 it("requires current administrator authority at the commit, not only before hashing", async () => {
   const { admin, actor, target, api, targetHeaders } = await recoveryFixture();
-  const barrier = pauseBatch(/THEN revision \+ 1 ELSE NULL/);
+  const barrier = pauseBatch(/UPDATE user SET authRevision/i);
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/admin/reset-authentication`, { method: "POST", headers: admin, body: JSON.stringify({ userId: target.user.id }) });
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
   await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]);
@@ -279,7 +279,7 @@ it("revokes genuine device OAuth tokens while preserving approved Worker RPC and
   expect(await rpc.cquHarvest({ ...args, navUrl: "https://my.cqu.edu.cn/workspace/curriculum" })).toMatchObject({ captures: [], fetches: [] });
 });
 
-it("asks an unrelated in-flight authentication write to retry without revoking its existing session", async () => {
+it("completes an unrelated in-flight login on its first attempt and preserves its existing session", async () => {
   const { api, reset } = await recoveryFixture();
   const otherHeaders = await api.signIn("user");
   const other = await (await api.request("/api/v1/auth/get-session", { headers: otherHeaders })).json() as { user: { email: string } };
@@ -289,9 +289,27 @@ it("asks an unrelated in-flight authentication write to retry without revoking i
   const barrier = pauseBatch(/insert into "session"/i);
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
   await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]); expect((await reset()).status).toBe(200); barrier.resume();
-  expect((await pending).ok).toBe(false);
-  expect((await api.request("/api/v1/auth/sign-in/email", { method: "POST", headers, body })).status).toBe(200);
+  expect((await pending).status).toBe(200);
   expect(await (await api.request("/api/v1/auth/get-session", { headers: otherHeaders })).json()).not.toBeNull();
+});
+
+it("commits both users' independent credential changes against the same starting clock", async () => {
+  const { api, admin, target, reset } = await recoveryFixture();
+  const otherHeaders = await api.signIn("user");
+  const other = await (await api.request("/api/v1/auth/get-session", { headers: otherHeaders })).json<{user:{id:string}}>();
+  const barrier = pauseBatch(/UPDATE user SET authRevision/i);
+  const request = new Request(env.BETTER_AUTH_URL + "/api/v1/auth/admin/reset-authentication", {
+    method: "POST", headers: admin, body: JSON.stringify({userId: target.user.id}),
+  });
+  const pending = createAuth({...env, DATABASE: barrier.database}, request).handler(request);
+  await Promise.race([barrier.arrived, pending.then(() => { throw new Error("first change missed commit barrier"); })]);
+  try { expect((await reset(other.user.id)).status).toBe(200); }
+  finally { barrier.resume(); }
+  expect((await pending).status).toBe(200);
+  for (const id of [target.user.id, other.user.id]) {
+    expect(await env.DATABASE.prepare("SELECT count(*) AS n FROM account_security_event WHERE targetId=? AND type='admin_recovery'")
+      .bind(id).first("n")).toBe(1);
+  }
 });
 
 it.each(["totp", "backup-code"])("blocks a verified %s login from creating a session after recovery", async method => {
@@ -379,10 +397,10 @@ it("does not reset credentials when device revocation fails and can retry", asyn
   const accounts = new QuickloginAccountClient(env);
   const grant = await accounts.createPendingGrant(target.user.id, env.QUICKLOGIN_CLIENT_ID, Date.now());
   await accounts.activateGrant(target.user.id, grant.grantId, Date.now());
-  const before = await env.DATABASE.prepare("SELECT revision FROM auth_reset_revision WHERE id = 1").first();
+  const before = await env.DATABASE.prepare("SELECT revision FROM auth_model_revision WHERE id = 1").first();
   const failure = vi.spyOn(QuickloginAccountClient.prototype, "revokeAllGrants").mockRejectedValueOnce(new Error("Synthetic DO outage"));
   try { expect((await reset()).status).toBe(500); } finally { failure.mockRestore(); }
-  expect(await env.DATABASE.prepare("SELECT revision FROM auth_reset_revision WHERE id = 1").first()).toEqual(before);
+  expect(await env.DATABASE.prepare("SELECT revision FROM auth_model_revision WHERE id = 1").first()).toEqual(before);
   expect((await env.DATABASE.prepare("SELECT id FROM auth_recovery_audit WHERE targetId = ?").bind(target.user.id).all()).results).toEqual([]);
   expect(await (await api.request("/api/v1/auth/get-session", { headers: targetHeaders })).json()).not.toBeNull();
   const context = await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context;

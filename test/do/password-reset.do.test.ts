@@ -195,6 +195,44 @@ describe("password reset link lifecycle", () => {
     }
   });
 
+  it("keeps two reset forms in the same browser tied to their own accounts", async () => {
+    const api = await createApiFixture();
+    const first = await verifiedUser(api);
+    const second = await verifiedUser(api);
+    const browser = jsonHeaders();
+    const external = stubExternalServices();
+    try {
+      async function open(email: string) {
+        expect((await requestReset(api, email)).status).toBe(200);
+        const token = tokenFrom(resetUrlFrom(external.mails.at(-1)!));
+        const response = await workerRequest("/api/v1/auth/password-reset/open", {
+          method: "POST", headers: browser, body: JSON.stringify({ token }),
+        });
+        expect(response.status).toBe(200);
+        absorbCookies(browser, response);
+        return (await response.json<{ requestId: string }>()).requestId;
+      }
+      const firstForm = await open(first.session.user.email);
+      const secondForm = await open(second.session.user.email);
+      expect(firstForm).not.toBe(secondForm);
+      const submit = (requestId: string) => {
+        const headers = new Headers(browser);
+        headers.set("x-auth-reset-request", requestId);
+        return workerRequest("/api/v1/auth/reset-password", { method: "POST", headers, body: JSON.stringify({ newPassword: NEW_PASSWORD }) });
+      };
+      expect((await submit(firstForm)).status).toBe(401);
+      for (const owner of [first, second]) {
+        expect(await env.DATABASE.prepare("SELECT id FROM session WHERE userId=?").bind(owner.session.user.id).first()).toBeTruthy();
+        expect(await env.DATABASE.prepare("SELECT id FROM account_security_event WHERE type='password_reset' AND targetId=?").bind(owner.session.user.id).first()).toBeNull();
+      }
+      expect((await submit(secondForm)).status).toBe(200);
+      expect(await env.DATABASE.prepare("SELECT id FROM session WHERE userId=?").bind(first.session.user.id).first()).toBeTruthy();
+      expect(await env.DATABASE.prepare("SELECT id FROM session WHERE userId=?").bind(second.session.user.id).first()).toBeNull();
+    } finally {
+      external.restore();
+    }
+  });
+
   it("lets the owner retry immediately when a reset email could not be delivered", async () => {
     const api = await createApiFixture();
     const { session } = await verifiedUser(api);

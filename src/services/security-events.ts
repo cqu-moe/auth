@@ -37,7 +37,7 @@ type StoredEvent = {
   id: string;
   type: EventKind;
   createdAt: string;
-  recipient: string | null;
+  recipient: string;
   detail: string | null;
   browserName: string | null;
 };
@@ -63,12 +63,14 @@ export function securityEvent(env: Env, input: SecurityEventInput) {
   return { id, statement, notify: () => deliverEvent(env, id) };
 }
 
-async function deliverEvent(env: Env, id: string) {
+async function deliverEvent(env: Env, id: string, now = Date.now()) {
   try {
     const event = await env.DATABASE.prepare(
-      "SELECT id,type,createdAt,recipient,detail,browserName FROM account_security_event WHERE id=?",
+      `UPDATE account_security_event SET nextAttemptAt=?
+       WHERE id=? AND recipient IS NOT NULL AND nextAttemptAt<=?
+       RETURNING id,type,createdAt,recipient,detail,browserName`,
     )
-      .bind(id)
+      .bind(now + 3_600_000, id, now)
       .first<StoredEvent>();
     if (!event?.recipient) return;
     const [label, page] = eventKinds[event.type];
@@ -106,9 +108,9 @@ export async function maintainSecurityEvents(env: Env, now = Date.now()) {
     .bind(cutoff(now))
     .run();
   const pending = await env.DATABASE.prepare(
-    "SELECT id FROM account_security_event WHERE recipient IS NOT NULL ORDER BY createdAt,id LIMIT 40",
-  ).all<{ id: string }>();
-  for (const row of pending.results) await deliverEvent(env, row.id);
+    "SELECT id FROM account_security_event WHERE recipient IS NOT NULL AND nextAttemptAt<=? ORDER BY nextAttemptAt,createdAt,id LIMIT 40",
+  ).bind(now).all<{ id: string }>();
+  for (const row of pending.results) await deliverEvent(env, row.id, now);
 }
 
 export function securityActivity(env: Env): BetterAuthPlugin {

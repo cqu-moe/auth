@@ -43,7 +43,7 @@ export function emailChange(env: Env, request: Request, revoke: RevokeGrants): B
           const writes = [
             db
               .prepare(
-                `UPDATE auth_reset_revision SET revision=CASE WHEN EXISTS (SELECT 1 FROM account_flow f JOIN user u ON u.id=f.userId
+                `UPDATE auth_model_revision SET revision=CASE WHEN EXISTS (SELECT 1 FROM account_flow f JOIN user u ON u.id=f.userId
           WHERE f.id=? AND f.sessionId=? AND f.email=u.email AND f.stage='ready_to_commit' AND f.expiresAt>unixepoch('subsec')*1000 AND f.targetEmail=?)
           AND NOT EXISTS (SELECT 1 FROM user WHERE email=?) THEN revision ELSE NULL END WHERE id=1`,
               )

@@ -183,7 +183,7 @@ describe("authentication form interactions", () => {
   });
 
   it("delays reset confirmation mismatch until blur and recovers from a thrown request", async () => {
-    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, expiresAt: "2026-11-30T13:00:00.000Z" }));
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, requestId: "form-reference", expiresAt: "2026-11-30T13:00:00.000Z" }));
     const container = await renderPage(
       <Recover />,
       "/recover?token=test-token",
@@ -206,7 +206,7 @@ describe("authentication form interactions", () => {
     authMocks.resetPassword.mockImplementationOnce(() => rejection.promise);
     await submitTwice(container.querySelector<HTMLFormElement>("form")!);
     expect(authMocks.resetPassword).toHaveBeenCalledTimes(1);
-    expect(authMocks.resetPassword).toHaveBeenCalledWith({ newPassword: "correct-horse-battery-staple-125" });
+    expect(authMocks.resetPassword).toHaveBeenCalledWith({ newPassword: "correct-horse-battery-staple-125" }, { headers: { "x-auth-reset-request": "form-reference" } });
 
     await act(async () => {
       rejection.reject(new Error("network failed"));

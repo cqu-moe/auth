@@ -53,7 +53,7 @@ function PasswordRecovery() {
   }, [token]);
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
   const [sent, setSent] = useState(Boolean(location.state?.resetResendAt));
-  const stage: Stage = token ? "opening" : location.state?.resetOpened ? "reset" : sent ? "waiting" : "request";
+  const stage: Stage = token ? "opening" : location.state?.resetRequestId ? "reset" : sent ? "waiting" : "request";
   const [email, setEmail] = useState<string>(location.state?.email ?? searchParams.get("email") ?? "");
   const [error, setError] = useState("");
   const [emailError, setEmailError] = useState("");
@@ -142,15 +142,15 @@ function PasswordRecovery() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token }),
       });
-      const body = await response.json().catch(() => null) as { expiresAt?: string; message?: string } | null;
-      if (!response.ok) {
+      const body = await response.json().catch(() => null) as { requestId?: string; expiresAt?: string; message?: string } | null;
+      if (!response.ok || !body?.requestId) {
         setError(body?.message ?? "重置链接无效或已过期，请重新申请");
       } else {
         // Refresh restores only the opener’s server-bound grant.
         const next = new URLSearchParams(searchParams);
         next.delete("token");
         const query = next.toString();
-        navigate(`${location.pathname}${query ? `?${query}` : ""}`, { replace: true, state: { resetOpened: true, expiresAt: body?.expiresAt } });
+        navigate(`${location.pathname}${query ? `?${query}` : ""}`, { replace: true, state: { resetRequestId: body.requestId, expiresAt: body.expiresAt } });
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -181,7 +181,7 @@ function PasswordRecovery() {
     submitting.current = true;
     setLoading(true);
     try {
-      const { error } = await authClient.resetPassword({ newPassword: password, ...(token ? { token } : {}) });
+      const { error } = await authClient.resetPassword({ newPassword: password }, { headers: { "x-auth-reset-request": location.state.resetRequestId } });
       if (error) {
         const authError = error as AuthError;
         const code = authError.code;

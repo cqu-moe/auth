@@ -13,7 +13,7 @@ import { recordNewBrowserLogin, renewBrowserNoticeMarker } from "./services/brow
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
 import { administratorRoles, adminFactorRemovalGuard } from "./services/admin-roles";
-import { authDatabase } from "./services/auth-reset-revision";
+import { authDatabase, includeAuthAccount } from "./services/auth-reset-revision";
 import {
   bindPasskeyLogin,
   enforcePasskeyRegistration,
@@ -57,6 +57,7 @@ import {
 } from "./services/quicklogin/oauth-grants";
 import {
   assertRefreshTokenUserNotBanned,
+  authorizationCodeOwner,
   revokeSessionOAuthTokens,
   clearDeviceTrust,
   isBanned,
@@ -212,6 +213,7 @@ export function createAuth(env: Env, request: Request) {
           session: {
             create: { before: async (session, context) => {
               if (!context) return;
+              includeAuthAccount(context, session.userId);
               if (await blockLegacySession(env, context, session.userId) === false) return false;
               await checkLoginBeforeSession(env.DATABASE, context, session.userId);
             } },
@@ -353,6 +355,7 @@ export function createAuth(env: Env, request: Request) {
             }
             if (ctx.path === "/oauth2/token") {
               const body = ctx.body as {
+                code?: unknown;
                 grant_type?: unknown;
                 client_id?: unknown;
                 refresh_token?: unknown;
@@ -363,9 +366,13 @@ export function createAuth(env: Env, request: Request) {
                   clientId: body?.client_id,
                   refreshToken: body?.refresh_token,
                 });
-                if (body?.grant_type === "refresh_token") await assertRefreshTokenUserNotBanned(
-                  ctx.context.adapter, body.refresh_token, env.QUICKLOGIN_CLIENT_ID, independentDeviceGrant
-                );
+                let owner;
+                if (body?.grant_type === "refresh_token") {
+                  owner = await assertRefreshTokenUserNotBanned(ctx.context.adapter, body.refresh_token, env.QUICKLOGIN_CLIENT_ID, independentDeviceGrant);
+                } else if (body?.grant_type === "authorization_code") {
+                  owner = await authorizationCodeOwner(env.DATABASE, body.code);
+                }
+                if (owner) includeAuthAccount(ctx, owner);
               } catch (error) {
                 if (error instanceof QuickloginOAuthError) {
                   throw new APIError("BAD_REQUEST", {

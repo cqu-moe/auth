@@ -6,7 +6,7 @@ import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { generateRandomString } from "better-auth/crypto";
 import { z } from "zod";
-import { authResetRevision } from "./auth-reset-revision";
+import { bumpAccountRevision, authResetRevision } from "./auth-reset-revision";
 import { hasAuthenticationProof } from "./auth-strength";
 
 export function administratorRecovery(
@@ -46,20 +46,21 @@ export function administratorRecovery(
       detail: resetAll ? undefined : "管理员为你设置了登录密码。",
     });
     const statements = [
+      bumpAccountRevision(db, target.id, expected),
       db
         .prepare(
-          `UPDATE auth_reset_revision SET revision = CASE WHEN revision = ?
-            AND EXISTS (SELECT 1 FROM session s JOIN user u ON u.id = s.userId
-              WHERE s.id = ? AND s.userId = ? AND julianday(s.expiresAt) > julianday('now')
+          `UPDATE auth_model_revision SET revision = CASE WHEN EXISTS (SELECT 1 FROM session s JOIN user u ON u.id = s.userId
+              WHERE (u.id = ? OR u.authRevision <= ?) AND s.id = ? AND s.userId = ? AND julianday(s.expiresAt) > julianday('now')
               AND instr(',' || u.role || ',', ',superAdmin,') > 0
               AND (coalesce(u.banned, 0) = 0 OR julianday(u.banExpires) <= julianday('now')))
             AND EXISTS (SELECT 1 FROM user WHERE id = ?)
             AND (SELECT count(DISTINCT identifier) FROM verification WHERE identifier IN (?, ?)
               AND julianday(expiresAt) > julianday('now')
               AND (value = ? OR CASE WHEN json_valid(value) THEN json_extract(value, '$.userId') END = ?)) = 2
-            THEN revision + 1 ELSE NULL END WHERE id = 1`,
+            THEN revision ELSE NULL END WHERE id = 1`,
         )
         .bind(
+          target.id,
           expected,
           actor.session.id,
           actor.user.id,
