@@ -1,3 +1,4 @@
+import { isBanned } from "./account-status";
 import { APIError } from "better-auth/api";
 import { base64Url } from "@better-auth/utils/base64";
 import { createHash } from "@better-auth/utils/hash";
@@ -19,16 +20,6 @@ interface RefreshTokenRow extends OAuthTokenRow {
   rotationReplayExpiresAt?: Date | null;
   sessionId?: string | null;
   revoked?: Date | null;
-}
-
-// Shared ban semantics: mirrors the admin plugin, where an expired ban is
-// lazily lifted at session create and no longer counts as banned.
-export function isBanned(user: {
-  banned?: boolean | null;
-  banExpires?: Date | string | null;
-}): boolean {
-  if (!user.banned) return false;
-  return !user.banExpires || new Date(user.banExpires).getTime() > Date.now();
 }
 
 export interface OAuthTokenAdapter {

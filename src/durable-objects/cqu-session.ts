@@ -1,5 +1,5 @@
 import { classifyContainerLoginFailure } from "../services/cqu-2fa/login-failure";
-import { isBanned } from "../services/oauth-tokens";
+import { isBanned } from "../services/account-status";
 import type { BindingSnapshot } from "../services/quicklogin/binding-snapshot";
 import { DurableObject } from "cloudflare:workers";
 import { CquSsoClient, type CasCookies, type CquStorageState, CquSsoError } from "../services/cqu-sso";

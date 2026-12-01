@@ -1,3 +1,4 @@
+import { isBanned } from "./services/account-status";
 import type { BetterAuthPlugin } from "better-auth";
 import { passkeyRecovery, recoverPasskeyCeremony } from "./services/flow-passkey";
 import { registerPasskeyCeremony, verifiedRegistration } from "./services/verified-registration";
@@ -60,7 +61,6 @@ import {
   authorizationCodeOwner,
   revokeSessionOAuthTokens,
   clearDeviceTrust,
-  isBanned,
   revokeOAuthTokens,
   type OAuthTokenAdapter,
 } from "./services/oauth-tokens";

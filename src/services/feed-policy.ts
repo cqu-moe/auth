@@ -1,4 +1,4 @@
-import { isBanned } from "./oauth-tokens";
+import { isBanned } from "./account-status";
 
 export type FeedSubscriptionLimit =
   | { kind: "limited"; value: number }
