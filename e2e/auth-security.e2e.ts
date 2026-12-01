@@ -1,3 +1,4 @@
+import { waitForPasswordQuotaWindow } from '../src/test-utils/rate-limit-window';
 import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
@@ -577,6 +578,10 @@ test('a correct password submitted after the account quota shows a wait and keep
   const origin = process.env.AUTH_E2E_URL!;
   try {
     const path = '/api/v1/auth/sign-in/email';
+    await app.open('/login');
+    await selectEmail(screen, account.username);
+    await browser.locator('#password').fill(account.password);
+    await waitForPasswordQuotaWindow();
     for (let i = 0; i < 5; i++) {
       const rejected = await context.request.post(new URL(path, origin).href, {
         headers: { origin, 'cf-connecting-ip': `192.0.2.${i + 30}`, ...turnstileHeaders(path, origin) },
@@ -584,10 +589,9 @@ test('a correct password submitted after the account quota shows a wait and keep
       });
       expect(rejected.status()).toBe(401);
     }
-    await app.open('/login');
-    await selectEmail(screen, account.username);
-    await browser.locator('#password').fill(account.password);
+    const submission = responseFor(/\/api\/v1\/auth\/sign-in\/email$/, 'POST');
     await screen.getByRole('button', '登录', { exact: true }).click();
+    expect((await submission).status).toBe(429);
     await expect(screen.getByText('密码提交次数过多，请在 60 秒后重试')).toBeVisible();
     expect((await sessionState(browser)).email).toBeNull();
     const previous = await context.request.get(new URL('/api/v1/auth/get-session', origin).href);

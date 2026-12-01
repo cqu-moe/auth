@@ -1,3 +1,4 @@
+import { waitForPasswordQuotaWindow } from "../../src/test-utils/rate-limit-window";
 import { applyD1Migrations, env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOTP } from "@better-auth/utils/otp";
@@ -669,7 +670,8 @@ describe("password login policy", () => {
     } finally { external.restore(); }
   });
 
-  it("applies the account quota before password verification and preserves an existing session", async () => {
+  it("applies the account quota before password verification and preserves an existing session", { timeout: 45_000 }, async () => {
+    await waitForPasswordQuotaWindow();
     const { headers, login } = await accountForLogin();
     const external = stubExternalServices();
     try {
