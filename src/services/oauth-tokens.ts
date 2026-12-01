@@ -37,6 +37,11 @@ export interface OAuthTokenAdapter {
     where: WhereField[];
     update: Record<string, unknown>;
   }): Promise<unknown>;
+  updateMany(input: {
+    model: string;
+    where: WhereField[];
+    update: Record<string, unknown>;
+  }): Promise<number>;
   deleteMany(input: {
     model: string;
     where: WhereField[];
@@ -76,24 +81,16 @@ export async function revokeOAuthTokens(adapter: OAuthTokenAdapter, scope: Revoc
     where.push({ field: "clientId", value: scope.clientId }, { field: "referenceId", value: scope.grantId });
   }
   await adapter.deleteMany({ model: "oauthAccessToken", where });
+  // A token can be issued during cleanup. Sweep the same scope until the
+  // conditional update observes no live refresh tokens.
+  const liveRefreshTokens = [...where, { field: "revoked", value: null }];
   for (;;) {
-    const rows = await adapter.findMany<OAuthTokenRow>({
+    const revoked = await adapter.updateMany({
       model: "oauthRefreshToken",
-      where: [...where, { field: "revoked", operator: "eq", value: null }],
-      limit: 100,
+      where: liveRefreshTokens,
+      update: { revoked: new Date() },
     });
-    if (rows.length === 0) break;
-    const revokedAt = new Date();
-    for (const row of rows) {
-      await adapter.update({
-        model: "oauthRefreshToken",
-        where: [
-          { field: "id", value: row.id },
-          { field: "revoked", operator: "eq", value: null },
-        ],
-        update: { revoked: revokedAt },
-      });
-    }
+    if (revoked === 0) break;
   }
   // The grant outbox also sweeps access rows issued while the family was being revoked.
   if (scope.kind === "grant") await adapter.deleteMany({ model: "oauthAccessToken", where });
