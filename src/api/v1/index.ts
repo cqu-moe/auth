@@ -3,6 +3,7 @@ import { cquQuickloginV3 } from "../../routes/cqu-quicklogin-v3";
 import { createRoute, z } from "@hono/zod-openapi";
 import { createApiRouter } from "../validation";
 import type { HonoEnv } from "../../types";
+import { requireAdmin } from "../../middleware/authentication";
 import { cquBinding } from "../../routes/cqu-bind";
 import { createCquServiceTicketsApi } from "./cqu-service-tickets";
 import { cquQuicklogin } from "../../routes/cqu-quicklogin";
@@ -49,6 +50,7 @@ export function createV1Api() {
   api.route("/cqu/quicklogin/devices", cquQuickloginDevices);
   api.route("/cqu/quicklogin", cquQuicklogin);
   api.route("/auth/entry", createAuthEntryApi());
+  api.use("/admin/*", requireAdmin);
   api.route("/admin/users", createAdminUsersApi());
   api.route("/admin", createAdminInvitationsApi());
   api.route("/admin", createAdminEntitlementsApi());

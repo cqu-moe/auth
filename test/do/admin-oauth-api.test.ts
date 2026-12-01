@@ -3,6 +3,20 @@ import { buildOpenApiDocument } from "../../src/api/openapi/document";
 import { createApiFixture } from "./api-fixture";
 
 describe("admin OAuth API v1", () => {
+  it("requires an administrator session to read client configuration and scopes", async () => {
+    const fixture = await createApiFixture();
+    try {
+      for (const path of ["/api/v1/admin/oauth-clients", "/api/v1/admin/oauth-clients/local-client/scopes"]) {
+        const response = await fixture.request(path);
+        expect(response.status).toBe(401);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
+      }
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it("rejects non-JSON and unknown OAuth write fields without side effects", async () => {
     const fixture = await createApiFixture();
     try {

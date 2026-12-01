@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { APIError } from "better-auth/api";
 import { createAuth } from "../../../auth";
-import { requireAdmin } from "../../../middleware/authentication";
 import type { HonoEnv } from "../../../types";
 import { problem } from "../../problem";
 import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../../validation";
@@ -22,7 +21,6 @@ function apiError(c: Parameters<typeof problem>[0], error: unknown) {
 
 export function createAdminUsersApi() {
   const api = new Hono<HonoEnv>();
-  api.use("/*", requireAdmin);
 
   api.get("/", async (c) => {
     const page = parsePositiveInteger(c.req.query("page"), 1);

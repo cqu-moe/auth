@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import { createAuth } from "../../../auth";
 import { oauthClientCquScopes } from "../../../db/schema";
-import { requireAdmin, requireRecentAdmin } from "../../../middleware/authentication";
+import { requireRecentAdmin } from "../../../middleware/authentication";
 import type { HonoEnv } from "../../../types";
 import { problem } from "../../problem";
 import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../../validation";
@@ -86,13 +86,13 @@ async function findClient(c: AdminContext, clientId: string) {
 export function createAdminOAuthClientsApi() {
   const api = new Hono<HonoEnv>();
 
-  api.get("/", requireAdmin, async (c) => {
+  api.get("/", async (c) => {
     const ctx = await createAuth(c.env, c.req.raw).$context;
     const clients = await ctx.adapter.findMany<OAuthClientRow>({ model: "oauthClient" });
     return c.json({ data: clients.map(oauthClientAdminView) });
   });
 
-  api.post("/", requireAdmin, requireRecentAdmin, async (c) => {
+  api.post("/", requireRecentAdmin, async (c) => {
     if (!(await hasOAuthClientPermission(c, "create"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
@@ -114,7 +114,7 @@ export function createAdminOAuthClientsApi() {
     }
   });
 
-  api.patch("/:id", requireAdmin, requireRecentAdmin, async (c) => {
+  api.patch("/:id", requireRecentAdmin, async (c) => {
     if (!(await hasOAuthClientPermission(c, "update"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
@@ -158,7 +158,7 @@ export function createAdminOAuthClientsApi() {
     );
   });
 
-  api.delete("/:id", requireAdmin, requireRecentAdmin, async (c) => {
+  api.delete("/:id", requireRecentAdmin, async (c) => {
     if (!(await hasOAuthClientPermission(c, "delete"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
@@ -183,7 +183,7 @@ export function createAdminOAuthClientsApi() {
     return c.body(null, 204);
   });
 
-  api.get("/:id/scopes", requireAdmin, async (c) => {
+  api.get("/:id/scopes", async (c) => {
     const clientId = c.req.param("id");
     const db = drizzle(c.env.DATABASE);
     const rows = await db
@@ -194,7 +194,7 @@ export function createAdminOAuthClientsApi() {
     return c.json({ data: { client_id: clientId, scopes: rows.map((row) => row.scope) } });
   });
 
-  api.put("/:id/scopes", requireAdmin, requireRecentAdmin, async (c) => {
+  api.put("/:id/scopes", requireRecentAdmin, async (c) => {
     if (!(await hasCquScopePermission(c))) {
       return rejected(c, "需要 CQU scope 写权限");
     }
@@ -222,7 +222,7 @@ export function createAdminOAuthClientsApi() {
     return c.json({ data: { client_id: clientId, scopes } });
   });
 
-  api.post("/:id/secrets", requireAdmin, requireRecentAdmin, async (c) => {
+  api.post("/:id/secrets", requireRecentAdmin, async (c) => {
     if (!(await hasOAuthClientPermission(c, "update"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }

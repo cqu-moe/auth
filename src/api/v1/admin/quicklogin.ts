@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { Hono } from "hono";
 import { createAuth } from "../../../auth";
 import { userEntitlement } from "../../../db/schema";
-import { requireAdmin, requireRecentAdmin } from "../../../middleware/authentication";
+import { requireRecentAdmin } from "../../../middleware/authentication";
 import {
   QuickloginAccountClient,
   QuickloginAccountClientError,
@@ -169,11 +169,6 @@ async function accountError(c: ApiContext, error: unknown, userId: string) {
 
 export function createAdminQuickloginApi() {
   const api = new Hono<HonoEnv>();
-  api.use("/*", async (c, next) => {
-    c.header("Cache-Control", "no-store");
-    return next();
-  });
-  api.use("/*", requireAdmin);
 
   api.post("/users/:id/quicklogin-policy/preview", async (c) => {
     if (!(await hasEntitlementPermission(c, "assign"))) {
