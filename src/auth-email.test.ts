@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuth } from "./auth";
 import { createHistoricalAccount, createTestAuth, TEST_AUTH_ORIGIN } from "./test-utils/auth";
+import { maintainSecurityEvents } from "./services/security-events";
 
 describe("Auth email sender configuration", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -91,6 +92,80 @@ describe("Auth email sender configuration", () => {
       expect(reset.status).toBe(503);
       expect(await reset.json()).toMatchObject({ code: "EMAIL_DELIVERY_FAILED" });
     } finally {
+      fixture.close();
+    }
+  });
+
+  it("delivers security event notices through the shared sender with idempotency", async () => {
+    const messages: { from: string; to: string; subject: string; idempotencyKey: string | null }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+      if (input !== "https://api.resend.com/emails" || init.method !== "POST") {
+        throw new Error("Unexpected outbound request during Auth email test");
+      }
+      const { from, to, subject } = JSON.parse(init.body as string);
+      messages.push({
+        from,
+        to,
+        subject,
+        idempotencyKey: new Headers(init.headers).get("idempotency-key"),
+      });
+      return Response.json({ id: "test-security-event" });
+    }));
+
+    const fixture = createTestAuth();
+    fixture.env.AUTH_EMAIL_FROM = " 受信任部署 <noreply@auth.cqu.moe> ";
+    const auth = createAuth(fixture.env, new Request(TEST_AUTH_ORIGIN));
+    try {
+      await createHistoricalAccount(auth, { email: "security-notice@example.com", password: "synthetic-password-test", name: "Security Notice", emailVerified: false });
+      const user = fixture.database.prepare("SELECT id FROM user WHERE email='security-notice@example.com'").get() as { id: string };
+      fixture.database.prepare(
+        `INSERT INTO account_security_event
+        (id, targetId, actorId, type, outcome, createdAt, recipient, detail, browserName, ip, nextAttemptAt)
+        VALUES ('event-1', ?, ?, 'password_changed', 'success', ?, 'security-notice@example.com', NULL, NULL, NULL, 0)`,
+      ).run(user.id, user.id, new Date().toISOString());
+
+      await maintainSecurityEvents(fixture.env);
+
+      expect(messages).toEqual([
+        {
+          from: "受信任部署 <noreply@auth.cqu.moe>",
+          to: "security-notice@example.com",
+          subject: "账号安全提醒 · 修改了登录密码",
+          idempotencyKey: "account-security/event-1",
+        },
+      ]);
+      expect(fixture.database.prepare("SELECT recipient FROM account_security_event WHERE id='event-1'").get())
+        .toEqual({ recipient: null });
+    } finally {
+      fixture.close();
+    }
+  });
+
+  it("builds auth without a Resend key and only resolves the client when sending", async () => {
+    const previousResendKey = process.env.RESEND_API_KEY;
+    delete process.env.RESEND_API_KEY;
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("Unexpected outbound request during Auth email test");
+    }));
+
+    const fixture = createTestAuth();
+    const env = { ...fixture.env, AUTH_RESEND_API_KEY: "" };
+    try {
+      // Constructing Better Auth must not touch Resend, or unrelated routes would fail.
+      expect(() => createAuth(env, new Request(TEST_AUTH_ORIGIN))).not.toThrow();
+
+      const auth = createAuth(env, new Request(TEST_AUTH_ORIGIN));
+      fixture.database.prepare("INSERT OR REPLACE INTO entitlement_config(key,value) VALUES ('invitation_required','0')").run();
+      const signup = await auth.handler(new Request(`${TEST_AUTH_ORIGIN}/api/v1/auth/registration/requests`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: TEST_AUTH_ORIGIN },
+        body: JSON.stringify({ email: "missing-key@example.com" }),
+      }));
+      expect(signup.status).toBe(503);
+      expect(await signup.json()).toMatchObject({ code: "EMAIL_DELIVERY_FAILED" });
+    } finally {
+      if (previousResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = previousResendKey;
       fixture.close();
     }
   });

@@ -34,9 +34,9 @@ import { jwt } from "better-auth/plugins/jwt";
 import { createAccessControl } from "better-auth/plugins/access";
 import { customSession, emailOTP, twoFactor } from "better-auth/plugins";
 import { oauthProvider } from "@better-auth/oauth-provider";
-import { Resend } from "resend";
 import type { Env } from "./types";
 import {
+  sendAuthEmail,
   renderEmailChangeEmail,
   renderPasswordResetEmail,
   renderVerificationEmail,
@@ -122,8 +122,6 @@ const supersededEmailProofs = new Set([
 ]);
 
 export function createAuth(env: Env, request: Request) {
-  const getResend = () => new Resend(env.AUTH_RESEND_API_KEY);
-  const emailFrom = env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>";
   const urls = authUrls(env.BETTER_AUTH_URL);
   const quickloginConsentReference = createQuickloginConsentReference(env);
   const { revoke: revokeDeviceGrants, plugin: deviceRevocation } = deviceGrantRevocation(env);
@@ -134,19 +132,6 @@ export function createAuth(env: Env, request: Request) {
       throw error;
     }
   };
-  const sendEmail = async (
-    input: Parameters<Resend["emails"]["send"]>[0] & {
-      from: string;
-      to: string;
-      subject: string;
-      html: string;
-      text?: string;
-    },
-  ) => {
-    const { error } = await getResend().emails.send(input);
-    if (error) throw new Error(`Resend email delivery failed: ${error.message}`);
-  };
-
   const nativePasskey = verifiedPasskey(env.BETTER_AUTH_URL, env);
   const nativeTwoFactor = twoFactor({
     issuer: "auth.cqu.moe",
@@ -192,8 +177,7 @@ export function createAuth(env: Env, request: Request) {
             await clearDeviceTrust(adapter, user.id);
           },
           sendResetPassword: async ({ user, url }) => {
-            await sendEmail({
-              from: emailFrom,
+            await sendAuthEmail(env, {
               to: user.email,
               ...renderPasswordResetEmail(url),
             });
@@ -497,12 +481,11 @@ export function createAuth(env: Env, request: Request) {
           }),
           emailOTP({
             async sendVerificationOTP({ email, otp, type }) {
-              await sendEmail({
-                from: emailFrom,
+              await sendAuthEmail(env, {
                 to: email,
-              ...(type === "change-email"
-                ? renderEmailChangeEmail(otp)
-                : renderVerificationEmail(otp)),
+                ...(type === "change-email"
+                  ? renderEmailChangeEmail(otp)
+                  : renderVerificationEmail(otp)),
               });
             },
             otpLength: 6,

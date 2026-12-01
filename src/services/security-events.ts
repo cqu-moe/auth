@@ -1,8 +1,8 @@
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
-import { Resend } from "resend";
 import { z } from "zod";
 import type { Env } from "../types";
+import { sendAuthEmail } from "./auth-emails";
 
 export const eventKinds = {
   admin_recovery: ["管理员重置了账号验证方式", "two-factor"],
@@ -85,19 +85,18 @@ async function deliverEvent(env: Env, id: string, now = Date.now()) {
     ]
       .filter(Boolean)
       .join("\n\n");
-    const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send(
+    await sendAuthEmail(
+      env,
       {
-        from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>",
         to: event.recipient,
         subject: "账号安全提醒 · " + label,
         text,
       },
-      { idempotencyKey: "account-security/" + id },
+      "account-security/" + id,
     );
-    if (!error)
-      await env.DATABASE.prepare("UPDATE account_security_event SET recipient=NULL WHERE id=?")
-        .bind(id)
-        .run();
+    await env.DATABASE.prepare("UPDATE account_security_event SET recipient=NULL WHERE id=?")
+      .bind(id)
+      .run();
   } catch {
     // The event and the pending recipient stay in D1 until delivery succeeds.
   }
