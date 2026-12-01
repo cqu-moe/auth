@@ -3917,10 +3917,6 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "status"
-                ],
                 "properties": {
                   "status": {
                     "type": "string",
@@ -3929,7 +3925,11 @@
                       "revoked"
                     ]
                   }
-                }
+                },
+                "required": [
+                  "status"
+                ],
+                "additionalProperties": false
               }
             }
           }

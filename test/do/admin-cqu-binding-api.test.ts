@@ -146,4 +146,54 @@ describe("admin CQU binding API v1", () => {
       await fixture.close();
     }
   });
+
+  it("rejects null, unknown fields, non-JSON bodies and unknown statuses before any write", async () => {
+    const fixture = await createApiFixture();
+    try {
+      const admin = await fixture.signIn("admin", true);
+      const target = await fixture.signIn("user");
+      const userId = await userIdOf(target);
+      const stub = await seedTarget(userId);
+
+      const patch = (body: string, contentType = "application/json") => {
+        const headers = new Headers(admin);
+        headers.set("content-type", contentType);
+        return fixture.request(`/api/v1/admin/users/${userId}/cqu-binding`, {
+          method: "PATCH", headers, body,
+        });
+      };
+      const unchanged = async () => {
+        expect(await statuses(userId)).toEqual({ address: "active", credentials: "active" });
+        expect(await readStorage(stub, "status")).toBe("active");
+      };
+
+      const nullBody = await patch("null");
+      expect(nullBody.status).toBe(400);
+      expect(await nullBody.json()).toMatchObject({ code: "INVALID_BODY" });
+      await unchanged();
+
+      const extraField = await patch(JSON.stringify({ status: "revoked", extra: true }));
+      expect(extraField.status).toBe(400);
+      expect(await extraField.json()).toMatchObject({ code: "INVALID_BODY" });
+      await unchanged();
+
+      const plainText = await patch(JSON.stringify({ status: "revoked" }), "text/plain");
+      expect(plainText.status).toBe(415);
+      expect(await plainText.json()).toMatchObject({ code: "UNSUPPORTED_MEDIA_TYPE" });
+      await unchanged();
+
+      // A present-but-invalid status keeps the published INVALID_STATUS code.
+      for (const body of [{ status: "paused" }, { status: 1 }, { status: null }, {}]) {
+        const invalidStatus = await patch(JSON.stringify(body));
+        expect(invalidStatus.status).toBe(400);
+        expect(await invalidStatus.json()).toMatchObject({
+          code: "INVALID_STATUS",
+          detail: 'status 必须是 "revoked" 或 "active"',
+        });
+      }
+      await unchanged();
+    } finally {
+      await fixture.close();
+    }
+  });
 });

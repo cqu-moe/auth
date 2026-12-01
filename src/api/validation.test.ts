@@ -81,6 +81,19 @@ describe("v1 request validation", () => {
     }), Body)).rejects.toMatchObject({ code, status });
   });
 
+  it("shared parser exposes the schema issues as the error cause", async () => {
+    const error = await parseJsonBody(new Request("https://auth.test/write", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"enabled":"yes"}',
+    }), Body).catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(JsonBodyError);
+    expect((error as JsonBodyError).cause).toBeInstanceOf(z.ZodError);
+    expect(((error as JsonBodyError).cause as z.ZodError).issues).toMatchObject([
+      { path: ["enabled"], code: "invalid_type" },
+    ]);
+  });
+
   it("shared parser admits an omitted optional body as an empty strict object", async () => {
     const Optional = z.strictObject({ preset: z.string().nullable().optional() });
     await expect(parseJsonBody(new Request("https://auth.test/write", {

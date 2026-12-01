@@ -13,7 +13,7 @@ import { CreateCquBindingBody, CquCredentialsBody } from "../v1/cqu-binding.sche
 import { QuickloginPreferenceBody } from "../v1/cqu-quicklogin.schema";
 import { TicketTargetSchema } from "../v1/cqu-service-tickets.schema";
 import { CreateInvitationBody, RegistrationSettingsBody } from "../v1/admin/invitations.schema";
-import { UserPatchSchema } from "../v1/admin/users.schema";
+import { CquBindingStatusSchema, UserPatchSchema } from "../v1/admin/users.schema";
 import {
   EntitlementDefaultBody,
   MergeEntitlementPresetBody,
@@ -213,7 +213,7 @@ function requestSchemaFor(operation: HttpOperation): Record<string, unknown> | u
       : { type: "object", additionalProperties: false, properties: { action: { type: "string", enum: ["ban", "unban"] }, role: { type: "string", enum: ["user", "admin", "superAdmin"] } } };
   }
   if (path.endsWith("/cqu-binding") && operation.method === "PATCH") {
-    return { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string", enum: ["active", "revoked"] } } };
+    return schema(CquBindingStatusSchema);
   }
   if (path === "/admin/registration-invitations" && operation.method === "POST") {
     return schema(CreateInvitationBody);

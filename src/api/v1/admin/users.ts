@@ -1,10 +1,15 @@
 import { Hono } from "hono";
+import { z } from "@hono/zod-openapi";
 import { APIError } from "better-auth/api";
 import { createAuth } from "../../../auth";
 import type { HonoEnv } from "../../../types";
 import { problem } from "../../problem";
 import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../../validation";
-import { parsePositiveInteger, UserPatchSchema } from "./users.schema";
+import {
+  CquBindingStatusSchema,
+  parsePositiveInteger,
+  UserPatchSchema,
+} from "./users.schema";
 
 function apiError(c: Parameters<typeof problem>[0], error: unknown) {
   if (error instanceof APIError) {
@@ -83,17 +88,20 @@ export function createAdminUsersApi() {
 
   api.patch("/:id/cqu-binding", async (c) => {
     const userId = c.req.param("id");
-    const body = await c.req
-      .json<{ status?: string }>()
-      .catch(() => ({}) as { status?: string });
-    const { status } = body;
-    if (status !== "revoked" && status !== "active") {
-      return problem(
-        c,
-        "INVALID_STATUS",
-        'status 必须是 "revoked" 或 "active"',
-        400
-      );
+    let status: "active" | "revoked";
+    try {
+      ({ status } = await parseJsonBody(c.req.raw, CquBindingStatusSchema));
+    } catch (error) {
+      if (!(error instanceof JsonBodyError)) throw error;
+      // This operation also publishes INVALID_STATUS for a status field that is
+      // missing or holds an unknown value. Every other malformed body keeps the
+      // shared INVALID_BODY and 415 responses.
+      const invalidStatus = error.cause instanceof z.ZodError &&
+        error.cause.issues.some((issue) => issue.path[0] === "status");
+      if (invalidStatus) {
+        return problem(c, "INVALID_STATUS", 'status 必须是 "revoked" 或 "active"', 400);
+      }
+      return jsonBodyProblem(c, error);
     }
 
     try {
