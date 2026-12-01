@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Hono } from "hono";
-import { problem } from "./problem";
+import { authProblemBody, problem } from "./problem";
 
 describe("Problem Details responses", () => {
   it("returns RFC 9457 fields with the HTTP status mirrored in the body", async () => {
@@ -49,5 +49,20 @@ describe("Problem Details responses", () => {
     const response = await app.request("/failure");
     expect(response.status).toBe(500);
     expect(await response.text()).not.toContain("local-secret");
+  });
+});
+
+describe("business and Better Auth compatible problem bodies", () => {
+  it.each([
+    [422, "Error", "Unprocessable Entity"],
+    [426, "Upgrade Required", "Error"],
+    [503, "Service Unavailable", "Service Unavailable"],
+    [502, "Error", "Error"],
+  ] as const)("preserves the published titles and fields for %i", async (status, businessTitle, authTitle) => {
+    const app = new Hono();
+    app.get("/", c => problem(c, "FAILED", "失败", status));
+    const base = { type: "about:blank", code: "FAILED", status, detail: "失败" };
+    expect(await (await app.request("/")).json()).toEqual({ ...base, title: businessTitle });
+    expect(authProblemBody(status, "FAILED", "失败")).toEqual({ ...base, title: authTitle, message: "失败" });
   });
 });

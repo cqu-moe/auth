@@ -1,6 +1,7 @@
 import type { HttpOperation } from "../operations";
 import { buildAuthPolicy, securityForPolicy } from "../auth-policy";
 import {
+  collectErrorCodes,
   SECURITY_MODEL_SCHEMAS,
   securityModelErrorResponses,
   securityModelExtensions,
@@ -387,7 +388,7 @@ function addContractTurnstileErrors(
     const contentType = contract.native ? "application/json" : "application/problem+json";
     const json = existing?.content?.[contentType] as { schema?: unknown } | undefined;
     if (!contract.native) {
-      const codes = collectContractErrorCodes(json?.schema);
+      const codes = collectErrorCodes(json?.schema);
       responses[status] = {
         ...(existing ?? { description: "Turnstile verification failed or unavailable" }),
         content: { ...existing?.content, [contentType]: { schema: securityModelProblemSchema([
@@ -406,15 +407,6 @@ function addContractTurnstileErrors(
       content: { ...existing?.content, [contentType]: { schema: { anyOf: branches } } },
     };
   }
-}
-
-function collectContractErrorCodes(schema: unknown): string[] {
-  if (!schema || typeof schema !== "object") return [];
-  const branch = schema as { anyOf?: unknown[]; allOf?: unknown[]; properties?: { code?: { const?: string; enum?: string[] } } };
-  if (branch.anyOf) return branch.anyOf.flatMap(collectContractErrorCodes);
-  if (branch.allOf) return branch.allOf.flatMap(collectContractErrorCodes);
-  const code = branch.properties?.code;
-  return code?.enum ?? (code?.const ? [code.const] : []);
 }
 
 export function buildOpenApiDocument(operations: readonly HttpOperation[]) {

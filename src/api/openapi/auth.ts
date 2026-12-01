@@ -5,20 +5,12 @@ import type { Env } from "../../types";
 import { policyForOperation, securityForPolicy } from "../auth-policy";
 import { TURNSTILE_ACTIONS, TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import {
+  collectErrorCodes,
   SECURITY_MODEL_SCHEMAS,
   securityModelExtensions,
   securityModelProblemSchema,
   securityModelOperation,
 } from "./security-model";
-
-function collectErrorCodes(schema: unknown): string[] {
-  if (!schema || typeof schema !== "object") return [];
-  const branch = schema as { anyOf?: unknown[]; allOf?: unknown[]; properties?: { code?: { const?: string; enum?: string[] } } };
-  if (branch.anyOf) return branch.anyOf.flatMap(collectErrorCodes);
-  if (branch.allOf) return branch.allOf.flatMap(collectErrorCodes);
-  const code = branch.properties?.code;
-  return code?.enum ?? (code?.const ? [code.const] : []);
-}
 
 export async function getBetterAuthOpenApi(env: Env, request: Request) {
   const configured = createAuth(env, request);
@@ -243,11 +235,12 @@ export function mergeBetterAuthOpenApi(
           for (const [status, generated] of Object.entries(operation.responses ?? {}) as Array<[string, any]>) {
             if (baseOperation.responses?.[status] || Number(status) < 400) continue;
             const schema = generated?.content?.["application/json"]?.schema;
+            const codes = collectErrorCodes(schema);
             merged.responses[status] = {
               ...generated,
               description: "Request or policy error",
               content: { "application/problem+json": { schema: securityModelProblemSchema(
-                collectErrorCodes(schema).length ? collectErrorCodes(schema) : ["INTERNAL_ERROR"]
+                codes.length ? codes : ["INTERNAL_ERROR"]
               ) } },
             };
           }
