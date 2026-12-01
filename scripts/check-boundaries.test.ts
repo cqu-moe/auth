@@ -123,9 +123,12 @@ describe("production imports", () => {
       "src/a.test.ts": 'import { a } from "./a"; export const a = a;\n',
       "src/nested/__tests__/deep.ts": "export const deep = 1;\n",
       "src/ok.ts": "export const ok = 1;\n",
+      "frontend/src/page.ts": 'import { renderUi } from "./ui.testbots"; renderUi();\n',
+      "frontend/src/ui.testbots.ts": "export function renderUi() {}\n",
     }));
-    expect(Object.keys(result.imports).filter(file => /(?:\.spec\.|\.test\.|test-utils|__tests__)/.test(file))).toEqual([]);
+    expect(Object.keys(result.imports).filter(file => /(?:\.spec\.|\.test\.|\.testbots\.|test-utils|__tests__)/.test(file))).toEqual([]);
     expect(matching(result.errors, "production import reaches a test-only file").sort()).toEqual([
+      "frontend/src/page.ts: production import reaches a test-only file: ./ui.testbots",
       "src/a.ts: production import reaches a test-only file: ./a.spec",
       "src/flow.ts: production import reaches a test-only file: ./test-utils/tool",
       "src/free.ts: production import reaches a test-only file: ./a.test",
