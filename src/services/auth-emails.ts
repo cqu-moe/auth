@@ -1,4 +1,4 @@
-import { Resend } from "resend";
+import { createResendClient } from "../lib/resend";
 import type { Env } from "../types";
 
 export interface AuthEmailRender {
@@ -14,7 +14,7 @@ export async function sendAuthEmail(
   idempotencyKey?: string,
 ): Promise<void> {
   const from = env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>";
-  const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send(
+  const { error } = await createResendClient(env.AUTH_RESEND_API_KEY).emails.send(
     { ...message, from },
     idempotencyKey ? { idempotencyKey } : undefined,
   );

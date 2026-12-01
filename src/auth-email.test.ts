@@ -2,9 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuth } from "./auth";
 import { createHistoricalAccount, createTestAuth, TEST_AUTH_ORIGIN } from "./test-utils/auth";
 import { maintainSecurityEvents } from "./services/security-events";
+import { processScheduleNotificationBatch } from "./queue/schedule-notifications";
 
 describe("Auth email sender configuration", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
 
   it.each([
     { name: "unset default", configured: undefined, expected: "CQU Auth <noreply@auth.cqu.moe>" },
@@ -141,19 +145,14 @@ describe("Auth email sender configuration", () => {
     }
   });
 
-  it("builds auth without a Resend key and only resolves the client when sending", async () => {
-    const previousResendKey = process.env.RESEND_API_KEY;
-    delete process.env.RESEND_API_KEY;
-    vi.stubGlobal("fetch", vi.fn(async () => {
-      throw new Error("Unexpected outbound request during Auth email test");
-    }));
+  it("builds auth without its mail key and rejects delivery even with a legacy ambient key", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_legacy_fixture");
+    const send = vi.fn(async () => Response.json({ id: "unexpected-delivery" }));
+    vi.stubGlobal("fetch", send);
 
     const fixture = createTestAuth();
     const env = { ...fixture.env, AUTH_RESEND_API_KEY: "" };
     try {
-      // Constructing Better Auth must not touch Resend, or unrelated routes would fail.
-      expect(() => createAuth(env, new Request(TEST_AUTH_ORIGIN))).not.toThrow();
-
       const auth = createAuth(env, new Request(TEST_AUTH_ORIGIN));
       fixture.database.prepare("INSERT OR REPLACE INTO entitlement_config(key,value) VALUES ('invitation_required','0')").run();
       const signup = await auth.handler(new Request(`${TEST_AUTH_ORIGIN}/api/v1/auth/registration/requests`, {
@@ -163,9 +162,25 @@ describe("Auth email sender configuration", () => {
       }));
       expect(signup.status).toBe(503);
       expect(await signup.json()).toMatchObject({ code: "EMAIL_DELIVERY_FAILED" });
+      expect(send).not.toHaveBeenCalled();
     } finally {
-      if (previousResendKey === undefined) delete process.env.RESEND_API_KEY;
-      else process.env.RESEND_API_KEY = previousResendKey;
+      fixture.close();
+    }
+  });
+
+  it("rejects a notification batch without its dedicated Schedule key", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_legacy_fixture");
+    const fixture = createTestAuth();
+    const batch: MessageBatch = {
+      queue: "schedule-notifications", messages: [],
+      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+      ackAll: vi.fn(), retryAll: vi.fn(),
+    };
+    try {
+      await expect(processScheduleNotificationBatch(batch, {
+        ...fixture.env, SCHEDULE_RESEND_API_KEY: "",
+      })).rejects.toThrow();
+    } finally {
       fixture.close();
     }
   });
