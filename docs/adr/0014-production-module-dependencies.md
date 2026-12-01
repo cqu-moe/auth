@@ -13,8 +13,8 @@ Worker 与 SPA 经公开协议交互，跨运行时的纯定义放在 `shared/`�
 
 ## 门禁覆盖范围
 
-检查器按两个 tsconfig 解析 Worker、SPA 和 shared 的 TypeScript 源文件。静态导入与再导出、类型位置的导入、CommonJS require 和动态 import 都计入依赖图，支持无插值模板和带属性的动态导入。计算模块路径会使检查失败。两端的生产文件都不能依赖测试代码，Worker 与 SPA 的实现也不能互相导入。
+检查器按两个 tsconfig 解析 Worker、SPA 和 shared 的 TypeScript 源文件，收录 `.ts`、`.tsx`、`.mts`、`.cts` 与 `.d.ts` 声明。静态导入与再导出、类型位置的导入、CommonJS require 和动态 import 都计入依赖图，支持无插值模板和带属性的动态导入。计算模块路径会使检查失败。两端的生产文件都不能依赖测试代码，Worker 与 SPA 的实现也不能互相导入。
 
 Worker 与 SPA 有独立的包清单和锁文件。当前 shared 代码仅依赖同目录树中的本地定义。未来若两个运行时都需要某个第三方包，应先核对两边的解析结果、版本与运行时能力，再更新这条约束。
 
-图中记录本地源码的 import 边。三斜线类型库声明提供编译环境，例如 Vite 客户端类型。将来若生产代码采用 glob 或其他构建期加载机制，需要同步扩展解析规则。
+图中记录三个源码目录内的直接模块依赖。三斜线 `path` 引用按当前文件所在目录解析。Vite 客户端等环境类型由 `types` 指令引入。Vite 在构建期展开的 `import.meta.glob(...)` 与 `import.meta.globEager(...)` 直接调用会使检查失败。读取 `import.meta.env` 或解析资源 URL 本身不会加载模块。

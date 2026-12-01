@@ -142,4 +142,42 @@ describe("production imports", () => {
     expect(result.errors).toEqual([]);
     expect(result.imports["src/a.ts"]).toEqual([]);
   });
+
+  it("includes .mts and .cts modules in the graph", () => {
+    const result = checkBoundaries(fixture({
+      "src/a.mts": 'import { b } from "./b.cts"; export const a = b;\n',
+      "src/b.cts": 'import { c } from "./c"; export const b = c;\n',
+      "src/c.ts": 'import { a } from "./a.mts"; export const c = a;\n',
+      "src/a.test.mts": 'import { a } from "./a.mts"; export const t = a;\n',
+    }));
+    expect(result.imports["src/a.mts"]).toEqual(["src/b.cts"]);
+    expect(result.imports["src/b.cts"]).toEqual(["src/c.ts"]);
+    expect(result.imports["src/a.test.mts"]).toBeUndefined();
+    expect(result.errors).toContain("import cycle: src/a.mts -> src/b.cts -> src/c.ts -> src/a.mts");
+  });
+
+  it("records local triple-slash path references but not environment type packages", () => {
+    const result = checkBoundaries(fixture({
+      "frontend/src/vite-env.d.ts": '/// <reference types="vite/client" />\nexport const v = 1;\n',
+      "frontend/src/global.d.ts": '/// <reference path="types.ts" />\nexport const g = 1;\n',
+      "frontend/src/types.ts": 'import { g } from "./global"; export interface T { g: typeof g }\n',
+    }));
+    expect(result.imports["frontend/src/vite-env.d.ts"]).toEqual([]);
+    expect(result.imports["frontend/src/global.d.ts"]).toEqual(["frontend/src/types.ts"]);
+    expect(result.errors).toContain("import cycle: frontend/src/global.d.ts -> frontend/src/types.ts -> frontend/src/global.d.ts");
+  });
+
+  it("rejects Vite import.meta.glob as an unresolved dependency but keeps import.meta.env", () => {
+    const result = checkBoundaries(fixture({
+      "frontend/src/a.ts": 'const mods = import.meta.glob("./b.ts"); export const a = mods;\n',
+      "frontend/src/b.ts": "export const b = 1;\n",
+      "frontend/src/c.ts": 'const mods = import.meta.globEager("./b.ts"); export const c = mods;\n',
+      "frontend/src/d.ts": 'export const url = import.meta.env.VITE_X;\n',
+    }));
+    expect(matching(result.errors, "import.meta.glob")).toEqual([
+      "frontend/src/a.ts: import.meta.glob is not checked; use static imports",
+      "frontend/src/c.ts: import.meta.globEager is not checked; use static imports",
+    ]);
+    expect(result.errors.filter(error => error.includes("import.meta.env"))).toEqual([]);
+  });
 });

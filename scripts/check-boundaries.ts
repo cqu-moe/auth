@@ -17,15 +17,9 @@ function compilerOptions(configPath: string) {
   return ts.parseJsonConfigFileContent(config, ts.sys, dirname(configPath)).options;
 }
 
-// Only string literals and template literals without substitutions name a
-// resolvable module. `undefined` means the path is computed; the caller reports
-// it instead of silently dropping a node from the graph.
-function staticModuleSpecifier(node: ts.Expression) {
-  return ts.isStringLiteralLike(node) ? node.text : undefined;
-}
-
-function moduleReferences(source: ts.SourceFile) {
+function moduleReferences(source: ts.SourceFile, from: string) {
   const references: (string | undefined)[] = [];
+  const errors: string[] = [];
   const visit = (node: ts.Node) => {
     let expression: ts.Expression | undefined;
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
@@ -37,16 +31,33 @@ function moduleReferences(source: ts.SourceFile) {
       // Either way the first argument is the module path.
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword) expression = node.arguments[0];
       else if (ts.isIdentifier(node.expression) && node.expression.text === "require" && node.arguments.length === 1) expression = node.arguments[0];
+      else if (ts.isPropertyAccessExpression(node.expression) && ts.isMetaProperty(node.expression.expression)) {
+        // Vite resolves `import.meta.glob` at build time. The checker cannot
+        // follow its patterns, so treat it as an unresolved dependency and fail.
+        const meta = node.expression.expression;
+        if (meta.keywordToken === ts.SyntaxKind.ImportKeyword && ["glob", "globEager"].includes(node.expression.name.text)) {
+          errors.push(`${from}: import.meta.${node.expression.name.text} is not checked; use static imports`);
+        }
+      }
     } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
       expression = node.argument.literal;
     }
     if (expression) {
-      references.push(staticModuleSpecifier(expression));
+      // Only string literals and template literals without substitutions name
+      // a resolvable module. `undefined` means the path is computed; the caller
+      // reports it instead of silently dropping a node from the graph.
+      references.push(ts.isStringLiteralLike(expression) ? expression.text : undefined);
     }
     ts.forEachChild(node, visit);
   };
+  // `/// <reference path="…" />` names a local source file that participates in
+  // the program even without a leading "./". `types` names an environment package.
+  for (const directive of source.referencedFiles) {
+    const directory = dirname(source.fileName);
+    references.push("./" + relative(directory, resolve(directory, directive.fileName)));
+  }
   visit(source);
-  return references;
+  return { references, errors };
 }
 
 function importCycles(graph: ImportGraph): string[] {
@@ -81,7 +92,7 @@ export function checkBoundaries(root: string) {
   const backend = compilerOptions(resolve(root, "tsconfig.json"));
   const frontend = compilerOptions(resolve(root, "frontend/tsconfig.app.json"));
   const files = ["src", "shared", "frontend/src"].flatMap(dir =>
-    ts.sys.readDirectory(resolve(root, dir), [".ts", ".tsx"], []).map(name).filter(file => !isTestFile(file)),
+    ts.sys.readDirectory(resolve(root, dir), [".ts", ".tsx", ".mts", ".cts"], []).map(name).filter(file => !isTestFile(file)),
   ).sort();
   const sources = new Set(files);
   const imports: ImportGraph = {};
@@ -92,7 +103,9 @@ export function checkBoundaries(root: string) {
     const targets = new Set<string>();
     const absolute = resolve(root, file);
     const source = ts.createSourceFile(absolute, readFileSync(absolute, "utf8"), ts.ScriptTarget.Latest, true);
-    for (const specifier of moduleReferences(source)) {
+    const { references, errors: sourceErrors } = moduleReferences(source, from);
+    errors.push(...sourceErrors);
+    for (const specifier of references) {
       if (specifier === undefined) {
         errors.push(`${from}: module path is not a static string`);
         continue;
