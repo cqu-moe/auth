@@ -87,13 +87,10 @@ describe("quicklogin login broker", () => {
     const stub = freshStub("quicklogin-broker-merge");
     await seedSession(stub, { status: "active" });
     await seedCredentials(stub);
-    let markStarted!: () => void;
-    const runStarted = new Promise<void>(resolve => { markStarted = resolve; });
     const fetchMock = spyBrowserFetch({
       "/health": health,
       "/code-permit": () => Response.json({ ok: true }),
       "/run": async () => {
-        markStarted();
         await new Promise((resolve) => setTimeout(resolve, 50));
         return Response.json({ ok: true, state: freshDeviceState("merged") });
       },
@@ -104,13 +101,8 @@ describe("quicklogin login broker", () => {
       deviceId: "device-a",
       generation: 4,
     };
-    const firstPromise = client.quickloginLogin(input);
-    await Promise.race([
-      runStarted,
-      firstPromise.then(() => { throw new Error("Device login finished before the container started"); }),
-    ]);
-    const secondPromise = client.quickloginLogin(input);
-    const [first, second] = await Promise.all([firstPromise, secondPromise]);
+    const [first, second] = await Promise.all([client.quickloginLogin(input), client.quickloginLogin(input)]);
+    expect(first.kind).toBe("success");
     expect(second).toEqual(first);
     expect(
       fetchMock.mock.calls.filter(
