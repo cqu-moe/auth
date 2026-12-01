@@ -817,15 +817,10 @@ export const SECURITY_MODEL_SCHEMAS: Record<string, Schema> = {
   },
   AuthPasskeyAuthenticationOptions: {
     type: "object",
-    required: ["challenge", "rp", "user", "pubKeyCredParams", "timeout", "allowCredentials", "userVerification"],
+    required: ["challenge", "rpId", "timeout", "userVerification"],
     properties: {
       challenge: nonEmptyString,
-      rp: object({ name: { type: "string" }, id: nonEmptyString }),
-      user: object({ id: nonEmptyString, name: { type: "string" }, displayName: { type: "string" } }),
-      pubKeyCredParams: {
-        type: "array",
-        items: object({ type: { type: "string" }, alg: { type: "integer" } }),
-      },
+      rpId: nonEmptyString,
       timeout: { type: "integer" },
       allowCredentials: {
         type: "array",
@@ -836,15 +831,6 @@ export const SECURITY_MODEL_SCHEMAS: Record<string, Schema> = {
         }, ["id", "type"]),
       },
       userVerification: { type: "string", enum: ["required", "preferred", "discouraged"] },
-      authenticatorSelection: {
-        type: "object",
-        properties: {
-          authenticatorAttachment: { type: "string", enum: ["platform", "cross-platform"] },
-          requireResidentKey: { type: "boolean" },
-          residentKey: { type: "string", enum: ["required", "preferred", "discouraged"] },
-          userVerification: { type: "string", enum: ["required", "preferred", "discouraged"] },
-        },
-      },
       extensions: { type: "object", additionalProperties: true },
     },
   },

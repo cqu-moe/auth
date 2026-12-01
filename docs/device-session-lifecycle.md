@@ -89,12 +89,14 @@ The settings security section exposes single-device and all-device revocation.
 
 Device grant revocation runs in Better Auth's native database `before` hooks,
 after the endpoint validates credentials/permissions and before the relevant
-password, ban or session write. Link-based password reset revokes before consuming
-its reset token. Bulk revocation also handles users with no other session rows.
+password, ban or session write. For email password reset, the Account DO first records the link deadline without revoking any grant.
+The D1 transaction that consumes the link also records the reset revision. The DO applies each committed
+revision once before serving device requests, on an immediate notification, or at its durable alarm.
+A failed reset leaves device grants usable. Bulk revocation also handles users with no other session rows.
 One endpoint context shares one revocation result, including concurrent session
 deletes; a fresh request always performs a fresh revocation.
 
-D1 and Account DO do not share a transaction. If DO revocation fails, the security
+For operations that revoke device grants before writing D1, if DO revocation fails, the security
 write does not proceed. If revocation committed but its response was lost, or a
 later D1 write fails, the old devices stay revoked and the security operation can
 be retried; we never restore a revoked grant. Administrator recovery retains its

@@ -317,6 +317,15 @@ describe("verified email registration", () => {
     expect(database.prepare("SELECT count(*) AS n FROM account_security_event WHERE targetId=? AND type='passkey_added'").get(user.id))
       .toEqual({ n: 1 });
 
+    const cookies = cookieFromHeaders(response.headers);
+    const marker = cookies.split("; ").find(pair => pair.includes("browser_notice="));
+    expect(marker).toBeTruthy();
+    const countNotices = () => database.prepare(
+      "SELECT COUNT(*) AS n FROM account_security_event WHERE targetId=? AND type='new_browser'"
+    ).get(user.id);
+    expect(countNotices()).toEqual({ n: 1 });
+    expect((await post(auth, "/sign-out", {}, cookies)).status).toBe(200);
+
     // The same challenge cannot be replayed.
     const replay = await verify(secondOptions);
     expect(replay.status).toBe(400);
@@ -328,7 +337,8 @@ describe("verified email registration", () => {
     const { challenge } = (await options.json()) as { challenge: string };
     const signedIn = await post(auth, "/passkey/verify-authentication", {
       response: authenticator.assertion(challenge),
-    }, cookieFromHeaders(options.headers));
+    }, [marker, cookieFromHeaders(options.headers)].join("; "));
+    expect(countNotices()).toEqual({ n: 1 });
     expect(signedIn.status, await signedIn.clone().text()).toBe(200);
     expect(cookieFromHeaders(signedIn.headers)).toContain("session_token");
   });

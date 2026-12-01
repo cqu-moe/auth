@@ -1,3 +1,5 @@
+import publishedApi from "../../../docs/api/openapi.json";
+import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../app";
 import { listHttpOperations } from "../operations";
@@ -44,6 +46,18 @@ function findWriteOnly(pointer: any, path: string[] = []): string[] {
 }
 
 describe("central account security contract", () => {
+  it.each([false, true])("published authentication options match the WebAuthn response (scoped=%s)", async scoped => {
+    const options = await generateAuthenticationOptions({
+      rpID: "example.test", userVerification: "required",
+      ...(scoped ? { allowCredentials: [{ id: "fixture" }] } : {}),
+    });
+    const response = JSON.parse(JSON.stringify(options));
+    const schema = publishedApi.components.schemas.AuthPasskeyAuthenticationOptions;
+    for (const key of schema.required) expect(response).toHaveProperty(key);
+    for (const key of Object.keys(response)) expect(schema.properties).toHaveProperty(key);
+    expect(schema.required).not.toContain("allowCredentials");
+  });
+
   it("covers every specification endpoint and only documented operations", () => {
     const document = builtDocument();
     const runtime = listHttpOperations(createApp())

@@ -14,6 +14,7 @@ import { checkNewPassword } from "./password-policy";
 import { parsePresetItems, isInvitationRequired, isManualOnlyEntitlementItem } from "./entitlements";
 import { assertGenericEntitlementWriteAllowed } from "./quicklogin/quota-admin";
 import { newRecoveryCodes } from "./recovery-codes";
+import { recordNewBrowserLogin } from "./browser-notices";
 import { securityEvent } from "./security-events";
 import { normalizeInvitationCode } from "./registration-invitations";
 
@@ -366,6 +367,10 @@ async function commitRegistration(
   if (!user || !session) throw stateChanged();
   ctx.setHeader("Cache-Control", "no-store");
   await setSessionCookie(ctx, { user, session: session.session });
+  await recordNewBrowserLogin(env, ctx, {
+    userId, sessionId, email: flow.email, ip: headers?.get("cf-connecting-ip"),
+    userAgent: headers?.get("user-agent"),
+  });
   await event.notify();
   return { user: registrationUser(user), backupCodes: recovery?.codes };
 }

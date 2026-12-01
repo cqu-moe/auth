@@ -443,7 +443,7 @@ describe("password reset link lifecycle", () => {
       expect(requested.status).toBe(200);
       const token = tokenFrom(resetUrlFrom(external.mails[0]));
       const opener = await openAndAuthorize(token, "192.0.2.29");
-      const failure = vi.spyOn(QuickloginAccountClient.prototype, "revokeAllGrants").mockRejectedValueOnce(new QuickloginAccountClientError("TEMPORARY_UNAVAILABLE"));
+      const failure = vi.spyOn(QuickloginAccountClient.prototype, "watchPasswordReset").mockRejectedValueOnce(new QuickloginAccountClientError("TEMPORARY_UNAVAILABLE"));
       const blocked = await submitReset(opener, token, NEW_PASSWORD);
       expect(blocked.status).toBe(500);
       failure.mockRestore();

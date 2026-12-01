@@ -237,6 +237,34 @@ it("never wipes every marker when a single revoked device has no marker mapping"
   expect((await env.DATABASE.prepare("SELECT count(*) AS n FROM session WHERE userId=?").bind(account.userId).first<number>("n"))).toBe(1);
 });
 
+it("lists and revokes devices beyond the native adapter page, preserving the caller", async () => {
+  const { email, userId } = await createAccount();
+  const caller = await signInBrowser(email);
+  await openSudo(caller);
+  await env.DATABASE.prepare(
+    `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<110)
+     INSERT INTO session(id,userId,token,expiresAt,createdAt,updatedAt)
+     SELECT 'device-'||i,?, 'fixture-token-'||i, '2099-01-01', '2025-01-01', '2025-01-01' FROM n`
+  ).bind(userId).run();
+  const list = () => handler(new Request(ORIGIN + "/api/v1/auth/list-sessions", { headers: { cookie: caller.cookie } }));
+  const devices = await (await list()).json() as { id: string; current: boolean }[];
+  expect(devices).toHaveLength(111);
+  const current = devices.find(device => device.current)!;
+  await env.DATABASE.batch([
+    env.DATABASE.prepare("INSERT INTO oauthClient(id,clientId,redirectUris) VALUES('page-test','page-test','[]')"),
+    env.DATABASE.prepare(`INSERT INTO oauthRefreshToken(id,token,clientId,sessionId,userId,scopes)
+      SELECT 'refresh-'||id,'fixture-'||id,'page-test',id,userId,'openid' FROM session WHERE userId=?`).bind(userId),
+  ]);
+  expect((await post("/revoke-session", caller.cookie, { sessionId: "device-110" })).status).toBe(200);
+  expect(await env.DATABASE.prepare("SELECT id FROM session WHERE id='device-110'").first()).toBeNull();
+  expect((await post("/revoke-other-sessions", caller.cookie, {})).status).toBe(200);
+  expect(await (await list()).json()).toEqual([current]);
+  const live = await env.DATABASE.prepare(
+    "SELECT sessionId FROM oauthRefreshToken WHERE userId=? AND revoked IS NULL"
+  ).bind(userId).all();
+  expect(live.results).toEqual([{ sessionId: current.id }]);
+});
+
 it("remote revocation removes that device and its OAuth renewal without touching the caller", async () => {
   const fixture = await createOAuthFixture(env);
   const userId = fixture.websiteSession.userId;

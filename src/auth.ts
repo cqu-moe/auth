@@ -251,7 +251,7 @@ export function createAuth(env: Env, request: Request) {
             if (["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) && ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
               await recordAuthenticationProof(ctx.context, ctx.context.newSession, "strong", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
             }
-            if (["/sign-in/email", "/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication", "/sign-up/email"].includes(ctx.path) &&
+            if (["/sign-in/email", "/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) &&
                 ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
               const login = ctx.context.newSession;
               await recordNewBrowserLogin(env, ctx, { userId: login.user.id, email: login.user.email, sessionId: login.session.id,
@@ -432,8 +432,8 @@ export function createAuth(env: Env, request: Request) {
           passkeyLogin(),
           passkeyStepUp(env.BETTER_AUTH_URL),
           securityActivity(env),
-          deviceManagement(env),
-          passwordReset(env, request, revokeDeviceGrants),
+          deviceManagement(env, request, revokeDeviceGrants),
+          passwordReset(env, request),
           authenticationStrength(env, (headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
           nativeAdmin,
           jwt({

@@ -3102,21 +3102,9 @@ export interface components {
         };
         AuthPasskeyAuthenticationOptions: {
             challenge: string;
-            rp: {
-                name: string;
-                id: string;
-            };
-            user: {
-                id: string;
-                name: string;
-                displayName: string;
-            };
-            pubKeyCredParams: {
-                type: string;
-                alg: number;
-            }[];
+            rpId: string;
             timeout: number;
-            allowCredentials: {
+            allowCredentials?: {
                 id: string;
                 /** @constant */
                 type: "public-key";
@@ -3124,15 +3112,6 @@ export interface components {
             }[];
             /** @enum {string} */
             userVerification: "required" | "preferred" | "discouraged";
-            authenticatorSelection?: {
-                /** @enum {string} */
-                authenticatorAttachment?: "platform" | "cross-platform";
-                requireResidentKey?: boolean;
-                /** @enum {string} */
-                residentKey?: "required" | "preferred" | "discouraged";
-                /** @enum {string} */
-                userVerification?: "required" | "preferred" | "discouraged";
-            };
             extensions?: {
                 [key: string]: unknown;
             };

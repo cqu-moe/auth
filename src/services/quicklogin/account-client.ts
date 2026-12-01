@@ -14,6 +14,7 @@ import type {
 
 type AccountOperation =
   | "v3_registration" | "v3_resume_ticket" | "v3_projection"
+  | "watch_password_reset" | "sync_password_reset"
   | "create_pending_grant"
   | "activate_grant"
   | "register_device"
@@ -137,6 +138,14 @@ export class QuickloginAccountClient {
     deviceId: string
   ): Promise<DeviceAuthority> {
     return this.call(userId, "get_device_authority", { deviceId });
+  }
+
+  async watchPasswordReset(userId: string, expiresAt: number): Promise<void> {
+    await this.call(userId, "watch_password_reset", { expiresAt });
+  }
+
+  async syncPasswordReset(userId: string): Promise<void> {
+    await this.call(userId, "sync_password_reset", {});
   }
 
   async revokeAllGrants(userId: string): Promise<void> {

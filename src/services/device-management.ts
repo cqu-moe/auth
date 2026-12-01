@@ -1,27 +1,24 @@
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { z } from "zod";
 import { deleteSessionCookie } from "better-auth/cookies";
 import type { BetterAuthPlugin } from "better-auth";
 import { browserName, browserNoticeRevocationStatement } from "./browser-notices";
 import type { Env } from "../types";
-import { z } from "zod";
+import { authDatabase } from "./auth-reset-revision";
+import type { RevokeGrants } from "./credential-change";
 
 export const adminDeviceReferencePrefix = "device:";
 
-/**
- * The browser marker column was added after Better Auth's schema was fixed, so
- * its adapter never selects it. Read the marker each session was issued with
- * straight from D1 instead of relying on the native session shape.
- */
-async function sessionMarkers(env: Env, userId: string) {
-  const rows = await env.DATABASE.prepare(
-    "SELECT id, browserNoticeMarker FROM session WHERE userId=? AND browserNoticeMarker IS NOT NULL",
-  )
-    .bind(userId)
-    .all<{ id: string; browserNoticeMarker: string }>();
-  return new Map(rows.results.map((row) => [row.id, row.browserNoticeMarker]));
-}
+type DeviceSession = {
+  id: string;
+  createdAt: string;
+  updatedAt: string;
+  userAgent: string | null;
+  ipAddress: string | null;
+};
 
-export function deviceManagement(env: Env): BetterAuthPlugin {
+export function deviceManagement(env: Env, request: Request, revoke: RevokeGrants): BetterAuthPlugin {
+  const db = env.DATABASE;
   return {
     id: "account-device-management",
     endpoints: {
@@ -31,20 +28,19 @@ export function deviceManagement(env: Env): BetterAuthPlugin {
         async (ctx) => {
           ctx.setHeader("Cache-Control", "no-store");
           const currentId = ctx.context.session.session.id;
-          const sessions = await ctx.context.internalAdapter.listSessions(ctx.context.session.user.id, { onlyActiveSessions: true });
-          return ctx.json(
-            sessions
-              .filter((session) => session.expiresAt > new Date())
-              .map((session) => ({
-                id: session.id,
-                current: session.id === currentId,
-                createdAt: session.createdAt.toISOString(),
-                updatedAt: session.updatedAt.toISOString(),
-                lastActiveAt: session.updatedAt.toISOString(),
-                browserName: browserName(session.userAgent),
-                ip: session.ipAddress,
-              })),
-          );
+          const { results } = await db.prepare(
+            `SELECT id,createdAt,updatedAt,userAgent,ipAddress FROM session
+             WHERE userId=? AND julianday(expiresAt)>julianday('now') ORDER BY updatedAt DESC,id`
+          ).bind(ctx.context.session.user.id).all<DeviceSession>();
+          return ctx.json(results.map(session => ({
+            id: session.id,
+            current: session.id === currentId,
+            createdAt: new Date(session.createdAt).toISOString(),
+            updatedAt: new Date(session.updatedAt).toISOString(),
+            lastActiveAt: new Date(session.updatedAt).toISOString(),
+            browserName: browserName(session.userAgent),
+            ip: session.ipAddress,
+          })));
         },
       ),
       revokeSession: createAuthEndpoint(
@@ -57,15 +53,14 @@ export function deviceManagement(env: Env): BetterAuthPlugin {
         async (ctx) => {
           ctx.setHeader("Cache-Control", "no-store");
           const current = ctx.context.session;
-          // The body carries a management reference, never a login token. Native
-          // lookup is by token, so resolve the id through the owner's session list.
-          const target = (await ctx.context.internalAdapter.listSessions(ctx.context.session.user.id, { onlyActiveSessions: true })).find(
-            (session) => session.id === ctx.body.sessionId,
-          );
+          const target = await db.prepare(
+            `SELECT id,token,browserNoticeMarker FROM session
+             WHERE userId=? AND id=? AND julianday(expiresAt)>julianday('now')`
+          ).bind(current.user.id, ctx.body.sessionId).first<{ id: string; token: string; browserNoticeMarker: string | null }>();
           if (!target)
             throw new APIError("NOT_FOUND", { code: "SESSION_NOT_FOUND", message: "设备不存在或已退出" });
           const isCurrent = target.id === current.session.id;
-          const marker = (await sessionMarkers(env, current.user.id)).get(target.id);
+          const marker = target.browserNoticeMarker;
           // A session without a marker mapping forgets nothing: deleting every
           // marker here would surprise the other browsers still signed in.
           if (marker)
@@ -95,26 +90,22 @@ export function deviceManagement(env: Env): BetterAuthPlugin {
         async (ctx) => {
           ctx.setHeader("Cache-Control", "no-store");
           const current = ctx.context.session;
-          const sessions = await ctx.context.internalAdapter.listSessions(ctx.context.session.user.id, { onlyActiveSessions: true });
-          const others = sessions.filter(
-            (session) => session.id !== current.session.id && session.expiresAt > new Date(),
-          );
-          if (!others.length) return ctx.json({ status: true });
-          // Forget only the browsers behind the sessions being ended. The current
-          // session keeps its marker so this browser is still recognised.
-          const markers = await sessionMarkers(env, current.user.id);
-          const statements = [
-            ...new Set(
-              others
-                .map((session) => markers.get(session.id))
-                .filter((marker): marker is string => !!marker && marker !== markers.get(current.session.id)),
-            ),
-          ].map((marker) => browserNoticeRevocationStatement(env, current.user.id, marker));
-          // Clear markers before ending sessions. The session-to-marker mapping is lost on deletion.
-          if (statements.length) await env.DATABASE.batch(statements);
-          for (const session of others) {
-            await ctx.context.internalAdapter.deleteSession(session.token);
-          }
+          const userId = current.user.id;
+          const keepId = current.session.id;
+          // Capture session ownership inside the same transaction, before the
+          // session foreign key on OAuth rows is cleared by ON DELETE SET NULL.
+          const targets = "SELECT id FROM session WHERE userId=? AND id<>?";
+          const guarded = authDatabase(db, request);
+          await revoke(userId, ctx.context);
+          await guarded.batch([
+            guarded.prepare(`DELETE FROM browser_notice_marker WHERE userId=?
+              AND markerHash IN (SELECT browserNoticeMarker FROM session WHERE userId=? AND id<>?)
+              AND markerHash IS NOT (SELECT browserNoticeMarker FROM session WHERE id=?)`)
+              .bind(userId, userId, keepId, keepId),
+            guarded.prepare(`UPDATE oauthRefreshToken SET revoked=? WHERE revoked IS NULL
+              AND sessionId IN (${targets})`).bind(new Date().toISOString(), userId, keepId),
+            guarded.prepare(`DELETE FROM session WHERE userId=? AND id<>?`).bind(userId, keepId),
+          ]);
           return ctx.json({ status: true });
         },
       ),

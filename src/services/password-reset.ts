@@ -1,3 +1,4 @@
+import { QuickloginAccountClient } from "./quicklogin/account-client";
 import { checkNewPassword } from "./password-policy";
 import { deletePendingOAuthCodes } from "./oauth-tokens";
 import { securityEvent } from "./security-events";
@@ -112,7 +113,7 @@ export async function issuePasswordReset(db: D1Database, ctx: GenericEndpointCon
   return 0;
 }
 
-export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (userId: string, context: object) => Promise<void>): BetterAuthPlugin {
+export function passwordReset(env: Env, request: Request): BetterAuthPlugin {
   const db = env.DATABASE;
   return {
     id: "password-reset",
@@ -245,7 +246,11 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
           db.prepare("DELETE FROM session WHERE userId = ?").bind(userId),
           db.prepare("UPDATE account SET password = ?, updatedAt = ? WHERE userId = ? AND providerId = 'credential'").bind(hashedPassword, now, userId),
         ];
-        await revokeDeviceGrants(userId, ctx.context);
+        const devices = env.QUICKLOGIN_CLIENT_ID ? new QuickloginAccountClient(env) : null;
+        if (devices) {
+          await devices.watchPasswordReset(userId, verification.expiresAt.getTime());
+          statements.push(db.prepare("UPDATE user SET quickloginPasswordResetRevision=authRevision WHERE id=?").bind(userId));
+        }
         try { await db.batch(statements); }
         catch (error) {
           if (isAccountRevisionConflict(error) || (error instanceof Error && error.message.includes("auth_model_revision.revision"))) {
@@ -253,6 +258,11 @@ export function passwordReset(env: Env, request: Request, revokeDeviceGrants: (u
           }
           throw error;
         }
+        // The DO also checks on every device operation and at the link deadline.
+        // A missed wake-up cannot undo the password or extend the old authorization.
+        if (devices) await devices.syncPasswordReset(userId).catch(() => {
+          console.warn("QuickLogin password reset notification deferred");
+        });
         await event.notify();
         const expired = resetCookie(ctx, 0);
         await ctx.setSignedCookie(expired.name, "", ctx.context.secret, expired.attributes);
