@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { createAuth } from "../../../auth";
 import { oauthClientCquScopes } from "../../../db/schema";
 import { requireRecentAdmin } from "../../../middleware/authentication";
+import { authDatabase } from "../../../services/auth-reset-revision";
 import type { HonoEnv } from "../../../types";
 import { problem } from "../../problem";
 import { JsonBodyError, jsonBodyProblem, parseJsonBody } from "../../validation";
@@ -169,23 +170,16 @@ export function createAdminOAuthClientsApi() {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
     const clientId = c.req.param("id");
-    const ctx = await createAuth(c.env, c.req.raw).$context;
-    // Provider tables reference oauthClient(clientId) without ON DELETE CASCADE,
-    // so remove dependent rows first or deleting a used client FK-errors / orphans
-    // rows. Access tokens reference refresh tokens, so they must go first.
-    for (const model of ["oauthAccessToken", "oauthRefreshToken", "oauthConsent"]) {
-      await ctx.adapter.deleteMany({
-        model,
-        where: [{ field: "clientId", value: clientId }],
-      });
-    }
-    await ctx.adapter.delete({
-      model: "oauthClient",
-      where: [{ field: "clientId", value: clientId }],
-    });
-    // oauth_client_cqu_scopes is keyed by public client_id and has no DB-level FK.
-    const db = drizzle(c.env.DATABASE);
-    await db.delete(oauthClientCquScopes).where(eq(oauthClientCquScopes.clientId, clientId));
+    const db = authDatabase(c.env.DATABASE, c.req.raw);
+    // Access tokens reference refresh tokens. School scopes have no FK and
+    // must commit with the provider rows under the same auth revision check.
+    await db.batch([
+      db.prepare("DELETE FROM oauthAccessToken WHERE clientId = ?").bind(clientId),
+      db.prepare("DELETE FROM oauthRefreshToken WHERE clientId = ?").bind(clientId),
+      db.prepare("DELETE FROM oauthConsent WHERE clientId = ?").bind(clientId),
+      db.prepare("DELETE FROM oauthClient WHERE clientId = ?").bind(clientId),
+      db.prepare("DELETE FROM oauth_client_cqu_scopes WHERE client_id = ?").bind(clientId),
+    ]);
     return c.body(null, 204);
   });
 

@@ -66,6 +66,44 @@ describe("admin OAuth API v1", () => {
     }
   });
 
+  it("rolls back the entire client deletion when the last cleanup fails, then permits retry", async () => {
+    const fixture = await createApiFixture();
+    const db = fixture.database;
+    const clientId = "admin-delete-rollback";
+    const clientPath = `/api/v1/admin/oauth-clients/${clientId}`;
+    const records = () => db.prepare(`SELECT
+      (SELECT count(*) FROM oauthClient WHERE clientId = ?1) AS client,
+      (SELECT count(*) FROM oauthAccessToken WHERE clientId = ?1) AS access,
+      (SELECT count(*) FROM oauthRefreshToken WHERE clientId = ?1) AS refresh,
+      (SELECT count(*) FROM oauthConsent WHERE clientId = ?1) AS consent,
+      (SELECT count(*) FROM oauth_client_cqu_scopes WHERE client_id = ?1) AS scopes`).bind(clientId).first();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      const session = await fixture.request("/api/v1/auth/get-session", { headers });
+      const { user } = await session.json<{ user: { id: string } }>();
+      await db.batch([
+        db.prepare("INSERT INTO oauthClient(id, clientId, redirectUris) VALUES (?1, ?1, '[]')").bind(clientId),
+        db.prepare("INSERT INTO oauthRefreshToken(id, token, clientId, userId, scopes) VALUES (?1, ?1, ?1, ?2, '[]')").bind(clientId, user.id),
+        db.prepare("INSERT INTO oauthAccessToken(id, token, clientId, refreshId, scopes) VALUES (?1, ?1, ?1, ?1, '[]')").bind(clientId),
+        db.prepare("INSERT INTO oauthConsent(id, clientId, userId, scopes) VALUES (?1, ?1, ?2, '[]')").bind(clientId, user.id),
+        db.prepare("INSERT INTO oauth_client_cqu_scopes(client_id, scope) VALUES (?, 'cqu:ticket:jwxt')").bind(clientId),
+      ]);
+      await db.prepare(`CREATE TRIGGER fail_test_client_scope_delete BEFORE DELETE ON oauth_client_cqu_scopes
+        WHEN OLD.client_id = 'admin-delete-rollback' BEGIN SELECT RAISE(ABORT, 'test cleanup failure'); END`).run();
+      const failed = await fixture.request(clientPath, { method: "DELETE", headers });
+      expect(failed.status).toBe(500);
+      expect(await records()).toEqual({ client: 1, access: 1, refresh: 1, consent: 1, scopes: 1 });
+
+      await db.prepare("DROP TRIGGER fail_test_client_scope_delete").run();
+      const retried = await fixture.request(clientPath, { method: "DELETE", headers });
+      expect(retried.status).toBe(204);
+      expect(await records()).toEqual({ client: 0, access: 0, refresh: 0, consent: 0, scopes: 0 });
+    } finally {
+      await db.prepare("DROP TRIGGER IF EXISTS fail_test_client_scope_delete").run();
+      await fixture.close();
+    }
+  });
+
   it("returns canonical client fields and atomically replaces scopes", async () => {
     const fixture = await createApiFixture();
     try {
