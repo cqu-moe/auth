@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { createAuth } from "../../../auth";
-import { requireAdmin, requireRecentAdmin } from "../../../middleware/authentication";
+import { requireRecentAdmin } from "../../../middleware/authentication";
 import {
   getPresetItems,
   isInvitationRequired,
@@ -19,7 +19,6 @@ import { CreateInvitationBody, RegistrationSettingsBody } from "./invitations.sc
 
 export function createAdminInvitationsApi() {
   const api = new Hono<HonoEnv>();
-  api.use("/*", requireAdmin);
 
   api.get("/registration-invitations", async (c) =>
     c.json({ data: await listRegistrationInvitations(c.env.DATABASE) })

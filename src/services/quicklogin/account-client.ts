@@ -1,4 +1,4 @@
-import type { RegistrationRequest, ClientMetadata, ReportedLocal } from "./protocol-v3";
+import type { RegistrationRequest, ClientMetadata, ReportedLocal } from "../../../shared/quicklogin-protocol-v3";
 import type { Env } from "../../types";
 import type {
   DeviceAuthority,

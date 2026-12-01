@@ -1,3 +1,4 @@
+import { isBanned } from "./account-status";
 import { defineRequestState } from "@better-auth/core/context";
 import type { BetterAuthPlugin, GenericEndpointContext } from "better-auth";
 import { APIError, createAuthEndpoint, createAuthMiddleware } from "better-auth/api";
@@ -66,10 +67,6 @@ function changed(): APIError {
 /** Accepts both the adapter's boolean and the raw D1 integer. */
 function emailIsVerified(user: { emailVerified: boolean | number | null }) {
   return user.emailVerified === true || user.emailVerified === 1;
-}
-
-function isBanned(user: { banned?: boolean | number | null; banExpires?: string | Date | null }) {
-  return !!user.banned && (!user.banExpires || new Date(user.banExpires).getTime() > Date.now());
 }
 
 /** Holds the verified first factor for the second step without issuing a session. */

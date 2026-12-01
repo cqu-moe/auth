@@ -63,6 +63,25 @@ describe("CQU quicklogin preference API v1", () => {
         body: JSON.stringify({ enabled: true }),
       });
       expect(denied.status).toBe(403);
+      expect(denied.headers.get("content-type")).toContain("application/problem+json");
+      expect(denied.headers.get("cache-control")).toBe("no-store");
+      expect(await denied.json()).toMatchObject({ code: "FORBIDDEN", detail: "未开放浏览器插件快捷登录功能" });
+
+      const { user } = await fixture.request("/api/v1/auth/get-session", { headers: sessionHeaders })
+        .then(response => response.json() as Promise<{ user: { id: string } }>);
+      await env.DATABASE.prepare(
+        "INSERT INTO user_entitlement (user_id, subsystem, capability, value) VALUES (?, 'cqu', 'quicklogin_access', '1')"
+      ).bind(user.id).run();
+      for (const enabled of [true, false]) {
+        const updated = await fixture.request("/api/v1/cqu/quicklogin", {
+          method: "PUT", headers: writeHeaders, body: JSON.stringify({ enabled }),
+        });
+        expect(updated.status).toBe(200);
+        expect(updated.headers.get("cache-control")).toBe("no-store");
+        expect(await updated.json()).toEqual({ data: { enabled } });
+        const read = await fixture.request("/api/v1/cqu/quicklogin", { headers: sessionHeaders });
+        expect(await read.json()).toEqual({ data: { eligible: true, enabled } });
+      }
 
       const bearer = await fixture.issueToken({
         scopes: ["cqu:ticket:any"],

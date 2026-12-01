@@ -11,6 +11,8 @@ Cloudflare Workers 上的统一认证服务：Hono、D1、Better Auth 与 React 
 
 ## 按任务读取
 
+- 跨模块改动或并行拆分前，读[架构与状态所有权](docs/architecture.md)；接续重构时读[治理进度](docs/architecture-progress.md)。
+
 - 修改 HTTP 路由、schema、鉴权或生成类型前，读 [API 契约](docs/api/README.md)。保留 `src/app.ts` 的 API 错误处理及 ASSETS fallback。
 - 修改 OAuth、角色、权益或数据库访问前，读 [认证与数据约定](docs/agents/auth-contracts.md)；子系统接入再读 [接入契约](docs/subsystem-integration-guide.md)。
 - 修改 CQU 登录、取票、keepalive、会话存储或撤销前，读 [CQU 会话约定](docs/agents/cqu-session.md)。

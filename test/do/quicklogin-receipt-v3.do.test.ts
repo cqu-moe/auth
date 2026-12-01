@@ -5,7 +5,7 @@ import {QuickloginAccountClient} from '../../src/services/quicklogin/account-cli
 import {QuickloginLoginBrokerClient} from '../../src/services/quicklogin/login-broker-client';
 import {validStorageState} from './helpers';
 import type {DeviceAuthority,StoredDeviceSession} from '../../src/services/quicklogin/contracts';
-import type {VersionTuple,Receipt} from '../../src/services/quicklogin/protocol-v3';
+import type {VersionTuple,Receipt} from '../../shared/quicklogin-protocol-v3';
 afterEach(()=>vi.restoreAllMocks());
 async function withStore(test:(store:DeviceV3Store,authority:DeviceAuthority,tuple:VersionTuple,storage:DurableObjectStorage)=>Promise<void>){
  const now=Date.now(),id=crypto.randomUUID();

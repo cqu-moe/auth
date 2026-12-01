@@ -1,6 +1,7 @@
 import type { HttpOperation } from "../operations";
 import { buildAuthPolicy, securityForPolicy } from "../auth-policy";
 import {
+  collectErrorCodes,
   SECURITY_MODEL_SCHEMAS,
   securityModelErrorResponses,
   securityModelExtensions,
@@ -12,7 +13,7 @@ import { CreateCquBindingBody, CquCredentialsBody } from "../v1/cqu-binding.sche
 import { QuickloginPreferenceBody } from "../v1/cqu-quicklogin.schema";
 import { TicketTargetSchema } from "../v1/cqu-service-tickets.schema";
 import { CreateInvitationBody, RegistrationSettingsBody } from "../v1/admin/invitations.schema";
-import { UserPatchSchema } from "../v1/admin/users.schema";
+import { CquBindingStatusSchema, UserPatchSchema } from "../v1/admin/users.schema";
 import {
   EntitlementDefaultBody,
   MergeEntitlementPresetBody,
@@ -212,7 +213,7 @@ function requestSchemaFor(operation: HttpOperation): Record<string, unknown> | u
       : { type: "object", additionalProperties: false, properties: { action: { type: "string", enum: ["ban", "unban"] }, role: { type: "string", enum: ["user", "admin", "superAdmin"] } } };
   }
   if (path.endsWith("/cqu-binding") && operation.method === "PATCH") {
-    return { type: "object", additionalProperties: false, required: ["status"], properties: { status: { type: "string", enum: ["active", "revoked"] } } };
+    return schema(CquBindingStatusSchema);
   }
   if (path === "/admin/registration-invitations" && operation.method === "POST") {
     return schema(CreateInvitationBody);
@@ -333,6 +334,12 @@ function responsesFor(
     },
   });
   if (hasJsonBody || hasValidatedQuery) responses["400"] = problemResponse("Invalid request");
+  if (
+    (operation.path === "/api/v1/admin/oauth-clients/:id" && operation.method === "PATCH") ||
+    (operation.path === "/api/v1/admin/oauth-clients/:id/secrets" && operation.method === "POST")
+  ) {
+    responses["409"] = problemResponse("OAuth client configuration changed during the update", "OAUTH_CLIENT_CHANGED");
+  }
   if (operation.path === "/api/v1/cqu/binding" && operation.method === "POST") {
     responses["403"] = problemResponse("Origin or binding mode forbidden");
   }
@@ -387,7 +394,7 @@ function addContractTurnstileErrors(
     const contentType = contract.native ? "application/json" : "application/problem+json";
     const json = existing?.content?.[contentType] as { schema?: unknown } | undefined;
     if (!contract.native) {
-      const codes = collectContractErrorCodes(json?.schema);
+      const codes = collectErrorCodes(json?.schema);
       responses[status] = {
         ...(existing ?? { description: "Turnstile verification failed or unavailable" }),
         content: { ...existing?.content, [contentType]: { schema: securityModelProblemSchema([
@@ -406,15 +413,6 @@ function addContractTurnstileErrors(
       content: { ...existing?.content, [contentType]: { schema: { anyOf: branches } } },
     };
   }
-}
-
-function collectContractErrorCodes(schema: unknown): string[] {
-  if (!schema || typeof schema !== "object") return [];
-  const branch = schema as { anyOf?: unknown[]; allOf?: unknown[]; properties?: { code?: { const?: string; enum?: string[] } } };
-  if (branch.anyOf) return branch.anyOf.flatMap(collectContractErrorCodes);
-  if (branch.allOf) return branch.allOf.flatMap(collectContractErrorCodes);
-  const code = branch.properties?.code;
-  return code?.enum ?? (code?.const ? [code.const] : []);
 }
 
 export function buildOpenApiDocument(operations: readonly HttpOperation[]) {
@@ -559,6 +557,10 @@ export function buildOpenApiDocument(operations: readonly HttpOperation[]) {
             token_endpoint_auth_method: { type: ["string", "null"] }, grant_types: { type: "array", items: { type: "string" } },
             response_types: { type: "array", items: { type: "string" } }, require_pkce: { type: "boolean" },
             skip_consent: { type: "boolean" }, enable_end_session: { type: "boolean" }, disabled: { type: "boolean" },
+            tos_uri: { type: ["string", "null"] }, policy_uri: { type: ["string", "null"] },
+            contacts: { type: "array", items: { type: "string" } }, type: { type: "string" },
+            dpop_bound_access_tokens: { type: "boolean" }, subject_type: { type: ["string", "null"] },
+            metadata: {},
           },
         },
         ...QUICKLOGIN_SCHEMAS,

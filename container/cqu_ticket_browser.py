@@ -3,9 +3,8 @@ import asyncio
 import urllib.parse
 import browser_profile
 from chromium_session import ChromiumSession
-import cqu_login
+from cqu_login_shared import SSO, extract_ticket
 
-SSO = cqu_login.SSO
 # CAS 服务器自身 host(规范化小写)。瑞数 JS + CAS /login 初始导航都落在它身上,
 # 故 should_abort_request 对它一律放行(M2:即便 serviceUrl 的 host 恰为 sso 自身,
 # 初始导航也不能被自 abort)。
@@ -103,9 +102,9 @@ async def _hydrate_navigate(service_url: str, state: dict, *, capture_state: boo
             except (RuntimeError, TimeoutError):
                 pass
             deadline = asyncio.get_running_loop().time() + TICKET_WAIT_MS / 1000
-            while not cqu_login.extract_ticket(browser.tickets) and asyncio.get_running_loop().time() < deadline:
+            while not extract_ticket(browser.tickets) and asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(TICKET_POLL_MS / 1000)
-            ticket = cqu_login.extract_ticket(browser.tickets)
+            ticket = extract_ticket(browser.tickets)
             body = "" if ticket else await browser.content()
             refreshed = await browser.storage_state() if capture_state else None
             return ticket, body, refreshed

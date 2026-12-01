@@ -29,6 +29,14 @@ describe("Cloudflare OpenAPI 3.0 schema projection", () => {
     )).toThrow("#/components/schemas/Unsupported");
   });
 
+  it("includes null in an enum when a separate union branch accepts it", () => {
+    expect(toCloudflareSchema({
+      anyOf: [{ type: "string", enum: ["none", "client_secret_basic"] }, { type: "null" }],
+    }, "#/AuthMethod")).toEqual({
+      type: "string", nullable: true, enum: ["none", "client_secret_basic", null],
+    });
+  });
+
   it("omits patterns because Cloudflare does not document its accepted regex subset", () => {
     expect(toCloudflareSchema(
       { type: "string", minLength: 1, pattern: "^(?!\\s).+$" },

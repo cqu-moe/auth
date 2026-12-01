@@ -4,11 +4,10 @@ import { APIError, createAuthEndpoint, getSessionFromCtx } from "better-auth/api
 import { parseCookies } from "better-auth/cookies";
 import { secondFactorMethods } from "./login-second-factor";
 import { generateRandomString } from "better-auth/crypto";
-import { Resend } from "resend";
 import { z } from "zod";
 import type { Env } from "../types";
 import { getSudo } from "./auth-strength";
-import { renderAccountProofEmail } from "./auth-emails";
+import { renderAccountProofEmail, sendAuthEmail } from "./auth-emails";
 
 export type FlowPurpose = "registration" | "change_email" | "passkey_recovery" | "legacy_login";
 export type AccountFlow = {
@@ -187,23 +186,16 @@ async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: Accoun
     throw missing();
   }
   flow.expiresAt = expires;
-  const url = new URL("/verify-email", env.BETTER_AUTH_URL);
-  url.hash = new URLSearchParams({ token }).toString();
-  const email = renderAccountProofEmail({
-    purpose: flow.purpose,
-    url: url.href,
-    targetEmail: flow.stage === "awaiting_old_email" ? flow.targetEmail : null,
-    code,
-  });
   try {
-    const { error } = await new Resend(env.AUTH_RESEND_API_KEY).emails.send({
-      from: env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>",
-      to: recipient,
-      subject: email.subject,
-      text: email.text,
-      html: email.html,
+    const url = new URL("/verify-email", env.BETTER_AUTH_URL);
+    url.hash = new URLSearchParams({ token }).toString();
+    const email = renderAccountProofEmail({
+      purpose: flow.purpose,
+      url: url.href,
+      targetEmail: flow.stage === "awaiting_old_email" ? flow.targetEmail : null,
+      code,
     });
-    if (error) throw new Error();
+    await sendAuthEmail(env, { to: recipient, ...email });
   } catch {
     await db.batch([
       db.prepare("DELETE FROM account_email_proof WHERE tokenHash=?").bind(tokenHash),

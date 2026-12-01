@@ -8,7 +8,7 @@ import {
   setQuickloginMasterEnabled,
   type QuickloginPreference,
 } from "../../lib/api/quicklogin";
-import type { Overview } from "../../lib/api/quicklogin-protocol.generated";
+import type { Overview } from "../../../../shared/quicklogin-protocol-v3";
 import { ApiError } from "../../lib/api/http";
 import { Alert, AlertDescription, Button, Skeleton, Switch } from "@cqu-moe/ui";
 import { QuickloginSkeleton } from "../SettingsSkeletons";

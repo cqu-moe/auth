@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
-import { Resend } from "resend";
+import { createResendClient } from "../lib/resend";
 import { user } from "../db/schema";
 import { resolveCaps } from "../services/entitlements";
 import type { Env } from "../types";
@@ -162,7 +162,7 @@ export async function processScheduleNotification(
 }
 
 function createDependencies(env: Env): NotificationDependencies {
-  const resend = new Resend(env.SCHEDULE_RESEND_API_KEY);
+  const resend = createResendClient(env.SCHEDULE_RESEND_API_KEY);
   return {
     async resolveRecipient(userId) {
       const db = drizzle(env.DATABASE);

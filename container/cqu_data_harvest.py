@@ -17,7 +17,7 @@ import urllib.parse
 import time
 from chromium_session import ChromiumSession
 import browser_profile
-import cqu_login
+from cqu_login_shared import SSO
 import cqu_ticket_browser  # 复用 TICKET_SEMAPHORE / 排队时限
 
 log = logging.getLogger("cqu-data-harvest")
@@ -147,7 +147,7 @@ def all_captures_present(collected: set[str], expected: list[str]) -> bool:
 
 
 # SSO/CAS 服务器自身 host(规范化小写)。storage_state 过期时 navUrl 会被重定向到这里的登录页。
-_SSO_HOST = (urllib.parse.urlparse(cqu_login.SSO).hostname or "").lower()
+_SSO_HOST = (urllib.parse.urlparse(SSO).hostname or "").lower()
 
 
 class HarvestExpiredError(Exception):
@@ -164,7 +164,7 @@ def is_expired_harvest(captures: dict, page_content: str, page_url: str) -> bool
 
     判据(任一即视为登录页):
       · page_content 含 cqu_ticket_browser.CAS_LOGIN_MARKERS 任一标记(与取票过期判定同口径); 或
-      · page_url 的 host 精确等于 SSO host(cqu_login.SSO) —— 被重定向到登录入口。
+      · page_url 的 host 精确等于 SSO host(SSO) —— 被重定向到登录入口。
     captures 非空(真过墙拿到数据)一律返回 False, 绝不误判。正常 my.cqu 页(无标记、非 SSO host)
     也返回 False —— 归瞬态由上游退避, 不当过期触发重登。
     """

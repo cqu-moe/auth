@@ -2,7 +2,7 @@ import {
   derivePresentation,
   type ActionCode,
   type Overview,
-} from "../../lib/api/quicklogin-protocol.generated";
+} from "../../../../shared/quicklogin-protocol-v3";
 import {
   ActionButton,
   Button,

@@ -25,10 +25,10 @@ import {
   formFromItems,
   validateEntitlementForm,
   type EntitlementForm,
-  type EntitlementItem,
 } from "../../components/entitlement-form";
 import { canAccessAdmin, USER_ROLE_OPTIONS } from "../../../../shared/user-roles";
-import { adminFetch } from "../../lib/api/admin";
+import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
+import type { EntitlementPreset, EntitlementRow } from "../../lib/api/types";
 import { authClient } from "../../lib/auth-client";
 import QuotaEditor from "../../components/quicklogin/QuotaEditor";
 import { UserEntitlementsSkeleton, UsersSkeleton } from "./AdminSkeletons";
@@ -43,12 +43,6 @@ interface User {
   createdAt: string;
 }
 
-interface EntitlementPreset {
-  name: string;
-  items: EntitlementItem[];
-  updatedAt?: string;
-}
-
 interface UsersResponse {
   data: User[];
   pagination: {
@@ -57,19 +51,6 @@ interface UsersResponse {
     total: number;
     totalPages: number;
   };
-}
-
-// Read the message from a non-2xx response. The backend's errorResponse shape is
-// { detail: { error: { code, message } } }, so read that path (not body.error).
-async function readErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as {
-      detail?: { error?: { message?: string } };
-    };
-    return body?.detail?.error?.message ?? fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 // 角色的展示元数据:权限说明。值与 shared/user-roles.ts 的 USER_ROLE_OPTIONS 对齐。
@@ -149,7 +130,7 @@ export function UsersSection() {
     void fetchUsers(1);
   }, [fetchUsers]);
 
-  const updateUser = async (id: string, payload: Record<string, unknown>) => {
+  const updateUser = async (id: string, payload: { banned: boolean } | { role: string }) => {
     setActionLoading(id);
     try {
       const res = await adminFetch(`/admin/users/${id}`, {
@@ -160,7 +141,7 @@ export function UsersSection() {
       if (res.ok) {
         await fetchUsers(pagination.page);
       } else if (res.status === 409) {
-        setError(await readErrorMessage(res, "操作失败，请稍后重试"));
+        setError(await adminErrorMessage(res, "操作失败，请稍后重试"));
       } else {
         setError("操作失败，请稍后重试");
       }
@@ -263,7 +244,7 @@ export function UsersSection() {
                 type="button"
                 variant="outline"
                 className={user.banned ? undefined : "text-destructive hover:text-destructive"}
-                onClick={() => updateUser(user.id, { action: user.banned ? "unban" : "ban" })}
+                onClick={() => updateUser(user.id, { banned: !user.banned })}
                 disabled={refreshing || actionLoading === user.id}
                 aria-busy={actionLoading === user.id}
               >
@@ -338,7 +319,7 @@ export function UsersSection() {
                       variant="outline"
                       className={user.banned ? undefined : "text-destructive hover:text-destructive"}
                       size="sm"
-                      onClick={() => updateUser(user.id, { action: user.banned ? "unban" : "ban" })}
+                    onClick={() => updateUser(user.id, { banned: !user.banned })}
                       disabled={refreshing || actionLoading === user.id}
                       aria-busy={actionLoading === user.id}
                     >
@@ -457,11 +438,11 @@ export function EntitlementPanel({
         adminFetch("/admin/entitlement-presets"),
       ]);
       if (res.ok) {
-        const data = (await res.json()) as { data: EntitlementItem[] };
+        const data = (await res.json()) as { data: EntitlementRow[] };
         setForm(formFromItems(data.data ?? []));
         setLoaded(true);
       } else {
-        setError(await readErrorMessage(res, "加载权益失败"));
+        setError(await adminErrorMessage(res, "加载权益失败"));
       }
       if (presetsRes.ok) {
         const data = (await presetsRes.json()) as { data: EntitlementPreset[] };
@@ -510,7 +491,7 @@ export function EntitlementPanel({
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
       } else {
-        setError(await readErrorMessage(res, "保存失败，请稍后重试"));
+        setError(await adminErrorMessage(res, "保存失败，请稍后重试"));
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -526,9 +507,9 @@ export function EntitlementPanel({
     setApplyingPreset(true);
     try {
       const res = await adminFetch(
-        `/admin/users/${user.id}/entitlements/preset`,
+        `/admin/users/${user.id}/entitlements`,
         {
-          method: "POST",
+          method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ preset }),
         }
@@ -539,7 +520,7 @@ export function EntitlementPanel({
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
       } else {
-        setError(await readErrorMessage(res, "套用预设失败"));
+        setError(await adminErrorMessage(res, "套用预设失败"));
       }
     } catch {
       setError("网络错误，请稍后重试");

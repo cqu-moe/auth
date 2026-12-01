@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cqu } from "../routes/cqu";
+import { createApp } from "../app";
 import { createHttpFixture } from "../test-utils/http";
 
 const verifyAuthAccessTokenRequest = vi.hoisted(() => vi.fn());
@@ -25,11 +25,13 @@ describe("request authentication", () => {
       ).bind("client-a", "cqu:ticket:jwxt").run();
       fixture.doFetch.mockResolvedValue(Response.json({ ticket: "ST-local" }));
 
-      const response = await cqu.request("/service-ticket?service=jwxt", {
-        headers: { authorization: "Bearer local-token" },
+      const response = await createApp().request("/api/v1/cqu/service-tickets", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer local-token" },
+        body: JSON.stringify({ service: "jwxt" }),
       }, fixture.env);
 
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(201);
       expect(verifyAuthAccessTokenRequest).toHaveBeenCalledTimes(1);
       expect(fixture.doFetch).toHaveBeenCalledTimes(1);
     } finally {
@@ -47,8 +49,10 @@ describe("request authentication", () => {
         },
       });
 
-      const response = await cqu.request("/service-ticket?service=jwxt", {
-        headers: { authorization: "Bearer local-token" },
+      const response = await createApp().request("/api/v1/cqu/service-tickets", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer local-token" },
+        body: JSON.stringify({ service: "jwxt" }),
       }, fixture.env);
 
       expect(response.status).toBe(401);

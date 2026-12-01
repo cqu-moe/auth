@@ -1,3 +1,4 @@
+import { isBanned } from "./services/account-status";
 import type { BetterAuthPlugin } from "better-auth";
 import { passkeyRecovery, recoverPasskeyCeremony } from "./services/flow-passkey";
 import { registerPasskeyCeremony, verifiedRegistration } from "./services/verified-registration";
@@ -6,7 +7,7 @@ import { accountFlows, ownedFlow } from "./services/account-flows";
 import { blockLegacySession, legacyLogin } from "./services/legacy-login";
 import { accountFactors, finishTotpEnrollment } from "./services/account-factors";
 import { accountPassword } from "./services/account-password";
-import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-codes";
+import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-code-plugin";
 import { securityActivity } from "./services/security-events";
 import { adminDeviceReferencePrefix, deviceManagement } from "./services/device-management";
 import { recordNewBrowserLogin, renewBrowserNoticeMarker } from "./services/browser-notices";
@@ -34,9 +35,9 @@ import { jwt } from "better-auth/plugins/jwt";
 import { createAccessControl } from "better-auth/plugins/access";
 import { customSession, emailOTP, twoFactor } from "better-auth/plugins";
 import { oauthProvider } from "@better-auth/oauth-provider";
-import { Resend } from "resend";
 import type { Env } from "./types";
 import {
+  sendAuthEmail,
   renderEmailChangeEmail,
   renderPasswordResetEmail,
   renderVerificationEmail,
@@ -49,6 +50,7 @@ import { QuickloginAccountClientError } from "./services/quicklogin/account-clie
 import { getCquBinding } from "./services/cqu-binding";
 import { authUrls } from "./auth-config";
 import { DEVICE_SCOPE } from "./services/quicklogin/contracts";
+import { OAUTH_CLIENT_SCOPES } from "./services/oauth-scopes";
 import {
   assertQuickloginRefreshAllowed,
   createQuickloginConsentReference,
@@ -60,8 +62,7 @@ import {
   authorizationCodeOwner,
   revokeSessionOAuthTokens,
   clearDeviceTrust,
-  isBanned,
-  revokeUserOAuthTokens,
+  revokeOAuthTokens,
   type OAuthTokenAdapter,
 } from "./services/oauth-tokens";
 
@@ -98,20 +99,8 @@ export const roles = {
   }),
 };
 
-// Scopes the OAuth provider accepts. Single source of truth: the oauthProvider
-// config below and the admin client-update validation both reference this.
-export const OAUTH_CLIENT_SCOPES = [
-  "openid",
-  "profile",
-  "email",
-  "offline_access",
-  "cqu:ticket:jwxt",
-  "cqu:ticket:jxpj",
-  "cqu:ticket:library",
-  "cqu:ticket:card",
-  "cqu:ticket:friends",
-  "cqu:ticket:any",
-];
+// Scopes the OAuth provider accepts. The ordinary list lives in
+// services/oauth-scopes; the device scope is appended only for the provider config.
 export const OAUTH_SCOPES = [...OAUTH_CLIENT_SCOPES, DEVICE_SCOPE];
 
 const supersededEmailProofs = new Set([
@@ -122,8 +111,6 @@ const supersededEmailProofs = new Set([
 ]);
 
 export function createAuth(env: Env, request: Request) {
-  const getResend = () => new Resend(env.AUTH_RESEND_API_KEY);
-  const emailFrom = env.AUTH_EMAIL_FROM?.trim() || "CQU Auth <noreply@auth.cqu.moe>";
   const urls = authUrls(env.BETTER_AUTH_URL);
   const quickloginConsentReference = createQuickloginConsentReference(env);
   const { revoke: revokeDeviceGrants, plugin: deviceRevocation } = deviceGrantRevocation(env);
@@ -134,19 +121,6 @@ export function createAuth(env: Env, request: Request) {
       throw error;
     }
   };
-  const sendEmail = async (
-    input: Parameters<Resend["emails"]["send"]>[0] & {
-      from: string;
-      to: string;
-      subject: string;
-      html: string;
-      text?: string;
-    },
-  ) => {
-    const { error } = await getResend().emails.send(input);
-    if (error) throw new Error(`Resend email delivery failed: ${error.message}`);
-  };
-
   const nativePasskey = verifiedPasskey(env.BETTER_AUTH_URL, env);
   const nativeTwoFactor = twoFactor({
     issuer: "auth.cqu.moe",
@@ -188,12 +162,11 @@ export function createAuth(env: Env, request: Request) {
           revokeSessionsOnPasswordReset: true,
           onPasswordReset: async ({ user }) => {
             const { adapter } = await createAuth(env, request).$context;
-            await revokeUserOAuthTokens(adapter, user.id);
+            await revokeOAuthTokens(adapter, { kind: "user", userId: user.id });
             await clearDeviceTrust(adapter, user.id);
           },
           sendResetPassword: async ({ user, url }) => {
-            await sendEmail({
-              from: emailFrom,
+            await sendAuthEmail(env, {
               to: user.email,
               ...renderPasswordResetEmail(url),
             });
@@ -235,9 +208,9 @@ export function createAuth(env: Env, request: Request) {
                   banExpires?: Date | string | null;
                 };
                 if (!context || !isBanned(banned)) return;
-                await revokeUserOAuthTokens(
+                await revokeOAuthTokens(
                   context.context.adapter as OAuthTokenAdapter,
-                  user.id
+                  { kind: "user", userId: user.id },
                 );
               },
             },
@@ -272,7 +245,7 @@ export function createAuth(env: Env, request: Request) {
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
               // Also covers an empty session deletion; write hooks already revoked non-empty sets.
               await revokeDeviceGrants(ctx.context.session.user.id, ctx.context);
-              if (ctx.path === "/revoke-sessions") await revokeUserOAuthTokens(ctx.context.adapter, ctx.context.session.user.id);
+              if (ctx.path === "/revoke-sessions") await revokeOAuthTokens(ctx.context.adapter, { kind: "user", userId: ctx.context.session.user.id });
             }
             if (["/revoke-sessions", "/revoke-other-sessions", "/revoke-session"].includes(ctx.path) &&
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
@@ -282,7 +255,7 @@ export function createAuth(env: Env, request: Request) {
                 !(ctx.context.returned instanceof APIError) && ctx.body?.userId != null) {
               const userId = String(ctx.body.userId);
               await revokeDeviceGrants(userId, ctx.context);
-              await revokeUserOAuthTokens(ctx.context.adapter, userId);
+              await revokeOAuthTokens(ctx.context.adapter, { kind: "user", userId });
             }
             if (ctx.path === "/admin/list-user-sessions" && !(ctx.context.returned instanceof APIError)) {
               const result = ctx.context.returned as { sessions: { id: string; token: string }[] };
@@ -497,12 +470,11 @@ export function createAuth(env: Env, request: Request) {
           }),
           emailOTP({
             async sendVerificationOTP({ email, otp, type }) {
-              await sendEmail({
-                from: emailFrom,
+              await sendAuthEmail(env, {
                 to: email,
-              ...(type === "change-email"
-                ? renderEmailChangeEmail(otp)
-                : renderVerificationEmail(otp)),
+                ...(type === "change-email"
+                  ? renderEmailChangeEmail(otp)
+                  : renderVerificationEmail(otp)),
               });
             },
             otpLength: 6,

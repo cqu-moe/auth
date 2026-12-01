@@ -68,6 +68,15 @@ const nativeAuthError = (code: string) => ({
   properties: { code: { type: "string", const: code }, message: { type: "string" } },
 });
 
+export function collectErrorCodes(schema: unknown): string[] {
+  if (!schema || typeof schema !== "object") return [];
+  const branch = schema as { anyOf?: unknown[]; allOf?: unknown[]; properties?: { code?: { const?: string; enum?: string[] } } };
+  if (branch.anyOf) return branch.anyOf.flatMap(collectErrorCodes);
+  if (branch.allOf) return branch.allOf.flatMap(collectErrorCodes);
+  const code = branch.properties?.code;
+  return code?.enum ?? (code?.const ? [code.const] : []);
+}
+
 export function securityModelProblemSchema(codes: string[]) {
   return object({
     type: { type: "string", const: "about:blank" },
@@ -801,24 +810,6 @@ export function securityModelErrorResponses(operation: SecurityModelOperation) {
     };
   }
   return responses;
-}
-
-/** The complete error body, including the Better Auth compatible `message`. */
-export function securityModelProblemBody(status: number, code: string, message: string) {
-  const titles: Record<number, string> = {
-    400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
-    405: "Method Not Allowed", 409: "Conflict", 415: "Unsupported Media Type",
-    422: "Unprocessable Entity", 429: "Too Many Requests", 500: "Internal Server Error",
-    503: "Service Unavailable",
-  };
-  return {
-    type: "about:blank",
-    title: titles[status] ?? "Error",
-    status,
-    detail: message,
-    code,
-    message,
-  };
 }
 
 /**
