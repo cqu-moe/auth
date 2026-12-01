@@ -86,6 +86,24 @@ function findClient(adapter: AuthAdapter, clientId: string) {
   });
 }
 
+async function updateClient(c: AdminContext, adapter: AuthAdapter, existing: OAuthClientRow, update: Record<string, unknown>) {
+  // Both conversion and rotation decide which secret to reveal from this snapshot.
+  const count = await adapter.updateMany({
+    model: "oauthClient",
+    where: [
+      { field: "clientId", value: existing.clientId },
+      { field: "tokenEndpointAuthMethod", value: existing.tokenEndpointAuthMethod ?? null },
+      { field: "clientSecret", value: existing.clientSecret ?? null },
+    ],
+    update,
+  });
+  if (count === 1) return;
+  if (await findClient(adapter, existing.clientId)) {
+    return problem(c, "OAUTH_CLIENT_CHANGED", "客户端凭据已变更，请刷新后重试", 409);
+  }
+  return problem(c, "NOT_FOUND", "客户端不存在", 404);
+}
+
 export function createAdminOAuthClientsApi() {
   const api = new Hono<HonoEnv>();
 
@@ -154,12 +172,8 @@ export function createAdminOAuthClientsApi() {
         dbUpdate.clientSecret = minted.hashed;
       }
     }
-    const updated = await adapter.update({
-      model: "oauthClient",
-      where: [{ field: "clientId", value: clientId }],
-      update: { ...dbUpdate, updatedAt: new Date() },
-    });
-    if (!updated) return problem(c, "NOT_FOUND", "客户端不存在", 404);
+    const failure = await updateClient(c, adapter, existing, { ...dbUpdate, updatedAt: new Date() });
+    if (failure) return failure;
     return c.json(
       revealedSecret
         ? { data: { client_id: clientId, client_secret: revealedSecret } }
@@ -247,12 +261,8 @@ export function createAdminOAuthClientsApi() {
       );
     }
     const { plaintext, hashed } = await mintHashedClientSecret();
-    const updated = await adapter.update({
-      model: "oauthClient",
-      where: [{ field: "clientId", value: clientId }],
-      update: { clientSecret: hashed },
-    });
-    if (!updated) return problem(c, "NOT_FOUND", "客户端不存在", 404);
+    const failure = await updateClient(c, adapter, existing, { clientSecret: hashed });
+    if (failure) return failure;
     return c.json({ data: { client_id: clientId, client_secret: plaintext } }, 201);
   });
 

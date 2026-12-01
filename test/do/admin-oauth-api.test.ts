@@ -1,6 +1,10 @@
+import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { buildOpenApiDocument } from "../../src/api/openapi/document";
+import { createApp } from "../../src/app";
+import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { createApiFixture } from "./api-fixture";
+import { pauseBatch } from "./pause-batch";
 
 describe("admin OAuth API v1", () => {
   it("requires an administrator session to read client configuration and scopes", async () => {
@@ -100,6 +104,67 @@ describe("admin OAuth API v1", () => {
       expect(await records()).toEqual({ client: 0, access: 0, refresh: 0, consent: 0, scopes: 0 });
     } finally {
       await db.prepare("DROP TRIGGER IF EXISTS fail_test_client_scope_delete").run();
+      await fixture.close();
+    }
+  });
+
+  it.each(["conversion", "rotation"] as const)("reveals one committed secret during overlapping %s requests", async operation => {
+    const fixture = await createApiFixture();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      headers.set("content-type", "application/json");
+      const converting = operation === "conversion";
+      const created = await fixture.request("/api/v1/admin/oauth-clients", {
+        method: "POST", headers,
+        body: JSON.stringify({
+          client_name: "Initial name",
+          type: converting ? "user-agent-based" : "web",
+          token_endpoint_auth_method: converting ? "none" : "client_secret_basic",
+          redirect_uris: ["https://client.example/callback"],
+        }),
+      });
+      expect(created.status).toBe(201);
+      const { data: { client_id } } = await created.json<{ data: { client_id: string } }>();
+      const path = `/api/v1/admin/oauth-clients/${client_id}${converting ? "" : "/secrets"}`;
+      const request = (name: string) => ({
+        method: converting ? "PATCH" : "POST",
+        headers,
+        body: JSON.stringify(converting
+          ? { token_endpoint_auth_method: "client_secret_basic", type: "web", client_name: name }
+          : {}),
+      });
+      const barrier = pauseBatch(/update "oauthClient" set/i);
+      const pending = Promise.resolve(createApp().request(
+        new URL(path, env.BETTER_AUTH_URL), request("Stale edit"),
+        { ...env, DATABASE: barrier.database }, createExecutionContext()
+      ));
+      let winner: Response;
+      try {
+        await Promise.race([barrier.arrived, pending.then(response => {
+          throw new Error(`First request completed before the OAuth write: ${response.status}`);
+        })]);
+        winner = await fixture.request(path, request("Committed edit"));
+      } finally {
+        barrier.resume();
+      }
+      const stale = await pending;
+      expect(winner.status).toBe(converting ? 200 : 201);
+      expect(stale.status).toBe(409);
+      expect(stale.headers.get("cache-control")).toBe("no-store");
+      const conflict = await stale.json();
+      expect(conflict).toMatchObject({ code: "OAUTH_CLIENT_CHANGED" });
+      expect(conflict).not.toHaveProperty("data");
+      const { data: { client_secret } } = await winner.json<{ data: { client_secret: string } }>();
+      if (converting) {
+        const retried = await fixture.request(path, request("Committed edit"));
+        expect(retried.status).toBe(200);
+        expect(await retried.json()).toEqual({ data: { client_id } });
+      }
+      const row = await fixture.database.prepare("SELECT name, clientSecret FROM oauthClient WHERE clientId = ?")
+        .bind(client_id).first<{ name: string; clientSecret: string }>();
+      expect(row?.name).toBe(converting ? "Committed edit" : "Initial name");
+      expect(row?.clientSecret === await hashOAuthClientSecret(client_secret)).toBe(true);
+    } finally {
       await fixture.close();
     }
   });

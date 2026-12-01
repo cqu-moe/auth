@@ -60,6 +60,11 @@ The resulting configuration must be valid for the client type. To convert a
 public client to confidential, send `type: "web"` with the new method. The
 successful response returns the newly issued secret once.
 
+Client edits and secret rotations check the stored credentials when they commit.
+If another request changed them in the meantime, the stale request returns
+`409 OAUTH_CLIENT_CHANGED` and applies none of its fields. Refresh the client
+before retrying. Repeating a completed conversion preserves the issued secret.
+
 ## QuickLogin contract boundaries
 
 The Worker and SPA import the v3 wire contract directly from

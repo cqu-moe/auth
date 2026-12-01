@@ -7550,6 +7550,19 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description OAuth client credentials changed during the update */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"] & {
+                        /** @constant */
+                        code?: "OAUTH_CLIENT_CHANGED";
+                    };
+                };
+            };
             /** @description Unsupported request media type */
             415: {
                 headers: {
@@ -7684,6 +7697,19 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description OAuth client credentials changed during the update */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"] & {
+                        /** @constant */
+                        code?: "OAUTH_CLIENT_CHANGED";
+                    };
                 };
             };
             /** @description Unsupported request media type */
