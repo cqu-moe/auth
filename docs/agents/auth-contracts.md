@@ -3,6 +3,7 @@
 ## Better Auth 与角色
 
 - Better Auth 自有表通过 `auth.$context` 的 adapter 访问，底层使用 `withCloudflare` 的 `d1Native` / Kysely。SQLite 中的数组与 JSON 按字符串存取。应用自有表使用 `drizzle-orm/d1`。
+- 管理员编辑 OAuth 客户端或轮换密钥时，用 `authDatabase(db, request)` 读取参与校验的列，并将整份快照作为 adapter 写入条件。这样也能精确匹配旧行保留空格的 JSON。见[决策 0015](../adr/0015-v1-response-ownership.md)。
 - 删除 OAuth 客户端时，provider 的令牌、授权同意和客户端记录需要与应用的学校权限一起提交。使用 `authDatabase(db, request).batch`，让账号版本检查与全部删除处于同一个 D1 事务。
 - 自定义 admin access control 保留 `defaultStatements` 与相应 `adminAc.statements`，否则插件内置动作会返回 FORBIDDEN。前端管理入口同时处理 admin 与 superAdmin。
 - 权益写入仅限 superAdmin，路由还需校验 `entitlement` 的 assign/revoke 权限。

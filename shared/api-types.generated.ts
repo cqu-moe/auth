@@ -7550,7 +7550,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description OAuth client credentials changed during the update */
+            /** @description OAuth client configuration changed during the update */
             409: {
                 headers: {
                     "Cache-Control"?: "no-store";
@@ -7699,7 +7699,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description OAuth client credentials changed during the update */
+            /** @description OAuth client configuration changed during the update */
             409: {
                 headers: {
                     "Cache-Control"?: "no-store";

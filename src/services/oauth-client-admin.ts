@@ -34,6 +34,17 @@ export interface OAuthClientRow {
   clientSecret?: string | null;
 }
 
+/** Raw D1 values used to validate an edit and condition its commit. */
+export type OAuthClientWriteSnapshot = {
+  clientId: string;
+  clientSecret: string | null;
+  tokenEndpointAuthMethod: string | null;
+  applicationType: string | null;
+  grantTypes: string | null;
+  responseTypes: string | null;
+  redirectUris: string;
+};
+
 function parseJsonArray(value: string): string[] {
   try {
     const parsed = JSON.parse(value);
@@ -140,7 +151,7 @@ function badRedirectUri(uris: string[]): string | null {
  * adapter-direct PATCH bypasses it. Returns a human message when invalid, else null.
  */
 export function validateOAuthClientUpdate(
-  existing: OAuthClientRow,
+  existing: OAuthClientWriteSnapshot,
   update: z.infer<typeof OAuthClientPatchBody>
 ): string | null {
   const authMethod =
@@ -155,12 +166,11 @@ export function validateOAuthClientUpdate(
   if (!isPublic && type !== "web") {
     return "机密客户端的类型必须是 web";
   }
-  // NULL on older rows uses the provider defaults. An explicit empty array
-  // has its own meaning, especially for clients with only client_credentials.
+  // The provider treats NULL and stored empty grants as authorization_code.
+  // The request schema requires at least one grant when an array is supplied.
   const grants = update.grant_types === undefined ? existing.grantTypes : update.grant_types;
-  const grantTypes = asStringArray(grants ?? ["authorization_code"]);
-  if (grantTypes.length === 0) return "grant_types 至少需要一个授权类型";
-  const hasCodeGrant = grantTypes.includes("authorization_code");
+  const grantTypes = asStringArray(grants);
+  const hasCodeGrant = grantTypes.length === 0 || grantTypes.includes("authorization_code");
   const redirectUris = update.redirect_uris !== undefined
     ? asStringArray(update.redirect_uris)
     : asStringArray(existing.redirectUris);

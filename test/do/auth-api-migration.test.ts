@@ -77,22 +77,27 @@ describe("Better Auth v1 migration", () => {
     }
   });
 
-  it("keeps provider defaults on legacy clients with NULL grant and response types", async () => {
+  it.each([
+    { label: "null", grantTypes: null, responseTypes: null },
+    { label: "empty-grants", grantTypes: "[]", responseTypes: null },
+    { label: "formatted-json", grantTypes: '[ "authorization_code" ]', responseTypes: '[ "code" ]' },
+  ])("renames a legacy client without rewriting its stored OAuth metadata ($label)", async ({ label, grantTypes, responseTypes }) => {
     const fixture = await createApiFixture();
     try {
       const headers = await fixture.signIn("superAdmin");
       headers.set("content-type", "application/json");
-      const id = "legacy-null-metadata";
+      const id = `legacy-metadata-${label}`;
+      const redirectUris = '[ "https://legacy.example/callback" ]';
       await fixture.database.prepare(`INSERT INTO oauthClient
-        (id, clientId, redirectUris, tokenEndpointAuthMethod, applicationType, requirePKCE)
-        VALUES (?1, ?1, '["https://legacy.example/callback"]', 'none', 'web', 1)`)
-        .bind(id).run();
+        (id, clientId, redirectUris, grantTypes, responseTypes, tokenEndpointAuthMethod, applicationType, requirePKCE)
+        VALUES (?1, ?1, ?2, ?3, ?4, 'none', 'web', 1)`)
+        .bind(id, redirectUris, grantTypes, responseTypes).run();
       const renamed = await fixture.request(`/api/v1/admin/oauth-clients/${id}`, {
         method: "PATCH", headers, body: JSON.stringify({ client_name: "Renamed legacy" }),
       });
       expect(renamed.status).toBe(200);
-      expect(await fixture.database.prepare("SELECT name, grantTypes, responseTypes FROM oauthClient WHERE clientId = ?")
-        .bind(id).first()).toEqual({ name: "Renamed legacy", grantTypes: null, responseTypes: null });
+      expect(await fixture.database.prepare("SELECT name, grantTypes, responseTypes, redirectUris FROM oauthClient WHERE clientId = ?")
+        .bind(id).first()).toEqual({ name: "Renamed legacy", grantTypes, responseTypes, redirectUris });
     } finally {
       await fixture.close();
     }

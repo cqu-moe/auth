@@ -216,6 +216,34 @@ describe("admin OAuth API v1", () => {
     }
   });
 
+  it("validates a partial grant edit against the metadata that actually commits", async () => {
+    const fixture = await createApiFixture();
+    try {
+      const headers = await fixture.signIn("superAdmin");
+      headers.set("content-type", "application/json");
+      const created = await fixture.request("/api/v1/admin/oauth-clients", {
+        method: "POST", headers,
+        body: JSON.stringify({ redirect_uris: ["https://client.example/callback"] }),
+      });
+      expect(created.status).toBe(201);
+      const { data: { client_id } } = await created.json<{ data: { client_id: string } }>();
+      const path = `/api/v1/admin/oauth-clients/${client_id}`;
+      const patch = (fields: Record<string, unknown>) => ({ method: "PATCH", headers, body: JSON.stringify(fields) });
+      const { stale, winner } = await overlapOAuthWrite(
+        path, patch({ grant_types: ["authorization_code", "refresh_token"] }),
+        () => fixture.request(path, patch({ grant_types: ["client_credentials"], response_types: [] }))
+      );
+      expect(winner.status).toBe(200);
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ code: "OAUTH_CLIENT_CHANGED" });
+      const stored = await fixture.database.prepare("SELECT grantTypes, responseTypes FROM oauthClient WHERE clientId = ?")
+        .bind(client_id).first();
+      expect(stored).toEqual({ grantTypes: '["client_credentials"]', responseTypes: "[]" });
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it("returns canonical client fields and atomically replaces scopes", async () => {
     const fixture = await createApiFixture();
     try {

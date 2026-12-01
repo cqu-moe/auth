@@ -5890,7 +5890,7 @@
             }
           },
           "409": {
-            "description": "OAuth client credentials changed during the update",
+            "description": "OAuth client configuration changed during the update",
             "headers": {
               "Cache-Control": {
                 "schema": {
@@ -6433,7 +6433,7 @@
             }
           },
           "409": {
-            "description": "OAuth client credentials changed during the update",
+            "description": "OAuth client configuration changed during the update",
             "headers": {
               "Cache-Control": {
                 "schema": {

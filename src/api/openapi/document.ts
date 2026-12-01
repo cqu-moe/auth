@@ -338,7 +338,7 @@ function responsesFor(
     (operation.path === "/api/v1/admin/oauth-clients/:id" && operation.method === "PATCH") ||
     (operation.path === "/api/v1/admin/oauth-clients/:id/secrets" && operation.method === "POST")
   ) {
-    responses["409"] = problemResponse("OAuth client credentials changed during the update", "OAUTH_CLIENT_CHANGED");
+    responses["409"] = problemResponse("OAuth client configuration changed during the update", "OAUTH_CLIENT_CHANGED");
   }
   if (operation.path === "/api/v1/cqu/binding" && operation.method === "POST") {
     responses["403"] = problemResponse("Origin or binding mode forbidden");

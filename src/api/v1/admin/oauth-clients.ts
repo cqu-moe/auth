@@ -22,13 +22,13 @@ import {
   oauthClientUpdateToSchema,
   validateOAuthClientUpdate,
   type OAuthClientRow,
+  type OAuthClientWriteSnapshot,
 } from "../../../services/oauth-client-admin";
 
 const CQU_TICKET_SCOPE = /^cqu:ticket:([\w*]+)$/;
 
 type AdminContext = Context<HonoEnv>;
 type Auth = ReturnType<typeof createAuth>;
-type AuthAdapter = Awaited<Auth["$context"]>["adapter"];
 
 async function parseBody<T>(
   c: AdminContext,
@@ -79,27 +79,24 @@ function rejected(c: AdminContext, message: string) {
   return problem(c, "FORBIDDEN", message, 403);
 }
 
-function findClient(adapter: AuthAdapter, clientId: string) {
-  return adapter.findOne<OAuthClientRow>({
-    model: "oauthClient",
-    where: [{ field: "clientId", value: clientId }],
-  });
+function readClientForWrite(c: AdminContext, clientId: string) {
+  // Keep the stored JSON text: the adapter decodes arrays and loses their original formatting.
+  return authDatabase(c.env.DATABASE, c.req.raw).prepare(`
+    SELECT clientId, clientSecret, tokenEndpointAuthMethod, applicationType, grantTypes, responseTypes, redirectUris
+    FROM oauthClient WHERE clientId = ?
+  `).bind(clientId).first<OAuthClientWriteSnapshot>();
 }
 
-async function updateClient(c: AdminContext, adapter: AuthAdapter, existing: OAuthClientRow, update: Record<string, unknown>) {
-  // Both conversion and rotation decide which secret to reveal from this snapshot.
+async function updateClient(c: AdminContext, auth: Auth, existing: OAuthClientWriteSnapshot, update: Record<string, unknown>) {
+  const { adapter } = await auth.$context;
   const count = await adapter.updateMany({
     model: "oauthClient",
-    where: [
-      { field: "clientId", value: existing.clientId },
-      { field: "tokenEndpointAuthMethod", value: existing.tokenEndpointAuthMethod ?? null },
-      { field: "clientSecret", value: existing.clientSecret ?? null },
-    ],
+    where: Object.entries(existing).map(([field, value]) => ({ field, value })),
     update,
   });
   if (count === 1) return;
-  if (await findClient(adapter, existing.clientId)) {
-    return problem(c, "OAUTH_CLIENT_CHANGED", "客户端凭据已变更，请刷新后重试", 409);
+  if (await readClientForWrite(c, existing.clientId)) {
+    return problem(c, "OAUTH_CLIENT_CHANGED", "客户端配置已变更，请刷新后重试", 409);
   }
   return problem(c, "NOT_FOUND", "客户端不存在", 404);
 }
@@ -152,8 +149,7 @@ export function createAdminOAuthClientsApi() {
     if (Object.keys(dbUpdate).length === 0) {
       return problem(c, "NO_UPDATE", "没有可更新的字段", 400);
     }
-    const { adapter } = await auth.$context;
-    const existing = await findClient(adapter, clientId);
+    const existing = await readClientForWrite(c, clientId);
     if (!existing) return problem(c, "NOT_FOUND", "客户端不存在", 404);
     // Validate the merged config the way the provider's create path does, since
     // the adapter-direct write skips checkOAuthClient.
@@ -172,7 +168,7 @@ export function createAdminOAuthClientsApi() {
         dbUpdate.clientSecret = minted.hashed;
       }
     }
-    const failure = await updateClient(c, adapter, existing, { ...dbUpdate, updatedAt: new Date() });
+    const failure = await updateClient(c, auth, existing, { ...dbUpdate, updatedAt: new Date() });
     if (failure) return failure;
     return c.json(
       revealedSecret
@@ -247,8 +243,7 @@ export function createAdminOAuthClientsApi() {
     const input = await parseBody(c, OAuthClientSecretBody, true);
     if (input instanceof Response) return input;
     const clientId = c.req.param("id");
-    const { adapter } = await auth.$context;
-    const existing = await findClient(adapter, clientId);
+    const existing = await readClientForWrite(c, clientId);
     if (!existing) return problem(c, "NOT_FOUND", "客户端不存在", 404);
     // Public clients have no secret (mirrors the plugin's rotate): the token
     // endpoint still accepts requests without one, so writing one is misleading.
@@ -261,7 +256,7 @@ export function createAdminOAuthClientsApi() {
       );
     }
     const { plaintext, hashed } = await mintHashedClientSecret();
-    const failure = await updateClient(c, adapter, existing, { clientSecret: hashed });
+    const failure = await updateClient(c, auth, existing, { clientSecret: hashed });
     if (failure) return failure;
     return c.json({ data: { client_id: clientId, client_secret: plaintext } }, 201);
   });
