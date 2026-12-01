@@ -902,8 +902,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /admin/create-user
-         * @description Create a new user
+         * Create an account, checking any supplied initial password against the password policy
+         * @description Requires a strongly authenticated administrator with permission to perform the operation. Specifying a role also requires recent admin authentication and role assignment permission.
          */
         post: operations["post_api_v1_auth_admin_create_user"];
         delete?: never;
@@ -8080,11 +8080,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The email of the user */
+                    /** Format: email */
                     email: string;
-                    password?: string;
-                    /** @description The name of the user */
                     name: string;
+                    password?: string;
                     role?: string | string[];
                     data?: {
                         [key: string]: unknown;
@@ -8093,24 +8092,51 @@ export interface operations {
             };
         };
         responses: {
-            /** @description User created */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        user?: components["schemas"]["AuthUser"];
+                        user: components["schemas"]["AuthUser"];
                     };
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, INVALID_EMAIL, USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL, INVALID_ROLE_TYPE, YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_COMPROMISED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_EMAIL";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_ROLE_TYPE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE";
                         message: string;
                     };
                 };
@@ -8126,13 +8152,34 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: STRONG_AUTH_REQUIRED, RECENT_AUTH_REQUIRED, YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS, YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE, YOU_ARE_NOT_ALLOWED_TO_BAN_USERS; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "STRONG_AUTH_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "RECENT_AUTH_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -8146,6 +8193,29 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Policy error: ADMIN_STRONG_FACTOR_REQUIRED */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "ADMIN_STRONG_FACTOR_REQUIRED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -8167,6 +8237,20 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
                     };
                 };
             };

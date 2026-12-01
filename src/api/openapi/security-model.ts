@@ -23,7 +23,7 @@ export interface SecurityModelOperation {
   /** Response headers set on success. */
   headers?: Record<string, Record<string, unknown>>;
   /** Vendor extension: the runtime gate in front of this operation. */
-  auth: "public" | "browser-flow-proof" | "passkey-enrollment" | "session-or-challenge" | "session" | "session+sudo" | "session+passkey-sudo";
+  auth: "public" | "browser-flow-proof" | "passkey-enrollment" | "session-or-challenge" | "session" | "session+sudo" | "session+passkey-sudo" | "admin-session";
   /** Better Auth native endpoint (not a custom plugin route). */
   native?: boolean;
 }
@@ -357,6 +357,26 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   // ---------------------------------------------------------------------
   // Better Auth native operations adjusted by the specification
   // ---------------------------------------------------------------------
+  {
+    method: "POST", path: "/api/v1/auth/admin/create-user", auth: "admin-session", native: true,
+    summary: "Create an account, checking any supplied initial password against the password policy",
+    request: object({
+      email: { type: "string", format: "email" },
+      name: { type: "string" },
+      password: newPassword,
+      role: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+      data: { type: "object", additionalProperties: true },
+    }, ["email", "name"]),
+    success: object({ user: { $ref: "#/components/schemas/AuthUser" } }),
+    errors: {
+      "400": ["PASSWORD_TOO_SHORT", "PASSWORD_TOO_LONG", "PASSWORD_COMPROMISED", "INVALID_EMAIL",
+        "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL", "INVALID_ROLE_TYPE", "YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE"],
+      "403": ["STRONG_AUTH_REQUIRED", "RECENT_AUTH_REQUIRED", "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS",
+        "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE", "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS"],
+      "409": ["ADMIN_STRONG_FACTOR_REQUIRED"],
+      "503": ["PASSWORD_CHECK_UNAVAILABLE"],
+    },
+  },
   {
     method: "POST", path: "/api/v1/auth/sign-up/email", auth: "browser-flow-proof", native: true,
     summary: "Create the account from a verified registration flow and sign in",
@@ -742,6 +762,7 @@ export function securityModelOperation(method: string, path: string) {
 }
 
 const AUTH_GATE_DESCRIPTION: Record<SecurityModelOperation["auth"], string> = {
+  "admin-session": "Requires a strongly authenticated administrator with permission to perform the operation. Specifying a role also requires recent admin authentication and role assignment permission.",
   "public": "Public. Origin checks, Turnstile and rate limits still apply where documented.",
   "browser-flow-proof": "Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.",
   "passkey-enrollment": "Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.",

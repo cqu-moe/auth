@@ -46,6 +46,18 @@ function findWriteOnly(pointer: any, path: string[] = []): string[] {
 }
 
 describe("central account security contract", () => {
+  it("publishes the optional initial password and its policy failures for administrative creation", () => {
+    const entry = operation(publishedApi, "POST", AUTH + "/admin/create-user");
+    const body = entry.requestBody.content["application/json"].schema;
+    expect(body.required).toEqual(expect.arrayContaining(["email", "name"]));
+    expect(body.required).not.toContain("password");
+    expect(body.properties.password).toMatchObject({ writeOnly: true, minLength: 15 });
+    const codes = (status: string) => collectCodes(entry.responses[status].content["application/json"].schema);
+    expect(codes("400")).toContain("PASSWORD_COMPROMISED");
+    expect(codes("503")).toContain("PASSWORD_CHECK_UNAVAILABLE");
+    expect(entry.security).toEqual([{ cookieAuth: [] }]);
+  });
+
   it.each([false, true])("published authentication options match the WebAuthn response (scoped=%s)", async scoped => {
     const options = await generateAuthenticationOptions({
       rpID: "example.test", userVerification: "required",

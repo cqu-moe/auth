@@ -6994,7 +6994,7 @@
         "tags": [
           "Admin"
         ],
-        "description": "Create a new user",
+        "description": "Requires a strongly authenticated administrator with permission to perform the operation. Specifying a role also requires recent admin authentication and role assignment permission.",
         "operationId": "post_api_v1_auth_admin_create_user",
         "security": [
           {
@@ -7008,56 +7008,58 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email",
+                  "name"
+                ],
                 "properties": {
                   "email": {
                     "type": "string",
-                    "description": "The email of the user"
-                  },
-                  "password": {
-                    "type": "string"
+                    "format": "email"
                   },
                   "name": {
+                    "type": "string"
+                  },
+                  "password": {
                     "type": "string",
-                    "description": "The name of the user"
+                    "writeOnly": true,
+                    "minLength": 15
                   },
                   "role": {
                     "anyOf": [
                       {
-                        "type": "string",
-                        "description": "The role of the user"
+                        "type": "string"
                       },
                       {
                         "type": "array",
                         "items": {
-                          "type": "string",
-                          "description": "The roles of user"
+                          "type": "string"
                         }
                       }
                     ]
                   },
                   "data": {
                     "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
+                    "additionalProperties": true
                   }
-                },
-                "required": [
-                  "email",
-                  "name"
-                ]
+                }
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "User created",
+            "description": "Successful response",
+            "headers": {},
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "user"
+                  ],
                   "properties": {
                     "user": {
                       "$ref": "#/components/schemas/AuthUser"
@@ -7068,22 +7070,135 @@
             }
           },
           "400": {
-            "content": {
-              "application/json": {
+            "description": "Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, INVALID_EMAIL, USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL, INVALID_ROLE_TYPE, YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE",
+            "headers": {
+              "Cache-Control": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "message"
-                  ]
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             },
-            "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "PASSWORD_TOO_SHORT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "PASSWORD_TOO_LONG"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "PASSWORD_COMPROMISED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_EMAIL"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "INVALID_ROLE_TYPE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -7104,19 +7219,111 @@
             "description": "Unauthorized. Due to missing or invalid authentication."
           },
           "403": {
-            "content": {
-              "application/json": {
+            "description": "Policy error: STRONG_AUTH_REQUIRED, RECENT_AUTH_REQUIRED, YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS, YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE, YOU_ARE_NOT_ALLOWED_TO_BAN_USERS; Forbidden. You do not have permission to access this resource or to perform this action.",
+            "headers": {
+              "Cache-Control": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    }
-                  }
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             },
-            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "STRONG_AUTH_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "RECENT_AUTH_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -7132,6 +7339,51 @@
               }
             },
             "description": "Not Found. The requested resource was not found."
+          },
+          "409": {
+            "description": "Policy error: ADMIN_STRONG_FACTOR_REQUIRED",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "ADMIN_STRONG_FACTOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported request media type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -7162,9 +7414,45 @@
               }
             },
             "description": "Internal Server Error. This is a problem with the server that you cannot fix."
+          },
+          "503": {
+            "description": "Policy error: PASSWORD_CHECK_UNAVAILABLE",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "PASSWORD_CHECK_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           }
         },
-        "summary": "POST auth /admin/create-user"
+        "summary": "Create an account, checking any supplied initial password against the password policy",
+        "x-auth-gate": "admin-session"
       }
     },
     "/api/v1/auth/admin/get-user": {
