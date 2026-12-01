@@ -27,6 +27,8 @@ import {
 const CQU_TICKET_SCOPE = /^cqu:ticket:([\w*]+)$/;
 
 type AdminContext = Context<HonoEnv>;
+type Auth = ReturnType<typeof createAuth>;
+type AuthAdapter = Awaited<Auth["$context"]>["adapter"];
 
 async function parseBody<T>(
   c: AdminContext,
@@ -53,12 +55,12 @@ function adminError(c: AdminContext, error: unknown) {
  * directly, bypassing the plugin's own checks.
  */
 async function hasOAuthClientPermission(
-  c: AdminContext,
+  auth: Auth,
+  headers: Headers,
   action: "create" | "update" | "delete"
 ) {
-  const auth = createAuth(c.env, c.req.raw);
   const result = await auth.api.userHasPermission({
-    headers: c.req.raw.headers,
+    headers,
     body: { permissions: { oauthClient: [action] } },
   });
   return result.success === true;
@@ -77,9 +79,8 @@ function rejected(c: AdminContext, message: string) {
   return problem(c, "FORBIDDEN", message, 403);
 }
 
-async function findClient(c: AdminContext, clientId: string) {
-  const ctx = await createAuth(c.env, c.req.raw).$context;
-  return ctx.adapter.findOne<OAuthClientRow>({
+function findClient(adapter: AuthAdapter, clientId: string) {
+  return adapter.findOne<OAuthClientRow>({
     model: "oauthClient",
     where: [{ field: "clientId", value: clientId }],
   });
@@ -95,12 +96,12 @@ export function createAdminOAuthClientsApi() {
   });
 
   api.post("/", requireRecentAdmin, async (c) => {
-    if (!(await hasOAuthClientPermission(c, "create"))) {
+    const auth = createAuth(c.env, c.req.raw);
+    if (!(await hasOAuthClientPermission(auth, c.req.raw.headers, "create"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
     const input = await parseBody(c, OAuthClientCreateBody);
     if (input instanceof Response) return input;
-    const auth = createAuth(c.env, c.req.raw);
     try {
       const result = await auth.api.adminCreateOAuthClient({
         headers: c.req.raw.headers,
@@ -117,7 +118,8 @@ export function createAdminOAuthClientsApi() {
   });
 
   api.patch("/:id", requireRecentAdmin, async (c) => {
-    if (!(await hasOAuthClientPermission(c, "update"))) {
+    const auth = createAuth(c.env, c.req.raw);
+    if (!(await hasOAuthClientPermission(auth, c.req.raw.headers, "update"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
     const input = await parseBody(c, OAuthClientPatchBody);
@@ -132,7 +134,8 @@ export function createAdminOAuthClientsApi() {
     if (Object.keys(dbUpdate).length === 0) {
       return problem(c, "NO_UPDATE", "没有可更新的字段", 400);
     }
-    const existing = await findClient(c, clientId);
+    const { adapter } = await auth.$context;
+    const existing = await findClient(adapter, clientId);
     if (!existing) return problem(c, "NOT_FOUND", "客户端不存在", 404);
     // Validate the merged config the way the provider's create path does, since
     // the adapter-direct write skips checkOAuthClient.
@@ -151,8 +154,7 @@ export function createAdminOAuthClientsApi() {
         dbUpdate.clientSecret = minted.hashed;
       }
     }
-    const ctx = await createAuth(c.env, c.req.raw).$context;
-    const updated = await ctx.adapter.update({
+    const updated = await adapter.update({
       model: "oauthClient",
       where: [{ field: "clientId", value: clientId }],
       update: { ...dbUpdate, updatedAt: new Date() },
@@ -166,7 +168,8 @@ export function createAdminOAuthClientsApi() {
   });
 
   api.delete("/:id", requireRecentAdmin, async (c) => {
-    if (!(await hasOAuthClientPermission(c, "delete"))) {
+    const auth = createAuth(c.env, c.req.raw);
+    if (!(await hasOAuthClientPermission(auth, c.req.raw.headers, "delete"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
     const clientId = c.req.param("id");
@@ -223,13 +226,15 @@ export function createAdminOAuthClientsApi() {
   });
 
   api.post("/:id/secrets", requireRecentAdmin, async (c) => {
-    if (!(await hasOAuthClientPermission(c, "update"))) {
+    const auth = createAuth(c.env, c.req.raw);
+    if (!(await hasOAuthClientPermission(auth, c.req.raw.headers, "update"))) {
       return rejected(c, "需要 OAuth 客户端写权限");
     }
     const input = await parseBody(c, OAuthClientSecretBody, true);
     if (input instanceof Response) return input;
     const clientId = c.req.param("id");
-    const existing = await findClient(c, clientId);
+    const { adapter } = await auth.$context;
+    const existing = await findClient(adapter, clientId);
     if (!existing) return problem(c, "NOT_FOUND", "客户端不存在", 404);
     // Public clients have no secret (mirrors the plugin's rotate): the token
     // endpoint still accepts requests without one, so writing one is misleading.
@@ -242,8 +247,7 @@ export function createAdminOAuthClientsApi() {
       );
     }
     const { plaintext, hashed } = await mintHashedClientSecret();
-    const ctx = await createAuth(c.env, c.req.raw).$context;
-    const updated = await ctx.adapter.update({
+    const updated = await adapter.update({
       model: "oauthClient",
       where: [{ field: "clientId", value: clientId }],
       update: { clientSecret: hashed },
