@@ -37,11 +37,8 @@ export default function TwoFactorSettings({ initialEnrollment }: { initialEnroll
     let current = true;
     setQrFailed(false);
     setQrDataUrl("");
-    void QRCode.toDataURL(secret.totpURI, {
-      errorCorrectionLevel: "M",
-      margin: 1,
-      width: 224,
-    }).then((dataUrl) => {
+    // Keep the encoder's four-module quiet zone and integer pixels per module.
+    void QRCode.toDataURL(secret.totpURI).then((dataUrl) => {
       if (current) setQrDataUrl(dataUrl);
     }).catch(() => {
       if (current) setQrFailed(true);
@@ -81,7 +78,7 @@ export default function TwoFactorSettings({ initialEnrollment }: { initialEnroll
           <p className="mt-1 text-sm text-muted-foreground">在验证器中添加账号，再输入应用生成的 6 位验证码。</p>
         </div>
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-6 max-sm:grid-cols-1">
-          {qrDataUrl ? <img src={qrDataUrl} alt="二次验证二维码" width={176} height={176} className="security-qr" /> : (
+          {qrDataUrl ? <img src={qrDataUrl} alt="二次验证二维码" width={232} height={232} className="security-qr" /> : (
             <div className="security-qr grid place-items-center text-sm" role="status" aria-busy={!qrFailed}>
               {qrFailed ? "请改用手动密钥" : <>
                 <Skeleton className="size-full rounded-md" aria-hidden="true" />
