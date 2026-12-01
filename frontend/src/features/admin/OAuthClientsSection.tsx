@@ -431,15 +431,17 @@ function OAuthClientEditor({
           return;
         }
         // Switching a public client to confidential mints a new secret, returned
-        // once — surface it like create/rotate.
+        // once — surface it like create/rotate before saving CQU scopes, so a
+        // scope failure cannot discard it. A retry PATCHes again; the server only
+        // mints when no secret exists yet.
         const patchBody = (await res.json()) as {
           data?: { client_secret?: string };
         };
-        const ok = await saveCquScopes(targetId);
-        if (!ok) return;
         if (patchBody.data?.client_secret) {
           onCreated({ clientId: targetId, clientSecret: patchBody.data.client_secret });
         }
+        const ok = await saveCquScopes(targetId);
+        if (!ok) return;
         onSaved();
       } else {
         const res = await adminFetch(`/admin/oauth-clients`, {
