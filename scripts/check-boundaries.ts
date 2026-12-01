@@ -8,8 +8,9 @@ type ImportGraph = Record<string, string[]>;
 // Files that only support tests. Production code must not import them, and
 // they never enter the production graph, so a cycle through a test helper
 // cannot hide behind an excluded node.
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const TEST_FILE = /\.(?:test|spec|fixtures)\.[cm]?[jt]sx?$/;
 const TEST_DIRECTORY = /(?:^|\/)(?:test-utils|__tests__|__mocks__)\//;
+const ROOT_TEST_DIRECTORY = /^test\//;
 
 function compilerOptions(configPath: string) {
   const { config, error } = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -84,7 +85,7 @@ function importCycles(graph: ImportGraph): string[] {
 }
 
 function isTestFile(name: string) {
-  return TEST_FILE.test(name) || TEST_DIRECTORY.test(name);
+  return TEST_FILE.test(name) || TEST_DIRECTORY.test(name) || ROOT_TEST_DIRECTORY.test(name);
 }
 
 export function checkBoundaries(root: string) {

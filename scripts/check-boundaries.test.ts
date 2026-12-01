@@ -133,6 +133,59 @@ describe("production imports", () => {
     ]);
   });
 
+  it.each([
+    { directory: "src", extension: ".ts", specifier: "./value.fixtures" },
+    { directory: "shared", extension: ".tsx", specifier: "./value.fixtures" },
+    { directory: "frontend/src", extension: ".mts", specifier: "./value.fixtures.mts" },
+    { directory: "frontend/src", extension: ".cts", specifier: "./value.fixtures.cts" },
+  ])("excludes $directory fixtures ($extension) from the production graph", ({ directory, extension, specifier }) => {
+    const production = `${directory}/value${extension}`;
+    const result = checkBoundaries(fixture({
+      [production]: `import { example } from "${specifier}"; export const value = example;\n`,
+      [`${directory}/value.fixtures${extension}`]: 'import { value } from "./value"; export const example = value;\n',
+    }));
+    expect(result.errors).toEqual([
+      `${production}: production import reaches a test-only file: ${specifier}`,
+    ]);
+    expect(result.imports).toEqual({ [production]: [] });
+  });
+
+  it("treats the repository-root test directory as test-only", () => {
+    const result = checkBoundaries(fixture({
+      "src/root.ts": 'import { helper } from "../test/do/helpers"; export const root = helper;\n',
+      "shared/root.ts": 'import { helper } from "../test/do/helpers"; export const root = helper;\n',
+      "frontend/src/root.tsx": 'import { helper } from "../../test/do/helpers"; export const root = helper;\n',
+      "src/production.ts": 'import { production } from "./test/production"; export const value = production;\n',
+      "src/test/production.ts": "export const production = 1;\n",
+      "test/do/helpers.ts": 'import { root } from "../../src/root"; export const helper = root;\n',
+    }));
+    expect(result.errors).toEqual([
+      "frontend/src/root.tsx: production import reaches a test-only file: ../../test/do/helpers",
+      "shared/root.ts: production import reaches a test-only file: ../test/do/helpers",
+      "shared/root.ts: shared import is not runtime-neutral: ../test/do/helpers",
+      "src/root.ts: production import reaches a test-only file: ../test/do/helpers",
+    ]);
+    expect(result.imports).toEqual({
+      "frontend/src/root.tsx": [],
+      "shared/root.ts": [],
+      "src/production.ts": ["src/test/production.ts"],
+      "src/root.ts": [],
+      "src/test/production.ts": [],
+    });
+  });
+
+  it("keeps production modules named fixtures without the .fixtures suffix", () => {
+    const result = checkBoundaries(fixture({
+      "src/fixtures.ts": "export const fixture = 1;\n",
+      "src/value.ts": 'import { fixture } from "./fixtures"; export const value = fixture;\n',
+    }));
+    expect(result.errors).toEqual([]);
+    expect(result.imports).toEqual({
+      "src/fixtures.ts": [],
+      "src/value.ts": ["src/fixtures.ts"],
+    });
+  });
+
   it("keeps test helpers reachable from other test helpers without reporting a production cycle", () => {
     const result = checkBoundaries(fixture({
       "src/a.ts": "export const a = 1;\n",
