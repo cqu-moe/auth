@@ -59,6 +59,22 @@ async function hashStoredToken(token: string): Promise<string> {
   return base64Url.encode(new Uint8Array(digest), { padding: false });
 }
 
+// The provider stores the hash as the verification identifier and records the
+// account in the authorization grant. Only use that persisted identity to scope
+// the write fence; the provider still validates and consumes the grant.
+export async function authorizationCodeOwner(db: D1Database, code: unknown) {
+  if (typeof code !== "string" || !code) return null;
+  return db.prepare(`SELECT CASE WHEN json_valid(value) THEN
+    CASE WHEN json_extract(value,'$.type')='authorization_code' THEN json_extract(value,'$.userId') END
+    END AS owner FROM verification WHERE identifier=?`).bind(await hashStoredToken(code)).first<string>("owner");
+}
+
+// The provider can still exchange an outstanding authorization code after the original session has ended.
+export function deletePendingOAuthCodes(db: D1Database, userId: string) {
+  return db.prepare(`DELETE FROM verification WHERE CASE WHEN json_valid(value) THEN
+    json_extract(value,'$.type')='authorization_code' AND json_extract(value,'$.userId')=? ELSE 0 END`).bind(userId);
+}
+
 // Ban cascade: better-auth banUser only deletes session rows, while OAuth
 // access/refresh tokens survive and keep minting Bearer tokens via the
 // refresh grant. Mirror the client-deletion cascade at user level.
@@ -97,7 +113,7 @@ export async function assertRefreshTokenUserNotBanned(
   refreshToken: unknown,
   rotationReplayClientId?: string,
   independentDeviceGrant = false
-): Promise<void> {
+): Promise<string | undefined> {
   if (typeof refreshToken !== "string" || refreshToken.length === 0) return;
   const row = await adapter.findOne<RefreshTokenRow>({
     model: "oauthRefreshToken",
@@ -128,7 +144,7 @@ export async function assertRefreshTokenUserNotBanned(
     model: "session", where: [{ field: "id", value: row.sessionId }],
   }) : null;
   if (user && !isBanned(user) && (independentDeviceGrant ||
-      session?.userId === row.userId && new Date(session.expiresAt).getTime() > Date.now())) return;
+      session?.userId === row.userId && new Date(session.expiresAt).getTime() > Date.now())) return row.userId;
   throw new APIError("BAD_REQUEST", {
     code: "INVALID_GRANT",
     message: "invalid refresh token",

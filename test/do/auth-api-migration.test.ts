@@ -94,7 +94,7 @@ describe("Better Auth v1 migration", () => {
     }
   });
 
-  it("keeps the OTP rate-limit bucket canonical and rejects its legacy path", async () => {
+  it("rate-limits retired email OTP requests and rejects the legacy API prefix", async () => {
     const fixture = await createApiFixture();
     try {
       const headers = await fixture.signIn("user");
@@ -117,7 +117,7 @@ describe("Better Auth v1 migration", () => {
       for (const path of paths) {
         statuses.push((await fixture.request(path, { method: "POST", headers, body })).status);
       }
-      expect(statuses).toEqual([200, 200, 200, 429]);
+      expect(statuses).toEqual([400, 400, 400, 429]);
       expect((await fixture.request("/api/auth/email-otp/send-verification-otp", {
         method: "POST", headers, body,
       })).status).toBe(404);
@@ -225,6 +225,8 @@ describe("Better Auth v1 migration", () => {
         "SELECT id, email FROM user WHERE email = ?"
       ).bind(session.user.email).first<{ id: string; email: string }>();
       expect(storedUser?.email).toBe(session.user.email);
+      // Reset links are only issued for a currently verified mailbox.
+      await fixture.database.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").bind(storedUser!.id).run();
       const requestHeaders = new Headers({
         "content-type": "application/json",
         origin: "http://localhost:8787",
@@ -242,16 +244,24 @@ describe("Better Auth v1 migration", () => {
       expect(retired.status).toBe(404);
       await expect(retired.json()).resolves.toMatchObject({ status: 404, code: "NOT_FOUND" });
 
-      const callback = `/api/v1/auth/reset-password/${encodeURIComponent(resetToken)}?callbackURL=${encodeURIComponent("/reset-password/confirm")}`;
+      const callback = `/api/v1/auth/reset-password/${encodeURIComponent(resetToken)}?callbackURL=${encodeURIComponent("/recover")}`;
       const opened = await fixture.request(callback);
       expect(opened.status).toBe(302);
       const destination = new URL(opened.headers.get("location")!, "http://localhost:8787");
-      expect(destination.pathname).toBe("/reset-password/confirm");
-      const token = destination.searchParams.get("token");
+      expect(destination.pathname).toBe("/recover");
+      expect(destination.searchParams.has("token")).toBe(false);
+      const token = new URLSearchParams(destination.hash.slice(1)).get("token");
       expect(token).toBeTruthy();
 
+      // The opening browser must continue explicitly before it may write.
+      const openerHeaders = new Headers(requestHeaders);
+      const bound = await fixture.request("/api/v1/auth/password-reset/open", {
+        method: "POST", headers: openerHeaders, body: JSON.stringify({ token }),
+      });
+      expect(bound.status).toBe(200);
+      mergeSetCookies(openerHeaders, bound);
       const reset = await fixture.request("/api/v1/auth/reset-password", {
-        method: "POST", headers: requestHeaders,
+        method: "POST", headers: openerHeaders,
         body: JSON.stringify({ token, newPassword: "new-local-password" }),
       });
       expect(reset.status).toBe(200);

@@ -1,5 +1,12 @@
 import type { HttpOperation } from "../operations";
 import { buildAuthPolicy, securityForPolicy } from "../auth-policy";
+import {
+  SECURITY_MODEL_SCHEMAS,
+  securityModelErrorResponses,
+  securityModelExtensions,
+  securityModelProblemSchema,
+  securityModelOperation,
+} from "./security-model";
 import { z } from "@hono/zod-openapi";
 import { CreateCquBindingBody, CquCredentialsBody } from "../v1/cqu-binding.schema";
 import { QuickloginPreferenceBody } from "../v1/cqu-quicklogin.schema";
@@ -33,7 +40,13 @@ function operationId(operation: HttpOperation) {
 }
 
 function securityFor(operation: HttpOperation) {
-  return securityForPolicy(buildAuthPolicy([operation])[0].policy);
+  // Accept both runtime `:param` and OpenAPI `{param}` spellings; the policy
+  // ledger is keyed by the runtime form.
+  const runtimeOperation = {
+    ...operation,
+    path: operation.path.replace(/\{([^}]+)\}/g, ":$1"),
+  };
+  return securityForPolicy(buildAuthPolicy([runtimeOperation])[0].policy);
 }
 
 function successSchemaFor(operation: HttpOperation): Record<string, unknown> {
@@ -41,6 +54,8 @@ function successSchemaFor(operation: HttpOperation): Record<string, unknown> {
   const data = (schema: Record<string, unknown>) => ({
     type: "object", required: ["data"], properties: { data: schema },
   });
+  const contract = securityModelOperation(operation.method, operation.path);
+  if (contract) return structuredClone(contract.success);
   if (operation.method === "DELETE" || operation.method === "OPTIONS" ||
       operation.path.endsWith("/cqu/binding/events") ||
       operation.path.includes("/quicklogin")) return {};
@@ -175,6 +190,8 @@ function requestSchemaFor(operation: HttpOperation): Record<string, unknown> | u
     return result;
   };
   const path = operation.path.replace(/^\/api\/(?:v1\/)?admin/, "/admin");
+  const contract = securityModelOperation(operation.method, operation.path);
+  if (contract) return contract.request ? structuredClone(contract.request) : undefined;
   if (operation.path === "/api/v1/cqu/service-tickets" && operation.method === "POST") {
     return schema(TicketTargetSchema);
   }
@@ -237,6 +254,7 @@ function requestSchemaFor(operation: HttpOperation): Record<string, unknown> | u
 }
 
 function successStatuses(operation: HttpOperation): string[] {
+  if (securityModelOperation(operation.method, operation.path)) return ["200"];
   if (operation.method === "DELETE") return ["204"];
   if (operation.path.endsWith("/cqu/binding/events")) return ["101"];
   if (operation.path.endsWith("/cqu/binding") && operation.method === "POST") return ["200", "201"];
@@ -253,6 +271,7 @@ function responsesFor(
   hasJsonBody: boolean
 ) {
   const responses: Record<string, unknown> = {};
+  const contract = securityModelOperation(operation.method, operation.path);
   const sensitive = operation.path.startsWith("/api/v1/admin/") ||
     operation.path.startsWith("/api/v1/cqu/");
   for (const status of successStatuses(operation)) {
@@ -266,9 +285,30 @@ function responsesFor(
     };
     else responses[status] = {
       description: status === "201" ? "Created" : "Successful response",
-      ...(sensitive ? { headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } } } : {}),
+      headers: {
+        ...(sensitive ? { "Cache-Control": { schema: { type: "string", const: "no-store" } } } : {}),
+        ...(contract?.headers ?? {}),
+      },
       content: { "application/json": { schema } },
     };
+  }
+  if (contract) {
+    // Every documented code is a stable value the frontend can branch on.
+    Object.assign(responses, securityModelErrorResponses(contract));
+    addContractTurnstileErrors(contract, responses);
+    if (!contract.native && hasJsonBody && !responses["415"]) {
+      responses["415"] = {
+        description: "Unsupported request media type",
+        content: { "application/problem+json": { schema: securityModelProblemSchema(["INVALID_BODY"]) } },
+      };
+    }
+    if (hasJsonBody && !responses["415"]) {
+      responses["415"] = {
+        description: "Unsupported request media type",
+        content: { "application/json": { schema: { $ref: "#/components/schemas/AuthError" } } },
+      };
+    }
+    return responses;
   }
   const hasValidatedQuery =
     (operation.path.endsWith("/admin/users") && operation.method === "GET") ||
@@ -306,17 +346,87 @@ function responsesFor(
     );
   }
   if (hasJsonBody) responses["415"] = problemResponse("Unsupported request media type");
+  if (operation.path === "/api/v1/admin/users/:id" && operation.method === "PATCH") {
+    responses["401"] = problemResponse("Not authenticated");
+    responses["403"] = problemResponse("Administrator permission or recent strong authentication required");
+    responses["409"] = problemResponse(
+      "Target lacks a strong factor for management, or another state conflict",
+      "ADMIN_STRONG_FACTOR_REQUIRED"
+    );
+    responses["500"] = problemResponse("Revocation or server failure; role unchanged");
+  }
   return responses;
+}
+
+const TURNSTILE_FORBIDDEN = {
+  type: "object",
+  required: ["code", "message"],
+  properties: {
+    code: { enum: ["TURNSTILE_REQUIRED", "TURNSTILE_FAILED"] },
+    message: { type: "string" },
+  },
+};
+const TURNSTILE_UNAVAILABLE = {
+  type: "object",
+  required: ["code", "message"],
+  properties: { code: { const: "TURNSTILE_UNAVAILABLE" }, message: { type: "string" } },
+};
+
+/**
+ * Contract operations that declare the Turnstile header also document the
+ * verifier's 403/503 outcomes. Native routes keep Better Auth's error shape;
+ * new business routes use Problem Details.
+ */
+function addContractTurnstileErrors(
+  contract: ReturnType<typeof securityModelOperation> & object,
+  responses: Record<string, unknown>
+) {
+  if (!contract.parameters?.some((parameter) => parameter.in === "header" && parameter.name === "x-turnstile-token")) return;
+  for (const [status, turnstileSchema] of [["403", TURNSTILE_FORBIDDEN], ["503", TURNSTILE_UNAVAILABLE]] as const) {
+    const existing = responses[status] as { content?: Record<string, unknown> } | undefined;
+    const contentType = contract.native ? "application/json" : "application/problem+json";
+    const json = existing?.content?.[contentType] as { schema?: unknown } | undefined;
+    if (!contract.native) {
+      const codes = collectContractErrorCodes(json?.schema);
+      responses[status] = {
+        ...(existing ?? { description: "Turnstile verification failed or unavailable" }),
+        content: { ...existing?.content, [contentType]: { schema: securityModelProblemSchema([
+          ...codes,
+          ...(status === "403" ? ["TURNSTILE_REQUIRED", "TURNSTILE_FAILED"] : ["TURNSTILE_UNAVAILABLE"]),
+        ]) } },
+      };
+      continue;
+    }
+    const branches = [
+      ...((json?.schema as { anyOf?: unknown[] } | undefined)?.anyOf ?? (json?.schema ? [json.schema] : [])),
+      turnstileSchema,
+    ];
+    responses[status] = {
+      ...(existing ?? { description: "Turnstile verification failed or unavailable" }),
+      content: { ...existing?.content, [contentType]: { schema: { anyOf: branches } } },
+    };
+  }
+}
+
+function collectContractErrorCodes(schema: unknown): string[] {
+  if (!schema || typeof schema !== "object") return [];
+  const branch = schema as { anyOf?: unknown[]; allOf?: unknown[]; properties?: { code?: { const?: string; enum?: string[] } } };
+  if (branch.anyOf) return branch.anyOf.flatMap(collectContractErrorCodes);
+  if (branch.allOf) return branch.allOf.flatMap(collectContractErrorCodes);
+  const code = branch.properties?.code;
+  return code?.enum ?? (code?.const ? [code.const] : []);
 }
 
 export function buildOpenApiDocument(operations: readonly HttpOperation[]) {
   const paths: Record<string, Record<string, unknown>> = {};
   for (const operation of operations) {
     const path = openApiPath(operation.path);
+    const contract = securityModelOperation(operation.method, operation.path);
     const parameters: Array<Record<string, unknown>> = [...path.matchAll(/\{([^}]+)\}/g)].map((match) => ({
       name: match[1], in: "path", required: true,
       schema: { type: "string", minLength: 1 },
     }));
+    if (contract?.parameters) parameters.push(...structuredClone(contract.parameters));
     if (operation.path === "/api/cqu/service-ticket" && operation.method === "GET") {
       parameters.push(
         { name: "service", in: "query", required: false, schema: { type: "string" } },
@@ -333,11 +443,12 @@ export function buildOpenApiDocument(operations: readonly HttpOperation[]) {
     const requestSchema = requestSchemaFor(operation);
     const entry: Record<string, unknown> = {
       operationId: operationId(operation),
-      summary: `${operation.method} ${operation.path}`,
+      summary: contract?.summary ?? `${operation.method} ${operation.path}`,
       parameters,
       security: securityFor(operation),
       responses: responsesFor(operation, successSchema, requestSchema !== undefined),
     };
+    if (contract) Object.assign(entry, securityModelExtensions(contract));
     if (operation.path === "/api/v1/cqu/binding" && operation.method === "POST") {
       entry["x-runtime-origin"] = "same-origin-website";
     }
@@ -377,6 +488,7 @@ export function buildOpenApiDocument(operations: readonly HttpOperation[]) {
         twoFactorCookie: { type: "apiKey", in: "cookie", name: "__Host-auth-v2.two_factor" },
       },
       schemas: {
+        ...SECURITY_MODEL_SCHEMAS,
         ApiProblem: {
           type: "object",
           additionalProperties: false,

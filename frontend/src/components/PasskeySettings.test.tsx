@@ -5,11 +5,11 @@ import { click, cleanupUi, renderUi, setInputValue, settleUi, submit } from "../
 import PasskeySettings from "./PasskeySettings";
 
 const api = vi.hoisted(() => ({
-  listUserPasskeys: vi.fn(), addPasskey: vi.fn(), updatePasskey: vi.fn(), deletePasskey: vi.fn(),
+  listUserPasskeys: vi.fn(), addPasskey: vi.fn(), updatePasskey: vi.fn(),
 }));
-const authenticate = vi.hoisted(() => vi.fn());
 vi.mock("../lib/auth-client", () => ({ authClient: { passkey: api } }));
-vi.mock("../lib/recent-authentication", () => ({ requestAuthentication: authenticate }));
+const securityRequest = vi.hoisted(() => vi.fn());
+vi.mock("../lib/security-request", () => ({ securityRequest }));
 const button = (name: string) => Array.from(document.querySelectorAll("button")).find(item => item.textContent === name)!;
 const input = () => document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
 const form = () => document.querySelector<HTMLFormElement>('[role="dialog"] form')!;
@@ -18,8 +18,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
   api.listUserPasskeys.mockResolvedValue({ data: [{ id: "key-1", name: "1Password" }], error: null });
-  for (const method of [api.addPasskey, api.updatePasskey, api.deletePasskey]) method.mockResolvedValue({ error: null });
-  authenticate.mockResolvedValue(true);
+  for (const method of [api.addPasskey, api.updatePasskey]) method.mockResolvedValue({ error: null });
+  securityRequest.mockResolvedValue({ status: true, sessionRotated: true });
 });
 afterEach(async () => { await cleanupUi(); vi.unstubAllGlobals(); });
 
@@ -73,20 +73,22 @@ it("keeps the persisted name until a rename succeeds and blocks duplicate submis
   expect(document.body.textContent).toContain("我的电脑");
 });
 
-it("requires deletion confirmation and never writes when identity verification is cancelled", async () => {
+it("requires deletion confirmation and never writes when the user cancels", async () => {
   await renderUi(createElement(PasskeySettings));
   await click(button("删除"));
-  expect(api.deletePasskey).not.toHaveBeenCalled();
+  expect(securityRequest).not.toHaveBeenCalled();
   await click(button("取消"));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
   await click(button("删除"));
-  authenticate.mockResolvedValueOnce(false);
+  securityRequest.mockRejectedValueOnce(new Error("请重新验证身份后继续"));
   await submit(form());
-  expect(api.deletePasskey).not.toHaveBeenCalled();
+  expect(securityRequest).toHaveBeenLastCalledWith("passkey/delete-passkey", { id: "key-1", confirm: true });
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-  api.listUserPasskeys.mockResolvedValue({ data: [], error: null });
+  securityRequest.mockResolvedValueOnce({ status: true, sessionRotated: true });
   await submit(form());
-  expect(api.deletePasskey).toHaveBeenCalledWith({ id: "key-1" });
-  expect(document.activeElement).toBe(button("添加 Passkey"));
+  expect(securityRequest).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it("distinguishes a failed list request from an empty account and allows retry", async () => {

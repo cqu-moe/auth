@@ -1,7 +1,8 @@
+import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { administrator, newMember, restore, request, setRole, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
-import { createVerifiedAccount, enrollTotp, protectArtifacts } from './auth-fixture';
+import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn, unlockPersonalSudo } from './auth-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
 import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture } from './turnstile.mjs';
@@ -26,7 +27,12 @@ test('strong ordinary administrators retain allowed actions but cannot acquire s
   const reviewerCookies = await saveCookies();
   await restore(fixture, admin.cookies);
   await setRole(fixture, 'reviewer', '管理员');
+  // Granting the role revoked every reviewer session; sign in again.
   await restore(fixture, reviewerCookies);
+  await signIn(fixture, reviewer.account);
+  await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
+  await screen.getByRole('button', '完成验证').click();
+  await expect(browser).toHaveURL(/\/settings$/);
   await adminProof(fixture, reviewer.account, 'mfaTotp');
   expect((await request('/api/v1/admin/users')).status).toBe(200);
   const before = await request(`/api/v1/admin/users/${admin.user.id}/entitlements`);
@@ -60,7 +66,8 @@ test('strong ordinary administrators retain allowed actions but cannot acquire s
   expect({ status: sessions.status, code: sessions.body.code }).toEqual({ status: 403, code: 'YOU_ARE_NOT_ALLOWED_TO_LIST_USERS_SESSIONS' });
   const revoke = await request('/api/v1/auth/admin/revoke-user-session', 'POST', { sessionToken: admin.session.token });
   expect({ status: revoke.status, code: revoke.body.code }).toEqual({ status: 403, code: 'YOU_ARE_NOT_ALLOWED_TO_REVOKE_USERS_SESSIONS' });
-  expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
+  // The role change's re-login and proof steps share this 60s session-read bucket.
+  expect((await sessionAfterRateLimit(admin.cookies)).body.user.id).toBe(admin.user.id);
   expect((await request(`/api/v1/admin/users/${admin.user.id}/entitlements`)).body.data).toEqual(before.body.data);
   expect((await request(`/api/v1/admin/users/${reviewer.user.id}`)).body.data.role).toBe('admin');
   expect((await request(`/api/v1/admin/users/${admin.user.id}`)).body.data.banned).toBe(false);
@@ -132,20 +139,18 @@ test('managed invitations apply saved presets at real registration and revoked i
   expect(revokedRead.body.data.find((item: { code: string }) => item.code === revoked.code).status).toBe('revoked');
   await surface().context().clearCookies();
   await app.open('/register');
-  await screen.getByLabel('昵称').fill('Synthetic invitee');
-  await screen.getByLabel('邮箱', { exact: true }).fill(credentials.user('invitee').username);
-  await browser.locator('#password').fill(credentials.user('invitee').password);
-  await browser.locator('#confirmPassword').fill(credentials.user('invitee').password);
+  await selectEmail(screen, credentials.user('invitee').username);
   await screen.getByLabel('邀请码').fill(secrets.get('managedInvitation'));
-  const rejected = responseFor(/\/api\/v1\/auth\/sign-up\/email$/, 'POST');
-  await screen.getByRole('button', '注册', { exact: true }).click();
-  expect((await rejected).status).toBe(400);
+  const rejected = responseFor(/\/api\/v1\/auth\/registration\/requests$/, 'POST');
+  await screen.getByRole('button', '发送验证邮件', { exact: true }).click();
+  expect((await rejected).status).toBe(409);
+  await expect(screen.getByLabel('昵称')).toHaveCount(0);
   await expect(screen.getByText(/邀请码.*(无效|撤销)/)).toBeVisible();
   expect((await request('/api/v1/auth/get-session')).body).toBeNull();
 });
 afterEach(async () => { expect(unexpected).toEqual([]); });
 
-test('administrator users and roles persist while ordinary and weak sessions cannot enter', async fixture => {
+test('administrator users and roles persist while ordinary and weak sessions cannot enter', { timeout: 180000 }, async fixture => {
   const { app, screen, browser } = fixture;
   await app.open('/login');
   if (process.env.AUTH_E2E_BREAK_ASSERTION === '1') {
@@ -153,6 +158,8 @@ test('administrator users and roles persist while ordinary and weak sessions can
   }
   const admin = await administrator(fixture, true);
   const member = await newMember(fixture);
+  // A management role now requires a verified factor before it is granted.
+  await enrollTotp(fixture, member.account, { rejectWrong: false });
   await app.open('/admin/users');
   await expect(browser).toHaveURL(/\/settings$/);
   for (const path of ['/api/v1/admin/users', '/api/v1/admin/registration-invitations', '/api/v1/admin/oauth-clients']) {
@@ -164,15 +171,22 @@ test('administrator users and roles persist while ordinary and weak sessions can
   await setRole(fixture, 'member', '管理员');
   await expect(userRow(fixture, member.user.email)).toContainText('管理员');
   expect((await request(`/api/v1/admin/users/${member.user.id}`)).body.data.role).toBe('admin');
-  await restore(fixture, member.cookies);
-  await expect(screen.getByRole('heading', '验证管理身份')).toBeVisible();
-  const weak = await request('/api/v1/admin/users');
-  expect({ status: weak.status, code: weak.body.code }).toEqual({ status: 403, code: 'STRONG_AUTH_REQUIRED' });
+  // The saved member device cannot access any management resource after the grant.
+  expect((await request('/api/v1/admin/users', 'GET', undefined, member.cookies)).status).toBe(401);
+  await surface().context().clearCookies();
+  await signIn(fixture, member.account);
+  await fixture.browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
+  await fixture.screen.getByRole('button', '完成验证').click();
+  await expect(browser).toHaveURL(/\/settings/);
+  // TOTP admission is strong, but a fresh administrator still lacks the
+  // admin-purpose proof for the first management write.
+  await fixture.app.open('/admin/users');
+  await expect(screen.getByRole('heading', '用户管理', { exact: true })).toBeVisible();
+  const unproven = await request(`/api/v1/admin/users/${admin.user.id}`, 'PATCH', { role: 'admin' });
+  expect({ status: unproven.status, code: unproven.body.code }).toEqual({ status: 403, code: 'RECENT_AUTH_REQUIRED' });
 
-  await restore(fixture, admin.cookies);
-  await browser.reload();
-  await expect(userRow(fixture, member.user.email)).toContainText('管理员');
-  expect((await request(`/api/v1/admin/users/${member.user.id}`)).body.data.role).toBe('admin');
+  // The operator remains admitted after the target re-authenticates.
+  expect((await request(`/api/v1/admin/users/${member.user.id}`, 'GET', undefined, admin.cookies)).body.data.role).toBe('admin');
 });
 
 test('administrator ban and unban change real access while self ban is rejected', async fixture => {
@@ -188,7 +202,7 @@ test('administrator ban and unban change real access while self ban is rejected'
   await restore(fixture, member.cookies, '/settings');
   await expect(browser).toHaveURL(/login/);
   expect((await request('/api/v1/auth/get-session')).body).toBeNull();
-  await screen.getByLabel('邮箱', { exact: true }).fill(member.account.username);
+  await selectEmail(screen, member.account.username);
   await browser.locator('#password').fill(member.account.password);
   const blockedLogin = browser.waitForResponse(/\/api\/v1\/auth\/sign-in\/email$/);
   await screen.getByRole('button', '登录', { exact: true }).click();
@@ -284,24 +298,30 @@ test('administrator session revocation preserves other devices and user session 
   const other = await request('/api/v1/auth/get-session', 'GET', undefined, otherCookies);
   expect(other.body.user.id).toBe(member.user.id);
   await protectArtifacts([other.body.session.token]);
+  await unlockPersonalSudo(fixture, member.account, '/settings/security/devices');
+  await expect(screen.getByRole('heading', '登录设备', { exact: true })).toBeVisible();
   await screen.getByRole('button', '查看登录设备').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(2);
   const ownSessions = await request('/api/v1/auth/list-sessions');
-  expect(ownSessions.body.every((session: { userId: string }) => session.userId === member.user.id)).toBe(true);
-  const crossOwner = await request('/api/v1/auth/revoke-session', 'POST', { token: admin.session.token });
-  expect(crossOwner.status).toBe(200); // Native non-owner revocation is deliberately a no-op.
+  expect(ownSessions.body.map((session: { id: string }) => session.id).sort()).toEqual([member.session.id, other.body.session.id].sort());
+  const crossOwner = await request('/api/v1/auth/revoke-session', 'POST', { sessionId: admin.session.id });
+  expect(crossOwner.status).toBe(404);
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
   const adminDenial = await request('/api/v1/auth/admin/revoke-user-session', 'POST', { sessionToken: admin.session.token });
   expect(adminDenial.status).toBe(403);
   const listed = await request('/api/v1/auth/admin/list-user-sessions', 'POST', { userId: member.user.id }, admin.cookies);
   expect(listed.status).toBe(200);
   expect(listed.body.sessions.length).toBe(2);
-  const revoked = await request('/api/v1/auth/admin/revoke-user-session', 'POST', { sessionToken: other.body.session.token }, admin.cookies);
+  const management = listed.body.sessions.find((s: { id: string }) => s.id === other.body.session.id);
+  expect(Boolean(management && management.token !== other.body.session.token)).toBe(true);
+  const revoked = await request('/api/v1/auth/admin/revoke-user-session', 'POST', { sessionToken: management.token }, admin.cookies);
   expect({ status: revoked.status, success: revoked.body.success }).toEqual({ status: 200, success: true });
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, otherCookies)).body).toBeNull();
   expect((await request('/api/v1/auth/get-session')).body.user.id).toBe(member.user.id);
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
   await browser.reload();
+  // Sudo survives a reload inside its fixed window, so the list reloads unlocked.
+  await expect(screen.getByRole('button', '查看登录设备')).toBeVisible();
   await screen.getByRole('button', '查看登录设备').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(1);
 });
@@ -413,12 +433,10 @@ test('saved registration policy and default entitlements govern a real signup wi
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, memberCookies)).body.caps.feed.access).toBe(true);
   await surface().context().clearCookies();
   await app.open('/register');
-  await screen.getByLabel('昵称').fill('Synthetic invitee');
-  await screen.getByLabel('邮箱', { exact: true }).fill(credentials.user('invitee').username);
-  await browser.locator('#password').fill(credentials.user('invitee').password);
-  await browser.locator('#confirmPassword').fill(credentials.user('invitee').password);
-  await screen.getByRole('button', '注册', { exact: true }).click();
-  await expect(screen.getByText('请输入邀请码', { exact: true })).toBeVisible();
-  await expect(browser).toHaveURL(/register/);
+  await selectEmail(screen, credentials.user('invitee').username);
+  await screen.getByRole('button', '发送验证邮件', { exact: true }).click();
+  expect(await browser.evaluate(() => document.querySelector<HTMLInputElement>('#invitationCode')?.validity.valueMissing === true)).toBe(true);
+  await expect(screen.getByLabel('验证码', {exact: true})).toHaveCount(0);
+  await expect(browser).toHaveURL(/login/);
   expect((await request('/api/v1/auth/get-session')).body).toBeNull();
 });

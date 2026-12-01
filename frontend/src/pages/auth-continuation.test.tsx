@@ -10,12 +10,12 @@ import { withRedirectParam } from "../lib/post-login-redirect";
 import EntryLayout from "../components/EntryLayout";
 import Login from "./Login";
 import Register from "./Register";
-import ResetPassword from "./ResetPassword";
-import ResetPasswordConfirm from "./ResetPasswordConfirm";
-import VerifyEmail from "./VerifyEmail";
+import Recover from "./Recover";
+import EmailProof from "./EmailProof";
+import { LegacyResetRedirect } from "../App";
 
 // ThemeProvider 监听系统主题偏好，node/jsdom 测试环境没有 matchMedia。
-vi.stubGlobal("matchMedia", (query: string) => ({
+const matchMedia = (query: string) => ({
   matches: false,
   media: query,
   onchange: null,
@@ -24,7 +24,7 @@ vi.stubGlobal("matchMedia", (query: string) => ({
   addEventListener: () => undefined,
   removeEventListener: () => undefined,
   dispatchEvent: () => false,
-}));
+});
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,6 +60,16 @@ vi.mock("../lib/auth-client", () => ({
   },
 }));
 
+vi.mock("../lib/api/auth-entry", () => ({
+  getAuthEntry: async () => ({ next: "login", methods: ["password", "passkey"] }),
+}));
+vi.mock("../lib/api/passkey-login", () => ({ signInWithEmailPasskey: authMocks.passkey }));
+
+async function selectEmail() {
+  setInput("#email", "user@example.com");
+  await act(async () => container.querySelector("form")!.requestSubmit());
+}
+
 const service = "https://schedule.cqu.moe/dashboard?setup=1";
 const binding = withRedirectParam("/cqu/bind", service);
 
@@ -68,7 +78,7 @@ let root: Root;
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-location>{location.pathname + location.search}</output>;
+  return <output data-location>{location.pathname + location.search + location.hash}</output>;
 }
 
 async function renderPage(element: React.ReactElement, entry: string) {
@@ -101,6 +111,8 @@ function setInput(selector: string, value: string) {
 }
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", matchMedia);
+  vi.stubGlobal("PublicKeyCredential", class {});
   installPassingTurnstile();
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -111,6 +123,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 describe("authentication continuation links", () => {
@@ -118,7 +131,7 @@ describe("authentication continuation links", () => {
     let finish!: () => void;
     authMocks.refetch.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
     await renderPage(createElement(Login), "/login");
-    setInput("#email", "user@example.com");
+    await selectEmail();
     setInput("#password", "password123");
     await act(async () => {
       if (method === "password") container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -141,9 +154,9 @@ describe("authentication continuation links", () => {
     const loginEntry = withRedirectParam("/login", binding);
     await renderPage(createElement(Login), loginEntry);
     expect(container.textContent).toContain("继续使用重庆大学课表");
-    expect(anchor("立即注册")?.getAttribute("href")).toBe(withRedirectParam("/register", binding));
-    expect(container.querySelector("nav a")?.getAttribute("href")).toBe(withRedirectParam("/register", binding));
-    expect(anchor("忘记密码？")?.getAttribute("href")).toBe(withRedirectParam("/reset-password", binding));
+    await selectEmail();
+    expect(container.querySelector("nav a")?.getAttribute("href")).toBe("/");
+    expect(anchor("忘记密码？")?.getAttribute("href")).toBe(withRedirectParam("/recover", binding));
 
     await act(async () => root.unmount());
     root = createRoot(container);
@@ -156,11 +169,12 @@ describe("authentication continuation links", () => {
   it("does not show the Schedule source on ordinary auth pages", async () => {
     await renderPage(createElement(Login), "/login");
     expect(container.textContent).not.toContain("继续使用重庆大学课表");
-    expect(anchor("忘记密码？")?.getAttribute("href")).toBe("/reset-password");
+    await selectEmail();
+    expect(anchor("忘记密码？")?.getAttribute("href")).toBe("/recover");
   });
 
-  it("uses the nested binding target for the password reset callback and return link", async () => {
-    await renderPage(createElement(ResetPassword), withRedirectParam("/reset-password", binding));
+  it("sends the reset request to /recover with the nested binding target as the callback", async () => {
+    await renderPage(createElement(Recover), withRedirectParam("/recover", binding));
     setInput("#email", "user@example.com");
     await act(async () => {
       container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
@@ -169,67 +183,143 @@ describe("authentication continuation links", () => {
 
     expect(authMocks.requestPasswordReset).toHaveBeenCalledWith({
       email: "user@example.com",
-      redirectTo: withRedirectParam("/reset-password/confirm", binding),
+      redirectTo: withRedirectParam("/recover", binding),
     }, expect.objectContaining({ headers: expect.any(Object) }));
     expect(anchor("返回登录")?.getAttribute("href")).toBe(withRedirectParam("/login", binding));
   });
 
-  it("returns a successful password reset to login with the nested target", async () => {
-    const entry = `${withRedirectParam("/reset-password/confirm", binding)}&token=test-token`;
-    await renderPage(createElement(ResetPasswordConfirm), entry);
-    setInput("#password", "password-123");
-    setInput("#confirmPassword", "password-123");
+  it("requires an explicit continue on the opening browser before showing the new-password form", async () => {
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, requestId: "form-reference", expiresAt: "2026-11-30T13:00:00.000Z" }));
+    try {
+      const entry = `${withRedirectParam("/recover", binding)}&token=test-token`;
+      await renderPage(createElement(Recover), entry);
+      // Reading the link only shows the continue step; no password form yet.
+      expect(container.querySelector("form")).toBeNull();
+      expect(openFetch).not.toHaveBeenCalled();
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="继续"]')?.click();
+        await Promise.resolve();
+      });
+      expect(openFetch).toHaveBeenCalledWith("/api/v1/auth/password-reset/open", expect.objectContaining({ method: "POST" }));
+      expect(container.querySelector("form")).not.toBeNull();
+
+      setInput("#password", "correct-horse-battery-staple-125");
+      setInput("#confirmPassword", "correct-horse-battery-staple-125");
+      await act(async () => {
+        container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+
+      expect(authMocks.resetPassword).toHaveBeenCalledWith({
+        newPassword: "correct-horse-battery-staple-125",
+      }, { headers: { "x-auth-reset-request": "form-reference" } });
+      expect(container.querySelector("[data-location]")?.textContent).toBe(withRedirectParam("/login", binding));
+    } finally {
+      openFetch.mockRestore();
+    }
+  });
+
+  it("rejects a password shorter than 15 characters beside the field", async () => {
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, requestId: "form-reference", expiresAt: "2026-11-30T13:00:00.000Z" }));
+    try {
+      await renderPage(createElement(Recover), "/recover?token=test-token");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="继续"]')?.click();
+        await Promise.resolve();
+      });
+      setInput("#password", "password-123");
+      setInput("#confirmPassword", "password-123");
+      await act(async () => {
+        container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      expect(container.querySelector("#password-error")?.textContent).toBe("新密码至少需要 15 个字符");
+      expect(authMocks.resetPassword).not.toHaveBeenCalled();
+    } finally {
+      openFetch.mockRestore();
+    }
+  });
+
+  it("shows a compromised candidate beside the field without leaving the form", async () => {
+    const openFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ status: true, requestId: "form-reference", expiresAt: "2026-11-30T13:00:00.000Z" }));
+    authMocks.resetPassword.mockResolvedValueOnce({ error: { code: "PASSWORD_COMPROMISED", message: "该密码已出现在泄露数据库中，请更换密码", status: 400, statusText: "Bad Request" } } as never);
+    try {
+      await renderPage(createElement(Recover), "/recover?token=test-token");
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="继续"]')?.click();
+        await Promise.resolve();
+      });
+      setInput("#password", "password1234567890");
+      setInput("#confirmPassword", "password1234567890");
+      await act(async () => {
+        container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      expect(container.querySelector("#password-error")?.textContent).toBe("该密码已出现在泄露数据库中，请更换密码");
+      expect(container.querySelector("[data-location]")?.textContent).toBe("/recover");
+    } finally {
+      openFetch.mockRestore();
+    }
+  });
+
+  it("hands legacy reset addresses to /recover with the token and keeps the nested target", async () => {
+    const entry = `${withRedirectParam("/reset-password/confirm", binding)}&token=legacy-token`;
     await act(async () => {
-      container.querySelector("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      root.render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/reset-password/confirm" element={<LegacyResetRedirect />} />
+              <Route path="/recover" element={<span>recover</span>} />
+            </Routes>
+            <LocationProbe />
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
       await Promise.resolve();
     });
-
-    expect(authMocks.resetPassword).toHaveBeenCalledWith({
-      newPassword: "password-123",
-      token: "test-token",
-    });
-    expect(container.querySelector("[data-location]")?.textContent).toBe(withRedirectParam("/login", binding));
+    const location = container.querySelector("[data-location]")?.textContent ?? "";
+    expect(location).toContain("/recover");
+    expect(location).toContain(`redirect=${encodeURIComponent("/cqu/bind")}`);
+    expect(location).toContain("#token=legacy-token");
   });
 });
 
-describe("VerifyEmail return handling", () => {
-  it("refetches the session when the original tab becomes active and cleans up", async () => {
-    await renderPage(createElement(VerifyEmail), withRedirectParam("/verify-email", binding));
-    window.dispatchEvent(new Event("focus"));
-    await Promise.resolve();
-    expect(authMocks.refetch).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain("重新发送验证码");
-
-    act(() => root.unmount());
-    window.dispatchEvent(new Event("focus"));
-    await Promise.resolve();
-    expect(authMocks.refetch).toHaveBeenCalledTimes(1);
-    root = createRoot(container);
-  });
-
-  it("preserves the binding target when signing out from verification", async () => {
-    await renderPage(createElement(VerifyEmail), withRedirectParam("/verify-email", binding));
-    const signOut = Array.from(container.querySelectorAll("button"))
-      .find((button) => button.textContent === "退出当前账户");
-    await act(async () => {
-      signOut?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      await Promise.resolve();
-    });
-    expect(container.querySelector("[data-location]")?.textContent).toBe(withRedirectParam("/login", binding));
+describe("email proof confirmation", () => {
+  it.each([true, false])("only offers confirmation in the owning registration browser (%s)", async (ownsFlow) => {
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      Response.json({ data: String(input).endsWith("/preview")
+        ? { purpose: "registration", canConfirm: ownsFlow }
+        : { flowId: "application", stage: "email_verified" } }));
+    try {
+      await renderPage(createElement(EmailProof), "/verify-email#token=fixture-proof");
+      expect(request).toHaveBeenCalledTimes(1);
+      const confirm = Array.from(container.querySelectorAll("button")).find(element => element.textContent === "确认");
+      if (ownsFlow) {
+        expect(confirm).toBeDefined();
+        await act(async () => confirm!.click());
+        expect(anchor("返回原任务")?.getAttribute("href")).toBe("/login?registration=application");
+      } else {
+        expect(confirm).toBeUndefined();
+        expect(container.textContent).toContain("填回发起注册的页面");
+        expect(request).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      request.mockRestore();
+    }
   });
 });
 
-
-it("blocks registration with an empty nickname and submits after it is supplied", async () => {
-  await renderPage(createElement(Register), "/register?code=ABCDEFGH");
-  setInput("#email", "new@example.com");
-  setInput("#password", "password-123");
-  setInput("#confirmPassword", "password-123");
-  const submitButton = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-  await act(async () => submitButton.click());
-  expect(authMocks.signUp).not.toHaveBeenCalled();
-
-  setInput("#name", "New User");
-  await act(async () => submitButton.click());
-  expect(authMocks.signUp).toHaveBeenCalledWith(expect.objectContaining({ name: "New User" }), expect.objectContaining({ headers: expect.any(Object) }));
+it("keeps the selected email and return target while a registration waits for proof", async () => {
+  const data = {purpose:"registration",stage:"awaiting_email",email:"new@example.test",flowId:"pending"};
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({data}));
+  try {
+    await renderPage(createElement(Register, { initialEmail:data.email, invitationRequired:false }), withRedirectParam("/login",binding));
+    await act(async () => { container.querySelector("form")!.requestSubmit(); });
+    expect(container.querySelector("#password")).toBeNull();
+    expect(container.textContent).toContain("验证注册邮箱");
+    expect(container.querySelector("[data-location]")?.textContent).toContain("registration=pending");
+    expect(anchor("立即登录")?.getAttribute("href")).toBe(withRedirectParam("/login",binding));
+  } finally { request.mockRestore(); }
 });

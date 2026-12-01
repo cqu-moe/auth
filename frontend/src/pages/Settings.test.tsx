@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { ThemeProvider } from "@cqu-moe/ui";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -13,7 +14,6 @@ vi.mock("../components/Layout", () => ({
 
 vi.mock("../components/AccountProfileSection", () => ({ default: () => <span>账户信息</span> }));
 vi.mock("../components/PasskeySettings", () => ({ default: () => null }));
-vi.mock("../components/SecuritySection", () => ({ default: () => null }));
 const quickloginProps = vi.hoisted(() => vi.fn());
 vi.mock("../components/quicklogin/QuickloginSettings", () => ({
   default: (props: unknown) => { quickloginProps(props); return null; },
@@ -22,7 +22,7 @@ vi.mock("../components/quicklogin/QuickloginSettings", () => ({
 vi.mock("../lib/auth-client", () => ({
   authClient: {
     useSession: () => ({
-      data: { user: { id: "current-user", email: "user@example.com", name: "User", emailVerified: true } },
+      data: { user: { id: "current-user", email: "user@example.com", name: "User", emailVerified: true }, session: { id: "current-session" } },
       refetch: vi.fn(),
     }),
   },
@@ -51,7 +51,7 @@ function bindingResponse(bindStatus: "active" | "unbound" = "active") {
 async function renderSettings(path = "/settings/cqu") {
   await act(async () => {
     window.history.replaceState({}, "", path);
-    root.render(createElement(App));
+    root.render(createElement(ThemeProvider, null, createElement(App)));
     await vi.dynamicImportSettled();
   });
   await act(async () => {
@@ -66,11 +66,25 @@ function actionLink(label: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener: () => undefined, removeListener: () => undefined,
+    addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => false,
+  }));
   document.title = "CQU Auth";
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
-  vi.stubGlobal("fetch", vi.fn(async () => bindingResponse()));
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/v1/auth/security/status") {
+      return Response.json({ verified: true, strong: true, methods: ["password"], expiresAt: new Date(Date.now() + 900_000).toISOString() });
+    }
+    if (url.pathname === "/api/v1/auth/security/overview") {
+      return Response.json({ data: { email: "user@example.com", hasPassword: true, passkeyCount: 0, totpEnabled: false, recoveryCodesRemaining: 0 } });
+    }
+    return bindingResponse();
+  }));
 });
 
 afterEach(() => {
@@ -146,22 +160,40 @@ it("keeps the ordinary settings entry on the account page", async () => {
   expect(quickloginProps).not.toHaveBeenCalled();
 });
 
+it("waits for a restored sudo grant before offering another challenge", async () => {
+  const previousFetch = globalThis.fetch;
+  let finishStatus!: (response: Response) => void;
+  const pendingStatus = new Promise<Response>(resolve => { finishStatus = resolve; });
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes("/security/status") ? pendingStatus : previousFetch(input, init));
+
+  await renderSettings("/settings/security");
+  expect(container.textContent).toContain("正在检查验证状态");
+  expect(container.querySelector("button")).toBeNull();
+  expect(actionLink("登录设备")).toBeUndefined();
+
+  await act(async () => {
+    finishStatus(Response.json({ verified: true, expiresAt: new Date(Date.now() + 900_000).toISOString() }));
+  });
+  expect(actionLink("登录设备")?.getAttribute("href")).toBe("/settings/security/devices");
+});
+
 it("updates the single document title during navigation without including query data", async () => {
   await renderSettings("/settings/security");
-  expect(document.title).toBe("安全 · CQU Auth");
+  expect(document.title).toBe("账号安全 · CQU Auth");
   await act(async () => {
     window.history.pushState({}, "", "/settings/email?code=private-code#private-fragment");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await vi.dynamicImportSettled();
   });
   await act(async () => { await vi.dynamicImportSettled(); });
-  expect(document.title).toBe("修改登录邮箱 · CQU Auth");
+  expect(document.title).toBe("登录邮箱 · CQU Auth");
   expect(document.head.querySelectorAll("title")).toHaveLength(1);
 });
 
 it.each([
-  ["/settings/security", "安全"],
-  ["/settings/email", "修改登录邮箱"],
+  ["/settings/security", "账号安全"],
+  ["/settings/security/email", "登录邮箱"],
 ])("opens the settings subpage at %s", async (path, title) => {
   await renderSettings(path);
   expect(container.querySelector("h1")?.textContent).toBe(title);

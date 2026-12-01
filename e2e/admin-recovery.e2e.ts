@@ -1,28 +1,14 @@
+import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { base32 } from '@better-auth/utils/base32';
 import { createOTP } from '@better-auth/utils/otp';
-import { enrollTotp, protectArtifacts, signIn } from './auth-fixture';
-import { identity, newMember, request, responseFor, restore, saveCookies, setRole, surface, userRow } from './admin-fixture';
+import { enrollTotp, protectArtifacts, signIn, unlockPersonalSudo } from './auth-fixture';
+import { identity, newMember, readAfterRateLimit, sessionAfterRateLimit, request, responseFor, restore, saveCookies, setRole, surface, userRow } from './admin-fixture';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
 import { passkeyAdministrator, registerPasskey } from './recovery-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture } from './turnstile.mjs';
-
-// The full recovery can cross the unchanged public session-read window.
-// Retry only safe GETs returning 429; keep session identity assertions at the call site.
-async function sessionAfterRateLimit(cookies?: Parameters<typeof request>[3]) {
-  const deadline = Date.now() + 70000;
-  for (;;) {
-    const session = await request('/api/v1/auth/get-session', 'GET', undefined, cookies);
-    if (session.status !== 429) {
-      expect(session.status).toBe(200);
-      return session;
-    }
-    if (Date.now() >= deadline) throw new Error('Session-read rate limit did not clear within 70 seconds');
-    await new Promise(resolve => setTimeout(resolve, Math.min(1000, deadline - Date.now())));
-  }
-}
 
 let unexpected: string[];
 beforeEach(async ({ browser }) => {
@@ -44,21 +30,28 @@ test('manual recovery invalidates actual old factors and interactive credentials
     await screen.getByRole('button', '使用 Passkey 验证').click();
   });
   const member = await newMember(fixture);
+  // The first key is the account's first strong factor: it rotates the
+  // session, ends sudo and delivers the first recovery-code group. The TOTP
+  // bound afterwards is a backup factor and keeps that session and group.
   await registerPasskey(fixture, member.account, '恢复前用户密钥');
-  await enrollTotp(fixture, member.account, { rejectWrong: false });
+  await enrollTotp(fixture, member.account, { rejectWrong: false, firstFactor: false });
+  // Promote before minting any of the member's sessions or grants: a role
+  // change revokes them, and this journey must prove recovery revokes them.
+  await restore(fixture, admin.cookies);
+  await concealCredentials();
+  await setRole(fixture, 'member', '管理员', 'passkey');
   const oldTotpUri = authSecuritySecrets.mfaRawSecret!;
   const oldBackup = authSecuritySecrets.mfaBackupCode!;
-  await screen.getByRole('button', '退出登录', { exact: true }).click();
-  await expect(browser).toHaveURL(/login/);
+  await surface().context().clearCookies();
   await signIn(fixture, member.account);
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
-  await screen.getByRole('checkbox', '在这台设备上保持信任 30 天').check();
+  await expect(screen.getByRole('checkbox', '在这台设备上保持信任 30 天')).toHaveCount(0);
   await screen.getByRole('button', '完成验证').click();
   await expect(browser).toHaveURL(/\/settings$/);
   const oldCookies = await saveCookies();
   const trustCookies = oldCookies.filter(cookie => /trust_device/.test(cookie.name));
-  expect(trustCookies.length).toBe(1);
+  expect(trustCookies.length).toBe(0);
   const oldGrant = await issueTokens(client);
   expect((await userinfo(oldGrant.access_token)).status).toBe(200);
   const pendingAuthorization = await authorization(client.clientId, client.redirectUri);
@@ -74,11 +67,9 @@ test('manual recovery invalidates actual old factors and interactive credentials
 
   await surface().context().clearCookies();
   await signIn(fixture, member.account);
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   const pendingMfaCookies = await saveCookies();
   await restore(fixture, admin.cookies);
-  await concealCredentials();
-  await setRole(fixture, 'member', '管理员');
   await userRow(fixture, member.user.email).getByRole('button', '权益').click();
   await screen.getByRole('checkbox', /^通知存档访问/).check();
   await screen.getByRole('button', '保存', { exact: true }).click();
@@ -122,7 +113,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await screen.getByRole('button', '取消', { exact: true }).click();
 
   expect((await sessionAfterRateLimit(oldCookies)).body).toBeNull();
-  expect((await request('/api/v1/auth/security/status', 'GET', undefined, oldCookies)).status).toBe(401);
+  expect((await readAfterRateLimit('/api/v1/auth/security/status', oldCookies)).status).toBe(401);
   const encodedSecret = new URL(oldTotpUri).searchParams.get('secret')!;
   const oldTotp = await createOTP(new TextDecoder().decode(base32.decode(encodedSecret))).totp();
   await protectArtifacts([oldTotp]);
@@ -139,7 +130,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
   const unusedPassword = crypto.randomUUID() + 'A1!';
   await protectArtifacts([unusedPassword]);
   const oldReset = await request('/api/v1/auth/reset-password', 'POST', { token: resetToken, newPassword: unusedPassword }, []);
-  expect({ status: oldReset.status, code: oldReset.body.code }).toEqual({ status: 400, code: 'INVALID_TOKEN' });
+  expect({ status: oldReset.status, code: oldReset.body.code }).toEqual({ status: 401, code: 'INVALID_TOKEN' });
   expect((await sessionAfterRateLimit()).body.user.id).toBe(admin.user.id);
   expect((await request('/api/v1/admin/oauth-clients')).body.data.some((item: { client_id: string }) => item.client_id === client.clientId)).toBe(true);
 
@@ -153,25 +144,24 @@ test('manual recovery invalidates actual old factors and interactive credentials
   const rejectedPasskey = await obsoletePasskey;
   const passkeyError = await rejectedPasskey.json<{ code: string }>();
   expect({ status: rejectedPasskey.status, code: passkeyError.code }).toEqual({ status: 401, code: 'PASSKEY_NOT_FOUND' });
-  await expect(screen.getByText('Passkey 登录未完成，请重试或使用密码登录')).toBeVisible();
+  await expect(screen.getByText('Passkey 登录未完成，请重试', { exact: true })).toBeVisible();
   expect((await sessionAfterRateLimit()).body).toBeNull();
   await app.open('/login');
-  await screen.getByLabel('邮箱', { exact: true }).fill(member.account.username);
+  await selectEmail(screen, member.account.username);
   await browser.locator('#password').fill(member.account.password);
   const oldPassword = responseFor(/\/api\/v1\/auth\/sign-in\/email$/, 'POST');
   await screen.getByRole('button', '登录', { exact: true }).click();
   expect((await oldPassword).status).toBe(401);
   await expect(browser).toHaveURL(/login/);
 
-  await app.open('/login');
   const account = credentials.user('recovered');
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
-  await browser.locator('#password').fill(account.password);
-  await screen.getByRole('button', '登录', { exact: true }).click();
+  await screen.getByRole('button', '更换邮箱', { exact: true }).click();
+  await signIn(fixture, account);
   await expect(browser).toHaveURL(/\/settings$/);
   const fresh = await identity();
   expect({ id: fresh.user.id, name: fresh.user.name, role: fresh.user.role, mfa: fresh.user.twoFactorEnabled }).toEqual({ id: member.user.id, name: 'Synthetic member', role: 'admin', mfa: false });
   expect((await sessionAfterRateLimit()).body.caps.feed.access).toBe(true);
+  await unlockPersonalSudo(fixture, account, '/settings/security/two-factor');
   expect((await request('/api/v1/auth/passkey/list-user-passkeys')).body).toEqual([]);
   const weakAdmin = await request('/api/v1/admin/users');
   expect({ status: weakAdmin.status, code: weakAdmin.body.code }).toEqual({ status: 403, code: 'STRONG_AUTH_REQUIRED' });
@@ -179,9 +169,8 @@ test('manual recovery invalidates actual old factors and interactive credentials
   await screen.getByRole('button', '退出登录', { exact: true }).click();
   await expect(browser).toHaveURL(/login/);
   await surface().context().clearCookies();
-  await surface().context().addCookies(trustCookies);
   await signIn(fixture, account);
-  await expect(browser).toHaveURL(/two-factor/);
+  await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   expect((await sessionAfterRateLimit()).body).toBeNull();
   await browser.locator('#twoFactorCode').fill(secrets.get('mfaTotp'));
   await screen.getByRole('button', '完成验证').click();

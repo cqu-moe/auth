@@ -1,5 +1,6 @@
 export interface Env {
   DATABASE: D1Database;
+  PASSWORD_ATTEMPTS: RateLimit;
   QUICKLOGIN_RELEASES?: R2Bucket;
   AUTH_RESEND_API_KEY: string;
   AUTH_EMAIL_FROM?: string;

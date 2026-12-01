@@ -1,7 +1,8 @@
+import { unstable_splitSqlQuery } from 'wrangler';
 import { Miniflare, Log, LogLevel } from 'miniflare';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { checkArtifacts } from './artifacts.mjs';
@@ -11,7 +12,8 @@ import { TURNSTILE_SECRET, parseTurnstileToken, turnstileHeaders } from './turns
 export function extractEmailSecrets(mail) {
   const text = typeof mail.text === 'string' ? mail.text : '';
   return {
-    otp: text.match(/\n\n(\d{6})\n\n/)?.[1],
+    otp: text.match(/输入验证码 ([A-Z0-9]{8})。/)?.[1] ?? text.match(/\n\n(\d{6})\n\n/)?.[1],
+    proofUrl: text.match(/^https?:\/\/[^\s]+\/verify-email#token=[^\s]+$/m)?.[0],
     resetUrl: text.match(/请打开以下链接重置密码[^\n]*\n\n(https?:\/\/\S+)/)?.[1],
   };
 }
@@ -23,12 +25,38 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
   const mails = new Map();
   const unexpected = [];
   const usedTurnstileTokens = new Set();
+  let passwordCorpus = "clean";
   const artifactSecrets = [];
+  const confirmedMailUrls = new Set();
   // Six-digit OTPs use e2e Secret redaction; they are not unique artifact fingerprints.
   const inspectArtifacts = output => checkArtifacts(output, [
     ...mails.values().flatMap(mail => [mail.resetUrl].filter(Boolean)), ...artifactSecrets,
   ]);
-  artifacts?.add({ checkArtifacts: inspectArtifacts });
+  // Browser navigation events capture the URL before the page can remove its fragment.
+  // Redact only these known synthetic mail URLs. Other disclosures still quarantine the run.
+  async function redactMailNavigation(dir) {
+    for (const item of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, item.name);
+      if (item.isDirectory()) await redactMailNavigation(path);
+      else if (item.isFile() && item.name === 'report.json') {
+        const report = JSON.parse(await readFile(path, 'utf8'));
+        let changed = false;
+        for (const result of report.run?.results ?? []) {
+          for (const attempt of result.attempts ?? []) for (const step of attempt.steps ?? []) {
+            for (const event of step.events ?? []) {
+              if (typeof event.detail !== 'string') continue;
+              for (const url of confirmedMailUrls) if (event.detail.includes(url)) {
+                event.detail = event.detail.replaceAll(url, new URL(url).origin + '/verify-email');
+                changed = true;
+              }
+            }
+          }
+        }
+        if (changed) await writeFile(path, JSON.stringify(report, null, 2) + '\n');
+      }
+    }
+  }
+  artifacts?.add({ checkArtifacts: inspectArtifacts, redact: redactMailNavigation });
   let mf;
   let db;
   let origin;
@@ -37,7 +65,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
     if (req.method === 'GET' && url.pathname === '/mail') {
       res.setHeader('content-type', 'application/json');
       const mail = mails.get(url.searchParams.get('email'));
-      res.end(JSON.stringify({ otp: mail?.otp ?? null, resetUrl: mail?.resetUrl ?? null }));
+      res.end(JSON.stringify({ otp: mail?.otp ?? null, proofUrl: mail?.proofUrl ?? null, resetUrl: mail?.resetUrl ?? null, notices: mail?.notices ?? [] }));
     } else if (req.method === 'POST' && url.pathname === '/artifact-secret') {
       let body = ''; for await (const chunk of req) body += chunk;
       const { values } = JSON.parse(body);
@@ -47,6 +75,12 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
         artifactSecrets.push(...values);
         res.writeHead(204).end();
       }
+    } else if (req.method === 'POST' && url.pathname === '/password-corpus') {
+      let body = ''; for await (const chunk of req) body += chunk;
+      const { mode } = JSON.parse(body);
+      if (!['clean', 'offline', 'exposed'].includes(mode)) { res.writeHead(400).end(); return; }
+      passwordCorpus = mode;
+      res.writeHead(204).end();
     } else if (req.method === 'POST' && url.pathname === '/real-session') {
       let body = ''; for await (const chunk of req) body += chunk;
       const { email } = JSON.parse(body);
@@ -78,6 +112,24 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
       if (!/^[^@\s]+@example\.test$/.test(email ?? '')) { res.writeHead(400).end(); return; }
       const result = await db.prepare("UPDATE \"user\" SET role='superAdmin' WHERE email=?").bind(email).run();
       if (!result.meta.changes) res.writeHead(404).end(); else res.writeHead(204).end();
+    } else if (req.method === 'POST' && url.pathname === '/legacy-mailbox') {
+      const result = await db.prepare("UPDATE user SET emailVerified=0 WHERE email='profile@example.test'").run();
+      res.writeHead(result.meta.changes ? 204 : 404).end();
+    } else if (req.method === 'POST' && url.pathname === '/legacy-recovery-group') {
+      // Recreate the historical storage format only in this disposable Miniflare instance.
+      const { symmetricEncrypt } = await import('better-auth/crypto');
+      const unused = [crypto.randomUUID(), crypto.randomUUID()];
+      const encrypted = await symmetricEncrypt({ key: 'synthetic-auth-e2e-secret-never-use-outside-tests', data: JSON.stringify(unused) });
+      const owner = await db.prepare("SELECT u.id FROM user u JOIN twoFactor f ON f.userId=u.id WHERE u.email='mfa@example.test' AND f.verified=1").first('id');
+      if (!owner) { res.writeHead(404).end(); return; }
+      await db.batch([
+        db.prepare("DELETE FROM account_recovery_code WHERE userId=?").bind(owner),
+        db.prepare("DELETE FROM recovery_code_delivery WHERE userId=?").bind(owner),
+        db.prepare("UPDATE twoFactor SET backupCodes=? WHERE userId=?").bind(encrypted, owner),
+      ]);
+      artifactSecrets.push(...unused);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ unused }));
     } else if (req.method === 'POST' && url.pathname === '/registration') {
       let body = ''; for await (const chunk of req) body += chunk;
       const { required } = JSON.parse(body);
@@ -88,17 +140,23 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
       let body = ''; for await (const chunk of req) body += chunk;
       const request = JSON.parse(body);
       if (request?.type === 'reset-token' && /^[A-Za-z0-9_-]+$/.test(request.token ?? '')) {
-        const result = await db.prepare("UPDATE verification SET \"expiresAt\"='2000-01-01T00:00:00.000Z' WHERE identifier=?")
-          .bind(`reset-password:${request.token}`).run();
+        const identifier = `reset-password:${request.token}`;
+        // Model the passage of the whole reset window, including this email's shorter resend interval.
+        const [result] = await db.batch([
+          db.prepare("UPDATE verification SET \"expiresAt\"='2000-01-01T00:00:00.000Z', createdAt='1999-12-31T23:30:00.000Z' WHERE identifier=?")
+            .bind(identifier),
+          db.prepare("UPDATE account_email_cooldown SET resendAt=0 WHERE purpose='password_reset' AND reservation=(SELECT id FROM verification WHERE identifier=?)")
+            .bind(identifier),
+        ]);
         if (!result.meta.changes) res.writeHead(404).end(); else res.writeHead(204).end();
       } else if (request?.type === 'recent-auth' && /^[^@\s]+@example\.test$/.test(request.email ?? '') &&
-          ['password', 'email', 'mfa', 'admin', 'strong'].includes(request.purpose)) {
+          ['password', 'email', 'mfa', 'sudo', 'admin', 'strong'].includes(request.purpose)) {
         const session = await db.prepare('SELECT s.id FROM session s JOIN "user" u ON u.id=s."userId" WHERE u.email=? ORDER BY s."createdAt" DESC LIMIT 1')
           .bind(request.email).first();
         if (!session) res.writeHead(404).end();
         else {
           await db.prepare("UPDATE verification SET \"expiresAt\"='2000-01-01T00:00:00.000Z' WHERE identifier=?")
-            .bind(`security-proof:${session.id}:${request.purpose}`).run();
+            .bind(`security-proof:${session.id}:${['password','email','mfa'].includes(request.purpose) ? 'sudo' : request.purpose}`).run();
           res.writeHead(204).end();
         }
       } else res.writeHead(400).end();
@@ -122,6 +180,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
     const options = { name: 'auth-e2e', host: '127.0.0.1', port, modules: [{ type: 'ESModule', path: bundle, contents: bundleContents }],
        compatibilityDate: '2026-05-01', compatibilityFlags: ['nodejs_compat'],
       log: new Log(LogLevel.ERROR),
+      ratelimits: { PASSWORD_ATTEMPTS: { simple: { limit: 5, period: 60 } } },
       d1Databases: { DATABASE: 'auth-e2e' }, d1Persist: join(dir, 'd1'),
       durableObjects: { CQU_SESSION: 'CquSessionDO', CQU_LOGIN: { className: 'CquLoginContainer', useSQLite: true },
         CQU_QUICKLOGIN_ACCOUNT: { className: 'CquQuickloginAccountDO', useSQLite: true },
@@ -135,14 +194,36 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
         assetConfig: { not_found_handling: 'single-page-application' } },
       outboundService: async request => {
         const url = new URL(request.url);
+        if (url.origin === 'https://api.pwnedpasswords.com' && /^\/range\/[A-F0-9]{5}$/.test(url.pathname) && request.method === 'GET') {
+          if (passwordCorpus === 'offline') return new Response(null, { status: 503 });
+          const syntheticHash = createHash('sha1').update('Synthetic-only-123!').digest('hex').toUpperCase();
+          if (passwordCorpus === 'exposed' && url.pathname.endsWith(syntheticHash.slice(0, 5))) return new Response(syntheticHash.slice(5) + ':1');
+          return new Response('00000000000000000000000000000000000:1');
+        }
         if (url.origin === 'https://api.resend.com' && url.pathname === '/emails' && request.method === 'POST') {
           const mail = await request.json();
-          const { otp, resetUrl } = extractEmailSecrets(mail);
-          if (!otp && !resetUrl) throw new Error('Unexpected external email payload');
+          const { otp, proofUrl, resetUrl } = extractEmailSecrets(mail);
+          if (mail.subject?.startsWith('账号安全提醒 · ')) {
+            for (const recipient of [].concat(mail.to)) {
+              if (!recipient.endsWith('@example.test')) throw new Error('Non-synthetic email denied');
+              const history = mails.get(recipient) ?? {};
+              mails.set(recipient, { ...history, notices: [...(history.notices ?? []), { subject: mail.subject, text: mail.text }] });
+            }
+            return Response.json({ id: crypto.randomUUID() });
+          }
+          if (!otp && !resetUrl && !proofUrl) throw new Error('Unexpected external email payload');
           if (resetUrl && new URL(resetUrl).origin !== origin) throw new Error('Non-application reset link denied');
+          if (proofUrl) {
+            const proof = new URL(proofUrl);
+            if (proof.origin !== origin) throw new Error('Non-application verification link denied');
+            confirmedMailUrls.add(proofUrl);
+            artifactSecrets.push(proofUrl, new URLSearchParams(proof.hash.slice(1)).get('token'));
+          }
+          if (otp?.length === 8) artifactSecrets.push(otp);
+          if (resetUrl) artifactSecrets.push(resetUrl);
           for (const recipient of [].concat(mail.to)) {
             if (!recipient.endsWith('@example.test')) throw new Error('Non-synthetic email denied');
-            mails.set(recipient, { ...(otp ? { otp } : {}), ...(resetUrl ? { resetUrl } : {}) });
+            mails.set(recipient, { ...mails.get(recipient), ...(proofUrl ? { proofUrl } : {}), ...(otp ? { otp } : {}), ...(resetUrl ? { resetUrl } : {}) });
           }
           return Response.json({ id: crypto.randomUUID() });
         }
@@ -166,7 +247,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
     for (const file of (await readdir('drizzle/migrations')).filter(f => f.endsWith('.sql')).sort()) {
       const sql = await readFile(join('drizzle/migrations', file), 'utf8');
       // D1 exec only accepts one SQL statement per line; use workerd's real prepared statements.
-      const statements = sql.replace(/^\s*--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+      const statements = unstable_splitSqlQuery(sql);
       for (const statement of statements) await db.prepare(statement).run();
     }
     await db.prepare("INSERT INTO entitlement_config(key,value) VALUES ('invitation_required','1') ON CONFLICT(key) DO UPDATE SET value='1'").run();
@@ -180,7 +261,7 @@ export async function startAuth({ expectedCommit, platform, artifacts } = {}) {
     });
     return { origin, controlOrigin: `http://127.0.0.1:${control.address().port}`, get db() { return db; }, support,
       commit, bundleFingerprint,
-      checkArtifacts: inspectArtifacts,
+      checkArtifacts: inspectArtifacts, redact: redactMailNavigation,
       async close() {
         const before = await Promise.allSettled([platform?.beforeClose()]);
         const results = await Promise.allSettled([

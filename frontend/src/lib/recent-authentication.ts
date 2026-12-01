@@ -1,9 +1,14 @@
-export type SecurityPurpose = "password" | "email" | "mfa" | "admin";
-export type AuthenticationRequest = { purpose: SecurityPurpose; challenge?: string; error?: string; resolve: (verified: boolean) => void };
+export type SecurityPurpose = "password" | "email" | "mfa" | "sudo" | "admin";
+export type AuthenticationRequest = { purpose: SecurityPurpose; methods?: string[]; challenge?: string; error?: string; resolve: (verified: boolean) => void };
 export async function requestAuthentication(purpose: SecurityPurpose, password?: string): Promise<boolean> {
+  let methods: string[] | undefined;
   try {
-    const response = await fetch(`/api/v1/auth/security/status?purpose=${purpose}`);
-    if (response.ok && (await response.json()).verified === true) return true;
+    const response = await fetch(`/api/v1/auth/security/status?purpose=${purpose}`, { cache: "no-store" });
+    if (response.ok) {
+      const status = await response.json();
+      if (status.verified === true && (purpose !== "admin" || status.strong === true)) return true;
+      methods = status.methods;
+    }
   } catch { /* The verification dialog handles retryable network failures. */ }
   let challenge: string | undefined;
   let error: string | undefined;
@@ -16,5 +21,5 @@ export async function requestAuthentication(purpose: SecurityPurpose, password?:
       else error = result.message ?? "验证失败，请重试";
     } catch { error = "网络错误，请重试"; }
   }
-  return new Promise((resolve) => window.dispatchEvent(new CustomEvent<AuthenticationRequest>("auth:verify", { detail: { purpose, challenge, error, resolve } })));
+  return new Promise((resolve) => window.dispatchEvent(new CustomEvent<AuthenticationRequest>("auth:verify", { detail: { purpose, methods, challenge, error, resolve } })));
 }

@@ -1,5 +1,4 @@
 import { CquBindingSkeleton } from "../components/SettingsSkeletons";
-import PasskeySettings from "../components/PasskeySettings";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import { ChevronDown, Link2, Mail, Unlink } from "lucide-react";
@@ -12,7 +11,6 @@ import {
 import { openBindingEvents } from "../lib/api/binding-events";
 import Layout from "../components/Layout";
 import AccountProfileSection from "../components/AccountProfileSection";
-import SecuritySection from "../components/SecuritySection";
 import SettingsCard from "../components/SettingsCard";
 import QuickloginSettings from "../components/quicklogin/QuickloginSettings";
 
@@ -414,21 +412,6 @@ export default function Settings() {
         email={user?.email ?? ""}
         onSessionRefresh={refetchSession}
       />
-    </Layout>
-  );
-}
-
-export function SettingsSecurity() {
-  const { data: session } = authClient.useSession();
-  const user = session?.user as { twoFactorEnabled?: boolean } | undefined;
-
-  return (
-    <Layout>
-      <PageHeader title="安全" description="二次验证与登录密码。" />
-      <div className="space-y-8">
-        <SecuritySection twoFactorEnabled={user?.twoFactorEnabled === true} />
-        <PasskeySettings />
-      </div>
     </Layout>
   );
 }

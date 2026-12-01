@@ -2,6 +2,7 @@ import { QuickloginAccountClient } from "../../src/services/quicklogin/account-c
 import { createAuth } from "../../src/auth";
 import { env, createExecutionContext } from "cloudflare:test";
 import { symmetricDecrypt } from "better-auth/crypto";
+import { base32 } from "@better-auth/utils/base32";
 import { createOTP } from "@better-auth/utils/otp";
 import { expect, it, vi } from "vitest";
 import { createApiFixture } from "./api-fixture";
@@ -57,6 +58,8 @@ async function recoveryFixture() {
   targetHeaders.set("cf-connecting-ip", `192.0.2.${++fixtureNumber}`);
   targetHeaders.set("origin", env.BETTER_AUTH_URL); targetHeaders.set("content-type", "application/json");
   const target = await (await api.request("/api/v1/auth/get-session", { headers: targetHeaders })).json() as { user: { id: string; email: string }; session: { id: string } };
+  // A signed-in account's mailbox is verified; reset links require it.
+  await env.DATABASE.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").bind(target.user.id).run();
   const reset = (userId = target.user.id) => api.request("/api/v1/auth/admin/reset-authentication", { method: "POST", headers: admin, body: JSON.stringify({ userId }) });
   return { api, admin, actor, target, targetHeaders, reset };
 }
@@ -92,7 +95,7 @@ it("blocks an old password login that finishes after recovery, then permits a fr
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/sign-in/email`, { method: "POST", headers: { origin: env.BETTER_AUTH_URL, "content-type": "application/json" }, body: JSON.stringify({ email: target.user.email, password: "local-test-password" }) });
   const auth = createAuth({ ...env, DATABASE: barrier.database }, request);
   const pending = auth.handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]);
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]);
   const result = await reset();
   expect(result.status).toBe(200);
   barrier.resume();
@@ -103,10 +106,10 @@ it("blocks an old password login that finishes after recovery, then permits a fr
 it("does not let a password change in flight overwrite the recovery password", async () => {
   const { api, target, targetHeaders, reset } = await recoveryFixture();
   expect((await api.request("/api/v1/auth/security/challenge", { method: "POST", headers: targetHeaders, body: JSON.stringify({ password: "local-test-password", purpose: "password" }) })).status).toBe(200);
-  const barrier = pauseBatch(/update "account"/i);
+  const barrier = pauseBatch(/update "?account"? set password/i);
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/change-password`, { method: "POST", headers: targetHeaders, body: JSON.stringify({ currentPassword: "local-test-password", newPassword: "attacker-password-123" }) });
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]);
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]);
   const recovery = await reset(); expect(recovery.status).toBe(200);
   const { password } = await recovery.json() as { password: string };
   barrier.resume(); expect((await pending).ok).toBe(false);
@@ -135,10 +138,16 @@ it("invalidates registered Passkeys and pending assertions, registrations, and p
   expect(resetRequest.status).toBe(200);
   const token = await env.DATABASE.prepare("SELECT identifier FROM verification WHERE value = ? AND identifier LIKE 'reset-password:%'").bind(target.user.id).first<{ identifier: string }>();
   expect(token).not.toBeNull();
+  // Bind a browser to the link while it is still live, so the later refusal is about the link itself.
+  const opener = new Headers({ "content-type": "application/json", origin: env.BETTER_AUTH_URL });
+  const opened = await api.request("/api/v1/auth/password-reset/open", { method: "POST", headers: opener, body: JSON.stringify({ token: token!.identifier.slice("reset-password:".length) }) });
+  expect(opened.status).toBe(200);
+  absorbCookies(opener, opened);
   expect((await reset()).status).toBe(200);
   expect((await post("/passkey/verify-authentication", { response: assertion })).ok).toBe(false);
   expect((await api.request("/api/v1/auth/passkey/verify-registration", { method: "POST", headers: registrationHeaders, body: JSON.stringify({ response: await pendingKey.register(pendingChallenge.challenge) }) })).ok).toBe(false);
-  expect((await post("/reset-password", { token: token!.identifier.slice("reset-password:".length), newPassword: "old-reset-password123" })).ok).toBe(false);
+  const late = await api.request("/api/v1/auth/reset-password", { method: "POST", headers: opener, body: JSON.stringify({ token: token!.identifier.slice("reset-password:".length), newPassword: "old-reset-password123" }) });
+  expect(late.status).toBe(401);
   expect((await env.DATABASE.prepare("SELECT id FROM passkey WHERE userId = ?").bind(target.user.id).all()).results).toEqual([]);
 });
 
@@ -157,7 +166,7 @@ it("rolls back D1 recovery changes but keeps devices revoked if the real batch f
   const grant = await accounts.createPendingGrant(target.user.id, env.QUICKLOGIN_CLIENT_ID, Date.now());
   await accounts.activateGrant(target.user.id, grant.grantId, Date.now());
   const database = new Proxy(env.DATABASE, { get(db, key) {
-    if (key === "batch") return (statements: D1PreparedStatement[]) => db.batch(statements.length > 10 ? [...statements, db.prepare("INSERT INTO auth_reset_revision (id, revision) VALUES (2, 0)")] : statements);
+    if (key === "batch") return (statements: D1PreparedStatement[]) => db.batch(statements.length > 10 ? [...statements, db.prepare("INSERT INTO auth_model_revision (id, revision) VALUES (2, 0)")] : statements);
     const value = Reflect.get(db, key); return typeof value === "function" ? value.bind(db) : value;
   } });
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/admin/reset-authentication`, { method: "POST", headers: admin, body: JSON.stringify({ userId: target.user.id }) });
@@ -171,15 +180,23 @@ it("rolls back D1 recovery changes but keeps devices revoked if the real batch f
   expect(login.status).toBe(200);
 });
 
+async function finishEnrollment(post:(path:string,body:unknown)=>Promise<Response>,headers:Headers) {
+  const started = await post("/two-factor/enable",{});
+  expect(started.status).toBe(200);
+  const {enrollmentId,totpURI} = await started.json<{enrollmentId:string;totpURI:string}>();
+  const secret=new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!));
+  const code=await createOTP(secret).totp();
+  const completed=await post("/two-factor/verify-totp",{code,enrollmentId});
+  expect(completed.status).toBe(200);
+  absorbCookies(headers,completed);
+  return {code,...await completed.json<{backupCodes:string[]}>()};
+}
+
 it("clears MFA, recovery codes, trusted devices and pending MFA login", async () => {
   const { api, target, targetHeaders, reset } = await recoveryFixture();
   const post = (path: string, body: unknown, headers = targetHeaders) => api.request(`/api/v1/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
-  const enrollment = await (await post("/two-factor/enable", { password: "local-test-password" })).json() as { backupCodes: string[] };
-  const factor = await env.DATABASE.prepare("SELECT secret FROM twoFactor WHERE userId = ?").bind(target.user.id).first<{ secret: string }>();
-  const secret = await symmetricDecrypt({ key: env.BETTER_AUTH_SECRET, data: factor!.secret });
-  const code = await createOTP(secret).totp();
-  const confirmed = await post("/two-factor/verify-totp", { code }); expect(confirmed.status).toBe(200); absorbCookies(targetHeaders, confirmed);
+  const {code,backupCodes}=await finishEnrollment(post,targetHeaders);
   const anonymous = new Headers({ origin: env.BETTER_AUTH_URL, "content-type": "application/json", "cf-connecting-ip": `192.0.2.${++fixtureNumber}` });
   const signin = await post("/sign-in/email", { email: target.user.email, password: "local-test-password" }, anonymous); absorbCookies(anonymous, signin);
   const trusted = await post("/two-factor/verify-totp", { code, trustDevice: true }, anonymous); expect(trusted.status).toBe(200);
@@ -188,7 +205,7 @@ it("clears MFA, recovery codes, trusted devices and pending MFA login", async ()
   expect((await env.DATABASE.prepare("SELECT id FROM verification WHERE value = ? AND identifier LIKE 'trust-device-%'").bind(target.user.id).all()).results.length).toBeGreaterThan(0);
   expect((await reset()).status).toBe(200);
   expect((await post("/two-factor/verify-totp", { code }, pending)).ok).toBe(false);
-  expect((await post("/two-factor/verify-backup-code", { code: enrollment.backupCodes[0] }, pending)).ok).toBe(false);
+  expect((await post("/two-factor/verify-backup-code", { code: backupCodes[0] }, pending)).ok).toBe(false);
   expect((await env.DATABASE.prepare("SELECT id FROM twoFactor WHERE userId = ?").bind(target.user.id).all()).results).toEqual([]);
   expect((await env.DATABASE.prepare("SELECT id FROM verification WHERE value = ? AND identifier LIKE 'trust-device-%'").bind(target.user.id).all()).results).toEqual([]);
 });
@@ -205,17 +222,17 @@ it("rejects a verified Passkey login waiting to create its session when recovery
   const barrier = pauseBatch(/insert into "session"/i);
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/passkey/verify-authentication`, { method: "POST", headers: targetHeaders, body: JSON.stringify({ response }) });
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]); expect((await reset()).status).toBe(200); barrier.resume();
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]); expect((await reset()).status).toBe(200); barrier.resume();
   expect((await pending).ok).toBe(false);
   expect((await env.DATABASE.prepare("SELECT id FROM session WHERE userId = ?").bind(target.user.id).all()).results).toEqual([]);
 });
 
 it("requires current administrator authority at the commit, not only before hashing", async () => {
   const { admin, actor, target, api, targetHeaders } = await recoveryFixture();
-  const barrier = pauseBatch(/THEN revision \+ 1 ELSE NULL/);
+  const barrier = pauseBatch(/UPDATE user SET authRevision/i);
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/admin/reset-authentication`, { method: "POST", headers: admin, body: JSON.stringify({ userId: target.user.id }) });
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]);
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]);
   await env.DATABASE.prepare("UPDATE user SET role = 'user' WHERE id = ?").bind(actor.user.id).run();
   barrier.resume(); expect((await pending).ok).toBe(false);
   expect(await (await api.request("/api/v1/auth/get-session", { headers: targetHeaders })).json()).not.toBeNull();
@@ -262,7 +279,7 @@ it("revokes genuine device OAuth tokens while preserving approved Worker RPC and
   expect(await rpc.cquHarvest({ ...args, navUrl: "https://my.cqu.edu.cn/workspace/curriculum" })).toMatchObject({ captures: [], fetches: [] });
 });
 
-it("asks an unrelated in-flight authentication write to retry without revoking its existing session", async () => {
+it("completes an unrelated in-flight login on its first attempt and preserves its existing session", async () => {
   const { api, reset } = await recoveryFixture();
   const otherHeaders = await api.signIn("user");
   const other = await (await api.request("/api/v1/auth/get-session", { headers: otherHeaders })).json() as { user: { email: string } };
@@ -271,26 +288,74 @@ it("asks an unrelated in-flight authentication write to retry without revoking i
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/sign-in/email`, { method: "POST", headers, body });
   const barrier = pauseBatch(/insert into "session"/i);
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]); expect((await reset()).status).toBe(200); barrier.resume();
-  expect((await pending).ok).toBe(false);
-  expect((await api.request("/api/v1/auth/sign-in/email", { method: "POST", headers, body })).status).toBe(200);
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]); expect((await reset()).status).toBe(200); barrier.resume();
+  expect((await pending).status).toBe(200);
   expect(await (await api.request("/api/v1/auth/get-session", { headers: otherHeaders })).json()).not.toBeNull();
+});
+
+it.each([
+  ["authorization_code", false], ["refresh_token", false],
+  ["authorization_code", true], ["refresh_token", true],
+] as const)("fences %s only when its own account changes (same account %s)", async (grant, sameAccount) => {
+  const { reset } = await recoveryFixture();
+  // Each case provisions the same two synthetic OAuth clients in this suite's database.
+  for (const table of ["oauthAccessToken", "oauthRefreshToken", "oauthConsent", "oauthClient"]) {
+    await env.DATABASE.prepare(`DELETE FROM ${table}`).run();
+  }
+  const { createOAuthFixture, authorizeOfficialInstall } = await import("./quicklogin-oauth-fixture");
+  const oauth = await createOAuthFixture(env);
+  const barrier = pauseBatch(/insert into "oauthRefreshToken"/i);
+  let guardExchange = grant === "authorization_code";
+  const fixture = { ...oauth, authHandler: (request: Request) => {
+    if (guardExchange && new URL(request.url).pathname.endsWith("/oauth2/token"))
+      return createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
+    return oauth.authHandler(request);
+  } };
+  const authorize = () => authorizeOfficialInstall(fixture, { websiteSession: fixture.websiteSession });
+  const install = grant === "refresh_token" ? await authorize() : null;
+  guardExchange = true;
+  const pending = install ? install.refresh() : authorize();
+  await Promise.race([barrier.arrived, pending.then(() => { throw new Error("exchange missed commit barrier"); })]);
+  try { expect((await reset(sameAccount ? oauth.websiteSession.userId : undefined)).status).toBe(200); }
+  finally { barrier.resume(); }
+  if (sameAccount) {
+    await expect(pending).rejects.toBeDefined();
+    expect(await env.DATABASE.prepare("SELECT id FROM oauthRefreshToken WHERE userId=?").bind(oauth.websiteSession.userId).first()).toBeNull();
+  } else {
+    await expect(pending).resolves.toBeDefined();
+  }
+});
+
+it("commits both users' independent credential changes against the same starting clock", async () => {
+  const { api, admin, target, reset } = await recoveryFixture();
+  const otherHeaders = await api.signIn("user");
+  const other = await (await api.request("/api/v1/auth/get-session", { headers: otherHeaders })).json<{user:{id:string}}>();
+  const barrier = pauseBatch(/UPDATE user SET authRevision/i);
+  const request = new Request(env.BETTER_AUTH_URL + "/api/v1/auth/admin/reset-authentication", {
+    method: "POST", headers: admin, body: JSON.stringify({userId: target.user.id}),
+  });
+  const pending = createAuth({...env, DATABASE: barrier.database}, request).handler(request);
+  await Promise.race([barrier.arrived, pending.then(() => { throw new Error("first change missed commit barrier"); })]);
+  try { expect((await reset(other.user.id)).status).toBe(200); }
+  finally { barrier.resume(); }
+  expect((await pending).status).toBe(200);
+  for (const id of [target.user.id, other.user.id]) {
+    expect(await env.DATABASE.prepare("SELECT count(*) AS n FROM account_security_event WHERE targetId=? AND type='admin_recovery'")
+      .bind(id).first("n")).toBe(1);
+  }
 });
 
 it.each(["totp", "backup-code"])("blocks a verified %s login from creating a session after recovery", async method => {
   const { api, target, targetHeaders, reset } = await recoveryFixture();
   const post = (path: string, body: unknown, headers = targetHeaders) => api.request(`/api/v1/auth${path}`, { method: "POST", headers, body: JSON.stringify(body) });
   await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
-  const enrollment = await (await post("/two-factor/enable", { password: "local-test-password" })).json() as { backupCodes: string[] };
-  const factor = await env.DATABASE.prepare("SELECT secret FROM twoFactor WHERE userId = ?").bind(target.user.id).first<{ secret: string }>();
-  const code = await createOTP(await symmetricDecrypt({ key: env.BETTER_AUTH_SECRET, data: factor!.secret })).totp();
-  expect((await post("/two-factor/verify-totp", { code })).status).toBe(200);
+  const {code,backupCodes}=await finishEnrollment(post,targetHeaders);
   const anonymous = new Headers({ origin: env.BETTER_AUTH_URL, "content-type": "application/json", "cf-connecting-ip": `192.0.2.${++fixtureNumber}` });
   absorbCookies(anonymous, await post("/sign-in/email", { email: target.user.email, password: "local-test-password" }, anonymous));
   const barrier = pauseBatch(/insert into "session"/i);
-  const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/two-factor/verify-${method}`, { method: "POST", headers: anonymous, body: JSON.stringify({ code: method === "totp" ? code : enrollment.backupCodes[0] }) });
+  const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/two-factor/verify-${method}`, { method: "POST", headers: anonymous, body: JSON.stringify({ code: method === "totp" ? code : backupCodes[0] }) });
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]); expect((await reset()).status).toBe(200); barrier.resume();
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]); expect((await reset()).status).toBe(200); barrier.resume();
   expect((await pending).ok).toBe(false);
   expect((await env.DATABASE.prepare("SELECT id FROM session WHERE userId = ?").bind(target.user.id).all()).results).toEqual([]);
 });
@@ -301,10 +366,10 @@ it("prevents old Passkey enrollment from creating a credential after recovery", 
   await api.request("/api/v1/auth/security/challenge", { method: "POST", headers: targetHeaders, body: JSON.stringify({ password: "local-test-password", purpose: "mfa" }) });
   const options = await api.request("/api/v1/auth/passkey/generate-register-options", { headers: targetHeaders }); absorbCookies(targetHeaders, options);
   const response = await device.register((await options.json() as { challenge: string }).challenge);
-  const barrier = pauseBatch(/insert into "passkey"/i);
+  const barrier = pauseBatch(/insert into "?passkey"?/i);
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/passkey/verify-registration`, { method: "POST", headers: targetHeaders, body: JSON.stringify({ response }) });
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]); expect((await reset()).status).toBe(200); barrier.resume(); expect((await pending).ok).toBe(false);
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]); expect((await reset()).status).toBe(200); barrier.resume(); expect((await pending).ok).toBe(false);
   expect((await env.DATABASE.prepare("SELECT id FROM passkey WHERE userId = ?").bind(target.user.id).all()).results).toEqual([]);
 });
 
@@ -314,20 +379,17 @@ it.each(["change-password", "two-factor/enable", "two-factor/disable", "two-fact
   const post = (path: string, body: unknown) => api.request(`/api/v1/auth${path}`, { method: "POST", headers: targetHeaders, body: JSON.stringify(body) });
   await post("/security/challenge", { password: "local-test-password", purpose: "mfa" });
   const options = await api.request("/api/v1/auth/passkey/generate-register-options", { headers: targetHeaders }); absorbCookies(targetHeaders, options);
-  expect((await post("/passkey/verify-registration", { response: await device.register((await options.json() as { challenge: string }).challenge) })).status).toBe(200);
-  if (operation.endsWith("disable") || operation.endsWith("generate-backup-codes")) {
-    expect((await post("/two-factor/enable", { password: "local-test-password" })).status).toBe(200);
-    const factor = await env.DATABASE.prepare("SELECT secret FROM twoFactor WHERE userId = ?").bind(target.user.id).first<{ secret: string }>();
-    const code = await createOTP(await symmetricDecrypt({ key: env.BETTER_AUTH_SECRET, data: factor!.secret })).totp();
-    const confirmed = await post("/two-factor/verify-totp", { code }); expect(confirmed.status).toBe(200); absorbCookies(targetHeaders, confirmed);
-  }
-  const proof = await (await post("/security/passkey/options", { purpose: operation === "change-password" ? "password" : "mfa" })).json() as { challengeId: string; options: { challenge: string } };
-  expect((await post("/security/passkey/complete", { challengeId: proof.challengeId, response: await device.authenticate(proof.options.challenge) })).status).toBe(200);
-  const pattern = operation === "change-password" ? /update "account"/i : operation.endsWith("enable") ? /insert into "twoFactor"/i : operation.endsWith("disable") ? /update "user"/i : /update "twoFactor"/i;
+  const bound=await post("/passkey/verify-registration",{response:await device.register((await options.json<{challenge:string}>()).challenge)});
+  expect(bound.status).toBe(200);
+  absorbCookies(targetHeaders,bound);
+  const proof = await (await post("/security/passkey/options", { purpose:"sudo" })).json<{challengeId:string; options:{challenge:string}}>();
+  expect((await post("/security/passkey/complete",{challengeId:proof.challengeId,response:await device.authenticate(proof.options.challenge)})).status).toBe(200);
+  if (operation.endsWith("disable")) await finishEnrollment(post,targetHeaders);
+  const pattern = operation === "change-password" ? /update "?account"? set password/i : operation.endsWith("enable") ? /insert into "verification"/i : operation.endsWith("disable") ? /delete from twoFactor/i : /update twoFactor set backupCodes/i;
   const barrier = pauseBatch(pattern);
   const request = new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/security/passkey/${operation}`, { method: "POST", headers: targetHeaders, body: JSON.stringify(operation === "change-password" ? { newPassword: "old-request-password-123" } : {}) });
   const pending = createAuth({ ...env, DATABASE: barrier.database }, request).handler(request);
-  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status} ${await response.text()}`); })]);
+  await Promise.race([barrier.arrived, pending.then(async response => { throw new Error(`Request finished before barrier: ${response.status}`); })]);
   const result = await reset(); expect(result.status).toBe(200); const { password } = await result.json() as { password: string };
   barrier.resume(); expect((await pending).ok).toBe(false);
   expect((await env.DATABASE.prepare("SELECT id FROM twoFactor WHERE userId = ?").bind(target.user.id).all()).results).toEqual([]);
@@ -368,10 +430,10 @@ it("does not reset credentials when device revocation fails and can retry", asyn
   const accounts = new QuickloginAccountClient(env);
   const grant = await accounts.createPendingGrant(target.user.id, env.QUICKLOGIN_CLIENT_ID, Date.now());
   await accounts.activateGrant(target.user.id, grant.grantId, Date.now());
-  const before = await env.DATABASE.prepare("SELECT revision FROM auth_reset_revision WHERE id = 1").first();
+  const before = await env.DATABASE.prepare("SELECT revision FROM auth_model_revision WHERE id = 1").first();
   const failure = vi.spyOn(QuickloginAccountClient.prototype, "revokeAllGrants").mockRejectedValueOnce(new Error("Synthetic DO outage"));
   try { expect((await reset()).status).toBe(500); } finally { failure.mockRestore(); }
-  expect(await env.DATABASE.prepare("SELECT revision FROM auth_reset_revision WHERE id = 1").first()).toEqual(before);
+  expect(await env.DATABASE.prepare("SELECT revision FROM auth_model_revision WHERE id = 1").first()).toEqual(before);
   expect((await env.DATABASE.prepare("SELECT id FROM auth_recovery_audit WHERE targetId = ?").bind(target.user.id).all()).results).toEqual([]);
   expect(await (await api.request("/api/v1/auth/get-session", { headers: targetHeaders })).json()).not.toBeNull();
   const context = await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context;

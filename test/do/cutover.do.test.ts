@@ -34,11 +34,11 @@ it("issues a new host-only production credential and refuses old root-domain nam
   const challengeCookie = (options.headers as Headers & { getSetCookie(): string[] }).getSetCookie().find(cookie => cookie.startsWith("__Host-auth-v2.better-auth-passkey="));
   expect(challengeCookie).toContain("Secure"); expect(challengeCookie).not.toMatch(/Domain=/i);
   const enrollment = await post("/two-factor/enable", { password: "local-test-password" });
-  const { totpURI } = await enrollment.json() as { totpURI: string };
+  const { totpURI, enrollmentId } = await enrollment.json() as { totpURI:string; enrollmentId:string };
   const { base32 } = await import("@better-auth/utils/base32"); const { createOTP } = await import("@better-auth/utils/otp");
   const secret = new TextDecoder().decode(base32.decode(new URL(totpURI).searchParams.get("secret")!));
   const code = await createOTP(secret).totp();
-  expect((await post("/two-factor/verify-totp", { code })).status).toBe(200);
+  expect((await post("/two-factor/verify-totp", { code,enrollmentId })).status).toBe(200);
   const pending = await post("/sign-in/email", { email: session.user.email, password: "local-test-password" }, { ...jsonHeaders, cookie: "" });
   const factorCookie = (pending.headers as Headers & { getSetCookie(): string[] }).getSetCookie().find(cookie => cookie.startsWith("__Host-auth-v2.two_factor="));
   expect(factorCookie).toContain("Secure"); expect(factorCookie).not.toMatch(/Domain=/i);
@@ -129,6 +129,8 @@ it("the cutover migration invalidates pre-cutover credentials even if their cook
   await adapter.create({ model: "oauthClient", data: { ...desired, skipConsent: false } });
   const migration = env.TEST_MIGRATIONS.find(migration => migration.name === "0013_official_quicklogin_consent.sql")!;
   expect(migration).toBeDefined();
+  // Exercise 0013 at its historical point, before 0023 retires the original writer.
+  await env.DATABASE.prepare("DELETE FROM auth_model_cutover WHERE version=2").run();
   await env.DATABASE.batch(migration.queries.map(sql => env.DATABASE.prepare(sql)));
   expect(await (await fixture.request("/api/v1/auth/get-session", { headers })).json()).toBeNull();
   expect(await env.DATABASE.prepare("SELECT skipConsent FROM oauthClient WHERE clientId = 'cqu-quicklogin-chrome'").first()).toMatchObject({ skipConsent: 1 });

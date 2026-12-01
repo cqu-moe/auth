@@ -1,9 +1,30 @@
+import type { BetterAuthPlugin } from "better-auth";
+import { passkeyRecovery, recoverPasskeyCeremony } from "./services/flow-passkey";
+import { registerPasskeyCeremony, verifiedRegistration } from "./services/verified-registration";
+import { emailChange } from "./services/email-change";
+import { accountFlows, ownedFlow } from "./services/account-flows";
+import { blockLegacySession, legacyLogin } from "./services/legacy-login";
+import { accountFactors, finishTotpEnrollment } from "./services/account-factors";
+import { accountPassword } from "./services/account-password";
+import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-codes";
+import { securityActivity } from "./services/security-events";
+import { adminDeviceReferencePrefix, deviceManagement } from "./services/device-management";
+import { recordNewBrowserLogin, renewBrowserNoticeMarker } from "./services/browser-notices";
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
-import { authDatabase } from "./services/auth-reset-revision";
-import { passkeyAccountOperations } from "./services/passkey-account-operations";
-import { verifiedPasskey, passkeyStepUp, enforcePasskeyRegistration } from "./services/passkey";
+import { administratorRoles, adminFactorRemovalGuard } from "./services/admin-roles";
+import { authDatabase, includeAuthAccount } from "./services/auth-reset-revision";
+import {
+  bindPasskeyLogin,
+  enforcePasskeyRegistration,
+  passkeyLogin,
+  passkeyStepUp,
+  requirePasskeySecondFactor,
+  verifiedPasskey,
+} from "./services/passkey";
 import { authenticationStrength, enforceAuthenticationStrength, recordAuthenticationProof } from "./services/auth-strength";
+import { checkLoginBeforeSession, finishPasswordLogin, passwordProofFields, startPasswordAttempt } from "./services/password-login";
+import { passwordReset } from "./services/password-reset";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { withCloudflare, type CloudflareGeolocation } from "better-auth-cloudflare";
@@ -36,6 +57,7 @@ import {
 } from "./services/quicklogin/oauth-grants";
 import {
   assertRefreshTokenUserNotBanned,
+  authorizationCodeOwner,
   revokeSessionOAuthTokens,
   clearDeviceTrust,
   isBanned,
@@ -92,9 +114,11 @@ export const OAUTH_CLIENT_SCOPES = [
 ];
 export const OAUTH_SCOPES = [...OAUTH_CLIENT_SCOPES, DEVICE_SCOPE];
 
-const currentEmailOtpPaths = new Set([
+const supersededEmailProofs = new Set([
   "/email-otp/send-verification-otp",
   "/email-otp/check-verification-otp",
+  "/email-otp/verify-email",
+  "/send-verification-email",
 ]);
 
 export function createAuth(env: Env, request: Request) {
@@ -123,20 +147,44 @@ export function createAuth(env: Env, request: Request) {
     if (error) throw new Error(`Resend email delivery failed: ${error.message}`);
   };
 
+  const nativePasskey = verifiedPasskey(env.BETTER_AUTH_URL, env);
+  const nativeTwoFactor = twoFactor({
+    issuer: "auth.cqu.moe",
+    twoFactorCookieMaxAge: 600,
+    trustDeviceMaxAge: 60 * 60 * 24 * 30,
+    totpOptions: { digits: 6, period: 30 },
+  });
+  const nativeAdmin = admin({ ac, roles, defaultRole: "user", adminRoles: ["admin", "superAdmin"] });
+  const recovery = administratorRecovery(env, request, revokeDeviceGrants);
+  const factors = accountFactors(env,request,revokeDeviceGrants);
+  const codes = recoveryCodes(env,request,revokeDeviceGrants);
+  // Retain the native plugins' login hooks, schemas and client API names.
+  // Register exactly one handler for each overridden management endpoint.
+  for (const plugin of [factors,codes,recovery]) {
+    for (const [key,endpoint] of Object.entries(plugin.endpoints ?? {})) {
+      const owner: BetterAuthPlugin | undefined = [nativePasskey,nativeTwoFactor,nativeAdmin].find(native=>Object.hasOwn(native.endpoints,key));
+      if (owner?.endpoints) {
+        owner.endpoints[key] = endpoint;
+        delete plugin.endpoints![key];
+      }
+    }
+  }
+
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     basePath: urls.basePath,
     secret: env.BETTER_AUTH_SECRET,
     ...withCloudflare(
       {
-        d1Native: authDatabase(env.DATABASE, request),
+        d1Native: authDatabase(env.DATABASE, request, adminFactorRemovalGuard),
         cf: (request.cf ?? {}) as CloudflareGeolocation,
         autoDetectIpAddress: true,
       },
       {
-        session: { cookieCache: { enabled: false } },
+        session: { expiresIn: 7 * 86400, updateAge: 86400, cookieCache: { enabled: false } },
         emailAndPassword: {
           enabled: true,
+          requireEmailVerification: true,
           revokeSessionsOnPasswordReset: true,
           onPasswordReset: async ({ user }) => {
             const { adapter } = await createAuth(env, request).$context;
@@ -151,15 +199,24 @@ export function createAuth(env: Env, request: Request) {
             });
           },
         },
-        verification: { additionalFields: { authUserId: { type: "string", required: false, input: false } } },
+        verification: { additionalFields: { passwordLoginProof: { type: "string", required: false, input: false, returned: false }, authUserId: { type: "string", required: false, input: false } } },
         databaseHooks: {
           verification: {
             create: { before: async (verification, context) => {
               const owner = context?.context.session?.user.id ?? context?.context.newSession?.user.id;
-              return { data: { ...verification, ...(owner ? { authUserId: owner } : {}) } };
+              const value = context?.path === "/passkey/generate-authenticate-options"
+                ? await bindPasskeyLogin(context, verification.value)
+                : verification.value;
+              return { data: { ...verification, value, ...await passwordProofFields(context?.path, verification.identifier, value), ...(owner ? { authUserId: owner } : {}) } };
             } },
           },
           session: {
+            create: { before: async (session, context) => {
+              if (!context) return;
+              await includeAuthAccount(session.userId);
+              if (await blockLegacySession(env, context, session.userId) === false) return false;
+              await checkLoginBeforeSession(env.DATABASE, context, session.userId);
+            } },
             delete: {
               before: async (session, context) => {
                 const adapter = context?.context.adapter ?? (await createAuth(env, request).$context).adapter;
@@ -188,16 +245,28 @@ export function createAuth(env: Env, request: Request) {
         },
         hooks: {
           after: createAuthMiddleware(async (ctx) => {
-            if (ctx.path === "/passkey/generate-authenticate-options" && !(ctx.context.returned instanceof APIError)) return ctx.json({ ...(ctx.context.returned as Record<string, unknown>), userVerification: "required" });
+            const passkeyChallenge = await requirePasskeySecondFactor(ctx);
+            if (passkeyChallenge) return passkeyChallenge;
+            await finishPasswordLogin(env.DATABASE, ctx);
             if (["/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) && ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
-              await recordAuthenticationProof(ctx.context, ctx.context.newSession, "mfa", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
+              await recordAuthenticationProof(ctx.context, ctx.context.newSession, "strong", true, ctx.path === "/passkey/verify-authentication" ? "passkey" : "password");
             }
-            if (["/change-password", "/security/passkey/change-password"].includes(ctx.path) && !(ctx.context.returned instanceof APIError) && ctx.context.session) {
-              const current = ctx.context.session.session;
-              await revokeDeviceGrants(current.userId, ctx.context);
-              const sessions = await ctx.context.internalAdapter.listSessions(current.userId);
-              await ctx.context.internalAdapter.deleteSessions(sessions.filter(session => session.id !== current.id).map(session => session.token));
-              await clearDeviceTrust(ctx.context.adapter, current.userId);
+            if (["/sign-in/email", "/two-factor/verify-totp", "/two-factor/verify-backup-code", "/passkey/verify-authentication"].includes(ctx.path) &&
+                ctx.context.newSession && !(ctx.context.returned instanceof APIError)) {
+              const login = ctx.context.newSession;
+              await recordNewBrowserLogin(env, ctx, { userId: login.user.id, email: login.user.email, sessionId: login.session.id,
+                userAgent: ctx.headers?.get("user-agent") ?? null, ip: ctx.headers?.get("cf-connecting-ip") ?? null });
+            }
+            // Signing out ends the session; do not roll its browser marker forward on the way out.
+            if (ctx.context.session && ctx.path !== "/sign-out" && !(ctx.context.returned instanceof APIError)) {
+              await renewBrowserNoticeMarker(env, ctx, ctx.context.session.user.id);
+            }
+            if (!(ctx.context.returned instanceof APIError)) {
+              const backupCodes = await loginRecoveryCodes(env, ctx);
+              if (backupCodes) {
+                ctx.setHeader("Cache-Control", "no-store");
+                return ctx.json({ ...(ctx.context.returned as object), backupCodes });
+              }
             }
             if (["/revoke-sessions", "/revoke-other-sessions"].includes(ctx.path) &&
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
@@ -209,12 +278,19 @@ export function createAuth(env: Env, request: Request) {
                 !(ctx.context.returned instanceof APIError) && ctx.context.session) {
               await clearDeviceTrust(ctx.context.adapter, ctx.context.session.user.id);
             }
-            if (["/admin/reset-authentication", "/admin/set-user-password", "/admin/revoke-user-sessions"].includes(ctx.path) &&
+            if (ctx.path === "/admin/revoke-user-sessions" &&
                 !(ctx.context.returned instanceof APIError) && ctx.body?.userId != null) {
               const userId = String(ctx.body.userId);
               await revokeDeviceGrants(userId, ctx.context);
-              // Recovery already deletes tokens in its revision-fenced D1 transaction.
-              if (ctx.path !== "/admin/reset-authentication") await revokeUserOAuthTokens(ctx.context.adapter, userId);
+              await revokeUserOAuthTokens(ctx.context.adapter, userId);
+            }
+            if (ctx.path === "/admin/list-user-sessions" && !(ctx.context.returned instanceof APIError)) {
+              const result = ctx.context.returned as { sessions: { id: string; token: string }[] };
+              ctx.setHeader("Cache-Control", "no-store");
+              // Existing administrative clients pass this opaque field back when revoking a device.
+              return ctx.json({ sessions: result.sessions.map(session => ({
+                ...session, token: adminDeviceReferencePrefix + session.id,
+              })) });
             }
             if (ctx.path !== "/oauth2/introspect") return;
             const result = ctx.context.returned as Record<string, unknown> | undefined;
@@ -236,16 +312,41 @@ export function createAuth(env: Env, request: Request) {
             });
           }),
           before: createAuthMiddleware(async (ctx) => {
+            if (supersededEmailProofs.has(ctx.path)) {
+              throw new APIError("BAD_REQUEST",{code:"EMAIL_PROOF_FLOW_REQUIRED",message:"请在注册或登录页面重新申请邮箱验证"});
+            }
+            if (["/change-email","/email-otp/request-email-change","/email-otp/change-email"].includes(ctx.path)) {
+              throw new APIError("BAD_REQUEST",{code:"EMAIL_CHANGE_FLOW_REQUIRED",message:"请在账号安全设置中发起邮箱换绑"});
+            }
+            await startPasswordAttempt(env, ctx);
             await enforceFirstPartyConsent(ctx);
+            if (["/passkey/generate-register-options","/passkey/verify-registration"].includes(ctx.path)) {
+              const flowId = ctx.query?.flowId ?? ctx.body?.flowId ?? (ctx.request && new URL(ctx.request.url).searchParams.get("flowId"));
+              // One route serves every enrollment context. The application's
+              // purpose decides which ceremony may run, so a registration
+              // application can never enter the recovery ceremony.
+              if (typeof flowId==="string") {
+                const flow = await ownedFlow(env, ctx, flowId);
+                if (flow.purpose === "passkey_recovery") return recoverPasskeyCeremony(env,request,ctx,flowId,revokeDeviceGrants);
+                if (flow.purpose === "registration") return registerPasskeyCeremony(env, ctx, flowId);
+                throw new APIError("BAD_REQUEST",{code:"FLOW_EXPIRED",message:"申请无效或已过期"});
+              }
+            }
             await enforceAuthenticationStrength(ctx);
+            if (ctx.path === "/admin/revoke-user-session" && typeof ctx.body?.sessionToken === "string"
+                && ctx.body.sessionToken.startsWith(adminDeviceReferencePrefix)) {
+              const id = ctx.body.sessionToken.slice(adminDeviceReferencePrefix.length);
+              const token = await env.DATABASE.prepare("SELECT token FROM session WHERE id=?").bind(id).first<string>("token");
+              if (token) ctx.body.sessionToken = token;
+              // The native endpoint checks session:revoke before acting on either form of reference.
+            }
+            if (ctx.path === "/two-factor/verify-totp" && ctx.body?.enrollmentId) return finishTotpEnrollment(env, request, revokeDeviceGrants, ctx);
+            if (ctx.path === "/two-factor/get-totp-uri") throw new APIError("FORBIDDEN", {message:"请重新配置身份验证器"});
             await enforcePasskeyRegistration(ctx);
-            if (ctx.path === "/passkey/generate-register-options") return { context: { query: ctx.query } };
+            if (ctx.path === "/passkey/generate-register-options" && !ctx.query?.flowId) return { context: { query: ctx.query } };
             if (ctx.path === "/two-factor/enable" && ctx.body?.method === "otp") {
               throw new APIError("FORBIDDEN", { message: "邮箱验证码不能作为第二因子" });
             }
-            // Return the override: assigning ctx.body alone does not update the native endpoint context.
-            // Our after hook revokes other sessions while keeping this session and its proof intact.
-            if (ctx.path === "/change-password") return { context: { body: { ...ctx.body, revokeOtherSessions: false } } };
             // Our authorization-code policy has no confidential OIDC exception.
             const authorizationQuery = { ...ctx.query, ...ctx.body };
             if (ctx.path === "/oauth2/authorize" &&
@@ -254,6 +355,7 @@ export function createAuth(env: Env, request: Request) {
             }
             if (ctx.path === "/oauth2/token") {
               const body = ctx.body as {
+                code?: unknown;
                 grant_type?: unknown;
                 client_id?: unknown;
                 refresh_token?: unknown;
@@ -264,9 +366,13 @@ export function createAuth(env: Env, request: Request) {
                   clientId: body?.client_id,
                   refreshToken: body?.refresh_token,
                 });
-                if (body?.grant_type === "refresh_token") await assertRefreshTokenUserNotBanned(
-                  ctx.context.adapter, body.refresh_token, env.QUICKLOGIN_CLIENT_ID, independentDeviceGrant
-                );
+                let owner;
+                if (body?.grant_type === "refresh_token") {
+                  owner = await assertRefreshTokenUserNotBanned(ctx.context.adapter, body.refresh_token, env.QUICKLOGIN_CLIENT_ID, independentDeviceGrant);
+                } else if (body?.grant_type === "authorization_code") {
+                  owner = await authorizationCodeOwner(env.DATABASE, body.code);
+                }
+                if (owner) await includeAuthAccount(owner);
               } catch (error) {
                 if (error instanceof QuickloginOAuthError) {
                   throw new APIError("BAD_REQUEST", {
@@ -297,25 +403,13 @@ export function createAuth(env: Env, request: Request) {
                 }
               }
             }
-            if (!currentEmailOtpPaths.has(ctx.path)) return { context: { body: ctx.body, query: ctx.query } };
-            const session = await getSessionFromCtx(ctx);
-            const body = ctx.body as { email?: string; type?: string } | undefined;
-            const matchesCurrentEmail =
-              session &&
-              body?.type === "email-verification" &&
-              body.email?.trim().toLowerCase() === session.user.email.toLowerCase();
-
-            if (!matchesCurrentEmail) {
-              throw new APIError("FORBIDDEN", {
-                code: "CURRENT_EMAIL_OTP_ONLY",
-                message: "只能向当前登录邮箱发送或校验验证码",
-              });
-            }
+            return { context: { body: ctx.body, query: ctx.query } };
           }),
         },
         emailVerification: {
           sendOnSignUp: true,
           autoSignInAfterVerification: false,
+          sendOnSignIn: false,
         },
         disabledPaths: [
           "/two-factor/send-otp",
@@ -329,17 +423,19 @@ export function createAuth(env: Env, request: Request) {
         ],
         plugins: [
           deviceRevocation,
-          administratorRecovery(env.DATABASE, request, revokeDeviceGrants),
-          verifiedPasskey(env.BETTER_AUTH_URL),
+          administratorRoles(
+            env.DATABASE,
+            request,
+            revokeDeviceGrants,
+          ),
+          nativePasskey,
+          passkeyLogin(),
           passkeyStepUp(env.BETTER_AUTH_URL),
-          passkeyAccountOperations(),
-          authenticationStrength((headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
-          admin({
-            ac,
-            roles,
-            defaultRole: "user",
-            adminRoles: ["admin", "superAdmin"],
-          }),
+          securityActivity(env),
+          deviceManagement(env, request, revokeDeviceGrants),
+          passwordReset(env, request),
+          authenticationStrength(env, (headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
+          nativeAdmin,
           jwt({
             jwt: { issuer: urls.issuer, audience: urls.issuer },
             jwks: {
@@ -418,17 +514,16 @@ export function createAuth(env: Env, request: Request) {
             overrideDefaultEmailVerification: true,
             changeEmail: { enabled: true, verifyCurrentEmail: true },
           }),
-          twoFactor({
-            issuer: "auth.cqu.moe",
-            twoFactorCookieMaxAge: 600,
-            trustDeviceMaxAge: 60 * 60 * 24 * 30,
-            totpOptions: { digits: 6, period: 30 },
-            backupCodeOptions: {
-              amount: 10,
-              length: 10,
-              storeBackupCodes: "encrypted",
-            },
-          }),
+          recovery,
+          nativeTwoFactor,
+          passkeyRecovery(env),
+          emailChange(env,request,revokeDeviceGrants),
+          accountFlows(env),
+          legacyLogin(env),
+          verifiedRegistration(env),
+          factors,
+          accountPassword(env, request, revokeDeviceGrants),
+          codes,
           // customSession 必须放在 plugins 数组最后:它内部调用 getSession()
           // 拿到已组装好的 {user, session}(含 admin 的 role),再追加 caps。
           // 返回值会"完全替换" get-session 响应体,故必须显式回传 user+session。
@@ -448,6 +543,8 @@ export function createAuth(env: Env, request: Request) {
           max: 30,
           storage: "database",
           customRules: {
+            // Gate and dialog reads share this endpoint without attempting a credential.
+            "/security/status": { window: 60, max: 120 },
             "/two-factor/send-otp": { window: 60, max: 3 },
             "/two-factor/verify-totp": { window: 60, max: 5 },
             "/two-factor/verify-otp": { window: 60, max: 5 },

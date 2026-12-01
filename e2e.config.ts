@@ -21,7 +21,7 @@ const accountEmail = (name: string) => syntheticEmails[name as keyof typeof synt
 const otpFor = (name: string) => async () => await deliveredOtp(accountEmail(name));
 const wrongOtpFor = (name: string) => async () => {
   const delivered = await deliveredOtp(accountEmail(name));
-  return delivered === '111111' ? '222222' : '111111';
+  return (delivered[0] === 'A' ? 'B' : 'A') + delivered.slice(1);
 };
 
 async function currentTotp(uri = authSecuritySecrets.mfaRawSecret) {
@@ -111,12 +111,16 @@ export default {
     adminStrong: { username: 'adminstrong@example.test', password: 'Synthetic-only-123!' },
     revoke: { username: 'revoke@example.test', password: 'Synthetic-only-123!' },
     revokeNew: { username: 'revoke@example.test', password: 'Synthetic-change-only-456!' },
+    recovery: { username: 'recovery@example.test', password: 'Synthetic-only-123!' },
+    activity: { username: 'activity@example.test', password: 'Synthetic-only-123!' },
+    devices: { username: 'devices@example.test', password: 'Synthetic-only-123!' },
   },
   secrets: {
     otp: otpFor('journey'), wrongOtp: wrongOtpFor('journey'),
     profileOtp: otpFor('profile'), wrongProfileOtp: wrongOtpFor('profile'),
     profileNewOtp: otpFor('profileNew'), wrongProfileNewOtp: wrongOtpFor('profileNew'),
     resetOtp: otpFor('reset'), mfaOtp: otpFor('mfa'), passkeyOtp: otpFor('passkey'), recentOtp: otpFor('recent'), adminStrongOtp: otpFor('adminStrong'), revokeOtp: otpFor('revoke'),
+    recoveryOtp: otpFor('recovery'), activityOtp: otpFor('activity'), devicesOtp: otpFor('devices'),
     ...Object.fromEntries(['manager', 'member', 'invitee', 'reviewer'].map(name => [`${name}Otp`, otpFor(name)])),
     adminTotp: async () => await currentTotp(authSecuritySecrets.adminRawSecret),
     managedInvitation: async () => {

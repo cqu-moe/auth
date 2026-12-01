@@ -11,6 +11,6 @@ test('AUTH04 engine cleanup control', async ({ app, screen, browser }) => {
     else { unexpected.push(url.origin); await route.abort(); }
   });
   await app.open('/login');
-  await expect(screen.getByRole('heading', '欢迎回来')).toBeVisible();
+  await expect(screen.getByRole('heading', '注册或登录')).toBeVisible();
   expect(unexpected).toEqual([]);
 });

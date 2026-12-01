@@ -37,13 +37,22 @@ POST /email-otp/check-verification-otp
 POST /email-otp/request-email-change
 POST /email-otp/send-verification-otp
 POST /email-otp/verify-email
+GET /entry/resume
 GET /error
+POST /email-proofs/confirm
+POST /email-proofs/preview
 POST /get-access-token
 GET /get-session
 GET /jwks
 POST /link-social
 GET /list-accounts
 GET /list-sessions
+GET /flows/:flowId
+POST /flows/:flowId/resend
+POST /flows/:flowId/complete-login
+POST /registration/requests
+POST /passkey-recovery/authorize
+POST /passkey-recovery/requests
 GET /oauth2/authorize
 POST /oauth2/authorize
 POST /oauth2/client/rotate-keys
@@ -71,6 +80,7 @@ POST /oauth2/update-consent
 GET /oauth2/userinfo
 POST /oauth2/userinfo
 GET /ok
+POST /password-reset/open
 GET /passkey/generate-register-options
 POST /passkey/verify-registration
 GET /passkey/generate-authenticate-options
@@ -84,6 +94,9 @@ POST /security/passkey/two-factor/disable
 POST /security/passkey/two-factor/generate-backup-codes
 POST /security/passkey/options
 POST /security/passkey/complete
+DELETE /security/password
+POST /security/email-changes
+POST /security/email-changes/:flowId/commit
 POST /refresh-token
 POST /request-password-reset
 GET /reset-password/:token
@@ -93,6 +106,8 @@ POST /revoke-session
 POST /revoke-sessions
 POST /security/challenge
 POST /security/complete
+GET /security/events
+GET /security/overview
 GET /security/status
 POST /send-verification-email
 POST /sign-in/email
@@ -127,11 +142,13 @@ describe("Better Auth migration baseline", () => {
         return methods.map((method) => `${method} ${endpoint.path}`);
       }).sort();
 
-      expect(endpoints).toHaveLength(97);
+      expect(new Set(operations).size).toBe(operations.length);
       expect(operations).toEqual(EXPECTED_OPERATIONS);
+      // The routed policy is exactly the enabled native operation set. The
+      // application-level /auth/entry router is mounted separately.
       expect(AUTH_OPERATIONS.map(({ method, path }) => `${method} ${path}`).sort())
         .toEqual(operations);
-      expect(operations).toHaveLength(101);
+
       expect(operations.filter((operation) => operation.endsWith(" /get-session")))
         .toEqual(["GET /get-session"]);
     } finally {

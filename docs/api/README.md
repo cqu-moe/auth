@@ -12,7 +12,7 @@ unsupported `uniqueItems` constraints remain application-validated.
 `auth-policy.json` records the exact authentication policy and evidence source for every runtime operation.
 `shared/api-types.generated.ts` is generated from the complete contract and must not be edited manually.
 
-The current build has 178 operations: 172 canonical, one WebSocket handshake,
+The current build has 193 operations: 187 canonical, one WebSocket handshake,
 zero legacy operations, and five permanent discovery operations. Generation
 fails unless the runtime, complete OpenAPI, Cloudflare projection, endpoint manifest,
 coverage manifest, and authentication policy have exactly the same operation set and operation IDs.
@@ -21,6 +21,36 @@ Custom JSON request schemas are generated from the same strict Zod definitions u
 the handlers. Better Auth operations retain the locked 1.7.29 plugin schemas; their
 OpenAPI security is replaced only by the explicit policy ledger, including public,
 optional-session, session-only, admin, Bearer, OAuth client, and two-factor-cookie cases.
+
+## Central account security contract
+
+`src/api/openapi/security-model.ts` is the single source for the issue #123
+HTTP contract. Each entry declares the request body, success body, stable policy
+error codes, query parameters, and the authentication gate (`x-auth-gate`) for one
+operation. The base document writes these entries for Better Auth custom-plugin
+endpoints, and the Better Auth merge prefers them over plugin-generated schemas
+while keeping Better Auth's security replacement, operation IDs, and Turnstile
+parameters. New business operations report failures as RFC 9457 Problem Details
+with a documented `code` and a Better Auth compatible `message`. Better Auth
+native operations keep their existing client-readable success and error bodies.
+The HTTP adapter in `src/api/v1/auth.ts` applies the Problem Details conversion
+only to custom business endpoints; Cloudflare does not validate responses.
+
+New business operations wrap success in `{data}`, except `password-reset/open`,
+which retains its existing flat `{status, requestId, expiresAt}` response. Security events
+return `{data, nextCursor}` at the top level. Registration flows may include
+`email` for restoration in the original browser. While awaiting the first email,
+`emailSent` reports whether this application has its own live message when another
+application may hold the shared 60-second mailbox cooldown. Change-email flows may
+include `targetEmail`. These fields are optional and exclusive to their purpose.
+
+`listHttpOperations` is the only source of published paths, for the served
+document, generated artifacts, runtime 404/405 fallback, and `allowedMethods`.
+Contract entries whose runtime route is not mounted do not create OpenAPI paths.
+
+Password, recovery-code, TOTP-secret and session-token fields are `writeOnly` in
+both the complete contract and the Cloudflare projection. The Cloudflare
+projection also drops `pattern` constraints; the application still enforces them.
 
 ## QuickLogin contract boundaries
 
@@ -36,6 +66,11 @@ optional-session, session-only, admin, Bearer, OAuth client, and two-factor-cook
 - Public components include the device/status/list/preference/quota/migration and
   export protocol DTOs. Internal grant records, DO account state, stored browser
   state, and pending operation state are not public schemas.
+
+Personal device management returns an opaque session `id` and the boolean `current`.
+Pass that ID as `sessionId` to `POST /api/v1/auth/revoke-session` within personal sudo.
+The privileged Better Auth admin list retains its historical `token` field as a
+revocation reference. Pass it verbatim as `sessionToken` to the admin revoke endpoint.
 
 The old OAuth authorize/token paths, reset callback, and QuickLogin device paths are
 retired. D01-D05 discovery paths remain because they publish metadata for the stable

@@ -1,396 +1,196 @@
-import { refreshLoginSession } from "../lib/refresh-login-session";
-import { useAuthHandoff } from "../lib/use-auth-handoff";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
+import { startRegistration } from "@simplewebauthn/browser";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
-import { useTurnstile } from "../lib/use-turnstile";
-import TurnstileVerification from "../components/TurnstileVerification";
-import { useState, useEffect, FormEvent, useRef, type FocusEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { ActionButton, Alert, AlertDescription, Input, Label } from "@cqu-moe/ui";
 import PassportStep from "../components/PassportStep";
-import { authClient } from "../lib/auth-client";
-import { getPostAuthNavigationDestination } from "../lib/login-routing";
-import {
-  sanitizePostLoginRedirect,
-  withRedirectParam,
-} from "../lib/post-login-redirect";
+import ResendFlowEmail from "../components/ResendFlowEmail";
+import TurnstileVerification from "../components/TurnstileVerification";
+import { useTurnstile } from "../lib/use-turnstile";
+import { useAuthHandoff } from "../lib/use-auth-handoff";
+import { useLoginCompletion } from "../lib/use-login-completion";
+import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
-import { getRegistrationSettings } from "../lib/api/registration";
+import { securityRequest, SecurityRequestError } from "../lib/security-request";
 
-function isMovingToSubmit(event: FocusEvent<HTMLInputElement>): boolean {
-  // Submit validates before a blur error can move the button under the pointer.
-  return event.relatedTarget instanceof HTMLButtonElement &&
-    event.relatedTarget.type === "submit" && event.relatedTarget.form === event.currentTarget.form;
-}
+type RegistrationFlow = {
+  flowId: string;
+  purpose: "registration";
+  stage: "awaiting_email" | "email_verified" | "completed";
+  email: string;
+  emailSent?: boolean;
+  resendAt?: string;
+};
+type FlowResponse = { data: RegistrationFlow };
+type Props = { initialEmail?: string; invitationRequired?: boolean; onRestart?: () => void };
 
-function getPasswordStrength(password: string): { level: number; label: string; bar: string } {
-  if (!password) return { level: 0, label: "", bar: "" };
-
-  let score = 0;
-  if (password.length >= 8) score++;
-  if (password.length >= 12) score++;
-  if (/[A-Z]/.test(password)) score++;
-  if (/[0-9]/.test(password)) score++;
-  if (/[^A-Za-z0-9]/.test(password)) score++;
-
-  if (score <= 1) return { level: 1, label: "弱", bar: "bg-destructive" };
-  if (score <= 2) return { level: 2, label: "一般", bar: "bg-warning" };
-  if (score <= 3) return { level: 3, label: "中等", bar: "bg-link" };
-  return { level: 4, label: "强", bar: "bg-success" };
-}
-
-export default function Register() {
-  const verification = useTurnstile("signup");
+export default function Register({ initialEmail = "", invitationRequired = true, onRestart }: Props) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const flowId = params.get("registration");
+  const redirect = sanitizePostLoginRedirect(params.get("redirect"));
   const handoff = useAuthHandoff();
-  const [searchParams] = useSearchParams();
-  const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
-  const scheduleSource = isScheduleBindingContinuation(postLoginRedirect, window.location.origin);
-  const [code, setCode] = useState(() =>
-    (searchParams.get("code") ?? "").trim().toUpperCase().slice(0, 8)
-  );
+  const completion = useLoginCompletion(handoff.go, redirect);
+  const [email, setEmail] = useState(initialEmail);
+  const [invitation, setInvitation] = useState(() => (params.get("code") ?? "").toUpperCase());
+  const [flow, setFlow] = useState<RegistrationFlow | null>(null);
+  const [code, setCode] = useState("");
   const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{
-    name?: string;
-    email?: string;
-    password?: string;
-    confirm?: string;
-    code?: string;
-  }>({});
-  const nameRef = useRef<HTMLInputElement>(null);
-  const emailRef = useRef<HTMLInputElement>(null);
-  const passwordRef = useRef<HTMLInputElement>(null);
-  const confirmPasswordRef = useRef<HTMLInputElement>(null);
-  const invitationCodeRef = useRef<HTMLInputElement>(null);
-  const submittingRef = useRef(false);
-  const strength = getPasswordStrength(password);
-  // 邀请码是否必填由管理台「注册政策」控制;默认按必填渲染(与后端缺省一致),
-  // 拉到设置后再放宽为选填。
-  const [invitationRequired, setInvitationRequired] = useState(true);
-  const invitationCodePattern = "[A-HJ-NP-Z2-9]{8}";
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const stage = flowId ? flow?.stage ?? "loading" : "request";
+  const turnstile = useTurnstile(stage === "request" || stage === "email_verified" ? "signup" : null);
 
   useEffect(() => {
-    getRegistrationSettings()
-      .then((data) => {
-        if (typeof data.invitationRequired === "boolean") {
-          setInvitationRequired(data.invitationRequired);
+    if (!flowId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      if (submitting.current) {
+        timer = setTimeout(refresh, 2500);
+        return;
+      }
+      try {
+        const { data } = await securityRequest<FlowResponse>("flows/" + encodeURIComponent(flowId!));
+        if (!active) return;
+        if (submitting.current) {
+          timer = setTimeout(refresh, 2500);
+          return;
         }
-      })
-      .catch(() => {
-        // 拉不到设置就维持必填(后端缺省同样要求邀请码,行为一致)。
-      });
-  }, []);
+        if (data.purpose !== "registration" || data.stage === "completed") {
+          navigate(withRedirectParam("/login", redirect), { replace: true });
+          return;
+        }
+        setFlow(data);
+        setEmail(data.email);
+        timer = setTimeout(refresh, data.stage === "awaiting_email" ? 2500 : 10000);
+      } catch (cause) {
+        if (!active) return;
+        if (!submitting.current && cause instanceof SecurityRequestError && cause.code === "FLOW_EXPIRED") {
+          navigate(withRedirectParam("/login", redirect), { replace: true });
+        } else {
+          setError(cause instanceof Error ? cause.message : "读取申请失败，请重试");
+          timer = setTimeout(refresh, 5000);
+        }
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [flowId, navigate, redirect]);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (submittingRef.current) return;
+  function restart() {
+    navigate(withRedirectParam("/login", redirect), { replace: true, state: null });
+    if (!flowId) onRestart?.();
+  }
 
+  async function submit(event: FormEvent, passkey = false) {
+    event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
     setError("");
-    const nextFieldErrors: typeof fieldErrors = {};
-    if (!name.trim()) nextFieldErrors.name = "请输入昵称";
-    if (!emailRef.current?.validity.valid) nextFieldErrors.email = "请输入有效的邮箱地址";
-    if (password.length < 8) nextFieldErrors.password = "密码至少需要 8 个字符";
-    if (password !== confirmPassword) nextFieldErrors.confirm = "两次输入的密码不一致";
-    if ((invitationRequired || code) && !new RegExp(invitationCodePattern).test(code)) {
-      nextFieldErrors.code = code ? "邀请码格式不正确" : "请输入邀请码";
-    }
-    setFieldErrors(nextFieldErrors);
-
-    if (nextFieldErrors.name) {
-      nameRef.current?.focus();
-      return;
-    } else if (nextFieldErrors.email) {
-      emailRef.current?.focus();
-      return;
-    } else if (nextFieldErrors.password) {
-      passwordRef.current?.focus();
-      return;
-    } else if (nextFieldErrors.confirm) {
-      confirmPasswordRef.current?.focus();
-      return;
-    } else if (nextFieldErrors.code) {
-      invitationCodeRef.current?.focus();
-      return;
-    }
-
-    submittingRef.current = true;
-    setLoading(true);
-    let verificationToken: string | null = null;
     try {
-      verificationToken = await verification.getToken();
-      if (!verificationToken) return;
-      const signup = {
-        email,
-        password,
-        name,
-        code,
-      } as Parameters<
-        typeof authClient.signUp.email
-      >[0] & { code: string };
-      const { error } = await authClient.signUp.email(signup, { headers: { [TURNSTILE_TOKEN_HEADER]: verificationToken } });
-
-      if (error) {
-        setError(error.message ?? "注册失败，请稍后重试");
-      } else {
-        const session = await refreshLoginSession();
-        const destination = getPostAuthNavigationDestination(
-          session.user.emailVerified,
-          postLoginRedirect
-        );
-        handoff.go(destination);
+      if (stage === "request") {
+        const token = await turnstile.getToken();
+        if (!token) return;
+        const { data } = await securityRequest<FlowResponse>("registration/requests", {
+          email: email.trim(), ...(invitation ? { invitationCode: invitation } : {}),
+        }, "POST", { [TURNSTILE_TOKEN_HEADER]: token });
+        setFlow(data);
+        const query = new URLSearchParams(params);
+        query.delete("code");
+        query.set("registration", data.flowId);
+        navigate({ pathname: "/login", search: query.toString() }, { replace: true, state: location.state });
+      } else if (flow && stage === "awaiting_email") {
+        await securityRequest("email-proofs/confirm", { flowId: flow.flowId, code });
+        setCode("");
+        setFlow({ ...flow, stage: "email_verified" });
+      } else if (flow && stage === "email_verified") {
+        let result;
+        if (passkey) {
+          const options = await securityRequest<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
+            "passkey/generate-register-options?flowId=" + encodeURIComponent(flow.flowId));
+          const response = await startRegistration({ optionsJSON: options });
+          result = await securityRequest("passkey/verify-registration", { flowId: flow.flowId, response, name: name.trim() || "Passkey" });
+        } else {
+          if (!name.trim()) throw new Error("请输入昵称");
+          if (Array.from(password).length < 15) throw new Error("密码至少需要 15 个字符");
+          if (password !== confirmation) throw new Error("两次输入的密码不一致");
+          const token = await turnstile.getToken();
+          if (!token) return;
+          result = await securityRequest("sign-up/email", { flowId: flow.flowId, email, name: name.trim(), password },
+            "POST", { [TURNSTILE_TOKEN_HEADER]: token });
+        }
+        setPassword("");
+        setConfirmation("");
+        await completion.finish(result);
       }
-    } catch {
-      setError("网络错误，请稍后重试");
+    } catch (cause) {
+      if (cause instanceof SecurityRequestError && ["EMAIL_UNAVAILABLE", "EMAIL_ALREADY_REGISTERED", "FLOW_EXPIRED"].includes(cause.code ?? "")) {
+        restart();
+      } else if (cause instanceof Error && cause.name === "NotAllowedError") {
+        setError("Passkey 创建未完成，可再次创建或设置密码。");
+      } else {
+        setError(cause instanceof Error ? cause.message : "注册失败，请重试");
+      }
     } finally {
+      submitting.current = false;
       if (handoff.canRetry()) {
-        if (verificationToken) verification.reset();
-        submittingRef.current = false;
-        setLoading(false);
+        setBusy(false);
+        if (stage === "request" || (stage === "email_verified" && !passkey)) turnstile.reset();
       }
     }
-  };
+  }
 
-  return (
-    <PassportStep
-      title="创建账号"
-      description={scheduleSource ? "继续使用重庆大学课表" : "一个账号，连接你的校园服务。"}
-    >
-      <form onSubmit={handleSubmit} className="space-y-4" aria-busy={loading} noValidate>
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
+  return <PassportStep title={stage === "awaiting_email" ? "验证注册邮箱" : stage === "email_verified" ? "设置登录方式" : "创建账号"}
+    description={isScheduleBindingContinuation(redirect, window.location.origin) ? "继续使用重庆大学课表" : undefined}>
+    <form className="space-y-4" aria-busy={busy} onSubmit={submit}>
+      {stage === "request" && <>
+        <div className="field"><Label htmlFor="email">邮箱</Label>
+          <Input id="email" type="email" autoComplete="username" required readOnly={!!initialEmail || busy}
+            value={email} onChange={e => setEmail(e.target.value)} /></div>
+        <div className="field"><Label htmlFor="invitationCode">邀请码</Label>
+          <Input id="invitationCode" autoCapitalize="characters" spellCheck={false} required={invitationRequired}
+            pattern="[A-HJ-NP-Z2-9]{8}" maxLength={8} placeholder={invitationRequired ? "请输入邀请码" : "选填"}
+            value={invitation} onChange={e => setInvitation(e.target.value.toUpperCase())} /></div>
+      </>}
+      {stage === "loading" && <p role="status">正在读取注册申请…</p>}
+      {stage === "awaiting_email" && <>
+        {flow?.emailSent === false
+          ? <p>这个邮箱刚申请过验证。本次申请还未发信，请在倒计时结束后点击「重新发送邮件」。</p>
+          : <p>请打开寄往 {email} 的邮件并点击确认。若在其他设备收信，请在此输入邮件里的 8 位验证码。</p>}
+        <div className="field"><Label htmlFor="registration-code">验证码</Label>
+          <Input id="registration-code" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
+            required maxLength={8} pattern="[A-Z0-9]{8}" value={code} onChange={e => setCode(e.target.value.toUpperCase())} /></div>
+      </>}
+      {stage === "email_verified" && <>
         <div className="field">
-          <Label htmlFor="name">昵称</Label>
-          <Input
-            id="name"
-            ref={nameRef}
-            type="text"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (fieldErrors.name && e.target.value.trim()) {
-                setFieldErrors((errors) => ({ ...errors, name: undefined }));
-              }
-            }}
-            onBlur={(event) => {
-              if (isMovingToSubmit(event)) return;
-              if (!name.trim()) setFieldErrors((errors) => ({ ...errors, name: "请输入昵称" }));
-            }}
-            readOnly={loading}
-            required
-            autoComplete="name"
-            placeholder="您的昵称"
-            aria-invalid={fieldErrors.name ? true : undefined}
-            aria-describedby={fieldErrors.name ? "name-error" : undefined}
-          />
-          {fieldErrors.name && (
-            <p id="name-error" className="field-error" role="alert">
-              {fieldErrors.name}
-            </p>
-          )}
+          <Label htmlFor="registration-username">已验证邮箱</Label>
+          <Input id="registration-username" name="username" type="email" autoComplete="username" value={email} readOnly />
         </div>
-
-        <div className="field">
-          <Label htmlFor="email">邮箱</Label>
-          <Input
-            id="email"
-            ref={emailRef}
-            type="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              if (fieldErrors.email && e.target.validity.valid) {
-                setFieldErrors((errors) => ({ ...errors, email: undefined }));
-              }
-            }}
-            onBlur={(event) => {
-              if (isMovingToSubmit(event)) return;
-              if (!emailRef.current?.validity.valid) {
-                setFieldErrors((errors) => ({ ...errors, email: "请输入有效的邮箱地址" }));
-              }
-            }}
-            readOnly={loading}
-            required
-            autoComplete="username"
-            autoCapitalize="none"
-            spellCheck={false}
-            inputMode="email"
-            placeholder="your@email.com"
-            aria-invalid={fieldErrors.email ? true : undefined}
-            aria-describedby={fieldErrors.email ? "email-error" : undefined}
-          />
-          {fieldErrors.email && (
-            <p id="email-error" className="field-error" role="alert">
-              {fieldErrors.email}
-            </p>
-          )}
-        </div>
-
-        <div className="field">
-          <Label htmlFor="password">密码</Label>
-          <Input
-            id="password"
-            ref={passwordRef}
-            type="password"
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              if (fieldErrors.password && e.target.value.length >= 8) {
-                setFieldErrors((errors) => ({ ...errors, password: undefined }));
-              }
-              if (fieldErrors.confirm && e.target.value === confirmPassword) {
-                setFieldErrors((errors) => ({ ...errors, confirm: undefined }));
-              }
-            }}
-            onBlur={(event) => {
-              if (isMovingToSubmit(event)) return;
-              if (password.length < 8) {
-                setFieldErrors((errors) => ({ ...errors, password: "密码至少需要 8 个字符" }));
-              }
-            }}
-            readOnly={loading}
-            required
-            autoComplete="new-password"
-            placeholder="至少 8 个字符"
-            aria-invalid={fieldErrors.password ? true : undefined}
-            aria-describedby={fieldErrors.password ? "password-error" : undefined}
-          />
-          {fieldErrors.password && (
-            <p id="password-error" className="field-error" role="alert">
-              {fieldErrors.password}
-            </p>
-          )}
-          {password && (
-            <div>
-              <div className="flex gap-1" aria-hidden="true">
-                {[1, 2, 3, 4].map((i) => (
-                  <div
-                    key={i}
-                    className={`h-1 flex-1 rounded-full transition-colors ${
-                      i <= strength.level ? strength.bar : "bg-muted"
-                    }`}
-                  />
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">密码强度：{strength.label}</p>
-            </div>
-          )}
-        </div>
-
-        <div className="field">
-          <Label htmlFor="confirmPassword">确认密码</Label>
-          <Input
-            id="confirmPassword"
-            ref={confirmPasswordRef}
-            type="password"
-            value={confirmPassword}
-            onChange={(e) => {
-              setConfirmPassword(e.target.value);
-              if (fieldErrors.confirm && e.target.value === password) {
-                setFieldErrors((errors) => ({ ...errors, confirm: undefined }));
-              }
-            }}
-            onBlur={(event) => {
-              if (isMovingToSubmit(event)) return;
-              if (confirmPassword !== password) {
-                setFieldErrors((errors) => ({ ...errors, confirm: "两次输入的密码不一致" }));
-              }
-            }}
-            readOnly={loading}
-            required
-            autoComplete="new-password"
-            aria-invalid={fieldErrors.confirm ? true : undefined}
-            aria-describedby={fieldErrors.confirm ? "confirm-password-error" : undefined}
-            placeholder="再次输入密码"
-          />
-          {fieldErrors.confirm && (
-            <p id="confirm-password-error" className="field-error" role="alert">
-              {fieldErrors.confirm}
-            </p>
-          )}
-        </div>
-
-        <div className="field">
-          <Label htmlFor="invitationCode">
-            邀请码
-            {!invitationRequired && (
-              <span className="ml-2 text-xs font-normal text-muted-foreground">选填</span>
-            )}
-          </Label>
-          <Input
-            id="invitationCode"
-            ref={invitationCodeRef}
-            type="text"
-            value={code}
-            onChange={(e) => {
-              const nextCode = e.target.value.trim().toUpperCase().slice(0, 8);
-              setCode(nextCode);
-              if (
-                fieldErrors.code &&
-                ((!invitationRequired && !nextCode) || new RegExp(invitationCodePattern).test(nextCode))
-              ) {
-                setFieldErrors((errors) => ({ ...errors, code: undefined }));
-              }
-            }}
-            onBlur={(event) => {
-              if (isMovingToSubmit(event)) return;
-              if ((invitationRequired || code) && !new RegExp(invitationCodePattern).test(code)) {
-                setFieldErrors((errors) => ({
-                  ...errors,
-                  code: code ? "邀请码格式不正确" : "请输入邀请码",
-                }));
-              }
-            }}
-            readOnly={loading}
-            required={invitationRequired}
-            minLength={invitationRequired ? 8 : 0}
-            maxLength={8}
-            pattern={invitationRequired ? invitationCodePattern : `(${invitationCodePattern})?`}
-            autoComplete="off"
-            spellCheck={false}
-            className="font-mono tracking-widest uppercase"
-            placeholder={invitationRequired ? "请输入邀请码" : "请输入邀请码，可留空"}
-            aria-invalid={fieldErrors.code ? true : undefined}
-            aria-describedby={fieldErrors.code ? "invitation-code-error" : undefined}
-          />
-          {fieldErrors.code && (
-            <p id="invitation-code-error" className="field-error" role="alert">
-              {fieldErrors.code}
-            </p>
-          )}
-        </div>
-
-        <TurnstileVerification verification={verification} />
-        <ActionButton
-          type="submit"
-          className="w-full"
-          state={
-            loading ? "loading" : error || verification.status === "error" || Object.values(fieldErrors).some(Boolean) ? "error" : "idle"
-          }
-          labels={{
-            idle: "注册",
-            loading: verification.waiting ? "正在完成安全验证…" : "注册中…",
-            success: "已注册",
-            error: "重试注册",
-          }}
-        />
-      </form>
-
-      <p className="mt-6 text-center text-sm text-muted-foreground">
-        已有账户？{" "}
-        <Link
-          to={withRedirectParam("/login", postLoginRedirect)}
-          className="font-medium text-link hover:underline"
-        >
-          立即登录
-        </Link>
-      </p>
-    </PassportStep>
-  );
+        <p>创建 Passkey 即可登录，也可以设置密码。</p>
+        <Button className="w-full" variant="outline" type="button" disabled={busy} onClick={e => void submit(e, true)}>创建 Passkey</Button>
+        <div className="field"><Label htmlFor="name">昵称</Label><Input id="name" autoComplete="nickname" required
+          maxLength={80} value={name} onChange={e => setName(e.target.value)} /></div>
+        <div className="field"><Label htmlFor="password">密码</Label><Input id="password" type="password" autoComplete="new-password"
+          placeholder="至少 15 个字符" minLength={15} required value={password} onChange={e => setPassword(e.target.value)} /></div>
+        <div className="field"><Label htmlFor="confirmPassword">确认密码</Label><Input id="confirmPassword" type="password" autoComplete="new-password"
+          required value={confirmation} onChange={e => setConfirmation(e.target.value)} /></div>
+      </>}
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {(stage === "request" || stage === "email_verified") && <TurnstileVerification verification={turnstile} />}
+      {stage !== "loading" && <ActionButton className="w-full" type="submit" disabled={busy} state={busy ? "loading" : "idle"}
+        labels={{ idle: stage === "request" ? "发送验证邮件" : stage === "awaiting_email" ? "验证并继续" : "设置密码并注册",
+          loading: turnstile.waiting ? "正在完成安全验证…" : "正在提交…", success: "完成", error: "重试" }} />}
+    </form>
+    {stage === "awaiting_email" && flow && <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />}
+    <div className="mt-5 flex justify-between">
+      <button type="button" disabled={busy} className="text-sm text-link" onClick={restart}>更换邮箱</button>
+      <Link className="text-sm text-link" to={withRedirectParam("/login", redirect)}>立即登录</Link>
+    </div>
+  </PassportStep>;
 }

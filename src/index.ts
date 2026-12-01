@@ -1,3 +1,7 @@
+import { createAuth } from "./auth";
+import { migratePendingRecoveryCodes } from "./services/recovery-codes";
+import { maintainSecurityEvents } from "./services/security-events";
+import { maintainBrowserNoticeMarkers } from "./services/browser-notices";
 import { handleEmail } from "./email-handler";
 import type { Env } from "./types";
 import { processScheduleNotificationBatch } from "./queue/schedule-notifications";
@@ -21,6 +25,15 @@ export default {
   fetch,
   async email(message, env, _ctx) {
     await handleEmail(message, env);
+  },
+  async scheduled(controller, env) {
+    await maintainSecurityEvents(env, controller.scheduledTime);
+    await maintainBrowserNoticeMarkers(env, controller.scheduledTime);
+    await env.DATABASE.prepare("DELETE FROM account_flow WHERE expiresAt<=?").bind(controller.scheduledTime).run();
+    await env.DATABASE.prepare("DELETE FROM account_email_cooldown WHERE resendAt<=?").bind(controller.scheduledTime).run();
+    await migratePendingRecoveryCodes(env, controller.scheduledTime, async () => ({
+      context: await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context,
+    }));
   },
   async queue(batch, env, _ctx) {
     if (batch.queue === "schedule-notifications") {

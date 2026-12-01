@@ -1,7 +1,7 @@
 import { surfaceOf } from '@e2e-dev/web';
 import { credentials, expect, secrets } from 'e2e';
 import { authWebEngine } from '../e2e.config';
-import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn, type Fixture } from './auth-fixture';
+import { verifiedAccount, enrollTotp, protectArtifacts, signIn, type Fixture } from './auth-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { turnstileHeaders } from './turnstile.mjs';
 
@@ -44,18 +44,18 @@ export async function request(path: string, method = 'GET', body?: unknown, cook
 }
 
 export async function identity() {
-  const result = await request('/api/v1/auth/get-session');
-  if (result.status !== 200 || !result.body?.user) throw new Error('Expected a real authenticated identity');
+  const result = await sessionAfterRateLimit();
+  if (result.status !== 200 || !result.body?.user) throw new Error(`Expected authenticated identity, received ${result.status} (user present: ${!!result.body?.user})`);
   await protectArtifacts([result.body.session.token]);
-  return result.body as { user: { id: string; email: string; name: string; role: string; twoFactorEnabled: boolean }; session: { token: string } };
+  return result.body as { user: { id: string; email: string; name: string; role: string; twoFactorEnabled: boolean }; session: { id: string; token: string } };
 }
 
 // A complete admin journey can consume the unchanged 30/60s session-read bucket.
 // Only this safe GET may wait, and only on the provider's explicit bounded 429.
-export async function sessionAfterRateLimit() {
+export async function readAfterRateLimit(path: string, cookies?: Parameters<typeof request>[3]) {
   const deadline = Date.now() + 70000;
   for (;;) {
-    const result = await request('/api/v1/auth/get-session');
+    const result = await request(path, 'GET', undefined, cookies);
     if (result.status !== 429) return result;
     const seconds = Number(result.headers.get('retry-after') ?? result.headers.get('x-retry-after'));
     if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60
@@ -66,8 +66,12 @@ export async function sessionAfterRateLimit() {
   }
 }
 
+export function sessionAfterRateLimit(cookies?: Parameters<typeof request>[3]) {
+  return readAfterRateLimit('/api/v1/auth/get-session', cookies);
+}
+
 export async function administrator(fixture: Fixture, checkWeak = false) {
-  const account = await createVerifiedAccount(fixture, 'manager', 'managerOtp');
+  const account = await verifiedAccount(fixture, 'manager');
   const promoted = await fetch(`${process.env.AUTH_E2E_CONTROL}/promote-admin`, {
     method: 'POST', body: JSON.stringify({ email: account.username }),
   });
@@ -78,11 +82,13 @@ export async function administrator(fixture: Fixture, checkWeak = false) {
     const denied = await request('/api/v1/admin/users');
     expect({ status: denied.status, code: denied.body.code }).toEqual({ status: 403, code: 'STRONG_AUTH_REQUIRED' });
   }
-  await enrollTotp(fixture, account, { rejectWrong: false });
+  // The administrator journey proves sudo and admin admission itself right
+  // after signing in again, so the enrollment's own relock read is not needed.
+  await enrollTotp(fixture, account, { rejectWrong: false, verifyRelock: false });
   authSecuritySecrets.adminRawSecret = authSecuritySecrets.mfaRawSecret;
   await fixture.screen.getByRole('button', '退出登录', { exact: true }).click();
   await signIn(fixture, account);
-  await expect(fixture.browser).toHaveURL(/two-factor/);
+  await expect(fixture.screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
   await fixture.browser.locator('#twoFactorCode').fill(secrets.get('adminTotp'));
   await fixture.screen.getByRole('button', '完成验证').click();
   await expect(fixture.browser).toHaveURL(/\/settings$/);
@@ -92,7 +98,7 @@ export async function administrator(fixture: Fixture, checkWeak = false) {
 
 export async function newMember(fixture: Fixture, name = 'member') {
   await surface().context().clearCookies();
-  const account = await createVerifiedAccount(fixture, name, `${name}Otp`);
+  const account = await verifiedAccount(fixture, name);
   return { account, cookies: await saveCookies(), ...(await identity()) };
 }
 
@@ -102,10 +108,36 @@ export function userRow(fixture: Fixture, email: string) {
     : fixture.screen.getByRole('row').filter({ hasText: email });
 }
 
-export async function setRole(fixture: Fixture, name: string, label: string) {
+export async function setRole(fixture: Fixture, name: string, label: string, verify: 'passkey' | 'password' = 'password') {
   await fixture.screen.getByRole('combobox', `Synthetic ${name} 的角色`, { visible: true }).click();
   await fixture.screen.getByRole('option', new RegExp(`^${label}`)).click();
+  // Selecting a role opens a warning that every device is signed out; nothing
+  // is sent until the operator confirms.
+  const dialog = fixture.screen.getByRole('dialog');
+  await expect(dialog).toContainText('所有设备都会退出登录');
+  const applied = responseFor(/\/api\/v1\/admin\/users\/[^/?]+$/, 'PATCH').then(async first => {
+    if (first.status !== 403) return first;
+    // adminFetch raised its in-page verification and replays the write once.
+    const replayed = responseFor(/\/api\/v1\/admin\/users\/[^/?]+$/, 'PATCH');
+    await expect(fixture.screen.getByRole('dialog')).toBeVisible();
+    if (verify === 'passkey') {
+      await fixture.screen.getByRole('button', { name: '使用 Passkey 验证' }).click();
+    } else {
+      await fixture.screen.getByLabel('当前密码').fill(credentials.user('manager').password);
+      await fixture.screen.getByRole('button', '验证并继续').click();
+      await fixture.browser.locator('#recent-code').fill(secrets.get('adminTotp'));
+      await fixture.screen.getByRole('button', '验证并继续').click();
+    }
+    return replayed;
+  });
+  await fixture.screen.getByRole('button', '确认变更').click();
+  const result = await applied;
+  if (result.status !== 200) {
+    const body = await result.json<{ code?: string }>().catch(() => null);
+    throw new Error(`Role change failed: ${result.status} ${body?.code ?? ''}`);
+  }
   await expect(fixture.screen.getByRole('combobox', `Synthetic ${name} 的角色`, { visible: true })).toContainText(label);
+  await expect(fixture.screen.getByRole('heading', '用户管理', { exact: true })).toBeVisible();
 }
 
 export async function login(fixture: Fixture, name = 'member') {

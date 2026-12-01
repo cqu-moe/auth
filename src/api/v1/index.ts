@@ -16,6 +16,7 @@ import { createAdminOAuthClientsApi } from "./admin/oauth-clients";
 import { createAdminQuickloginApi } from "./admin/quicklogin";
 import { cquQuickloginDevices } from "../../routes/cqu-quicklogin-devices";
 import { captureHonoException } from "../../lib/posthog";
+import { createAuthEntryApi } from "./auth-entry";
 
 const Health = z.object({
   data: z.object({
@@ -47,6 +48,7 @@ export function createV1Api() {
   api.route("/cqu/quicklogin", cquQuickloginV3);
   api.route("/cqu/quicklogin/devices", cquQuickloginDevices);
   api.route("/cqu/quicklogin", createCquQuickloginApi());
+  api.route("/auth/entry", createAuthEntryApi());
   api.route("/admin/users", createAdminUsersApi());
   api.route("/admin", createAdminInvitationsApi());
   api.route("/admin", createAdminEntitlementsApi());

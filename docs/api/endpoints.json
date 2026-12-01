@@ -288,6 +288,13 @@
   },
   {
     "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/entry",
+    "operationId": "post_api_v1_auth_entry",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
     "method": "GET",
     "path": "/api/v1/admin/users",
     "operationId": "get_api_v1_admin_users",
@@ -736,9 +743,51 @@
   },
   {
     "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/email-proofs/confirm",
+    "operationId": "post_api_v1_auth_email_proofs_confirm",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/email-proofs/preview",
+    "operationId": "post_api_v1_auth_email_proofs_preview",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "GET",
+    "path": "/api/v1/auth/entry/resume",
+    "operationId": "get_api_v1_auth_entry_resume",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
     "method": "GET",
     "path": "/api/v1/auth/error",
     "operationId": "get_api_v1_auth_error",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "GET",
+    "path": "/api/v1/auth/flows/{flowId}",
+    "operationId": "get_api_v1_auth_flows_flowId",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/flows/{flowId}/complete-login",
+    "operationId": "post_api_v1_auth_flows_flowId_complete_login",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/flows/{flowId}/resend",
+    "operationId": "post_api_v1_auth_flows_flowId_resend",
     "kind": "canonical"
   },
   {
@@ -975,6 +1024,20 @@
   {
     "host": "auth.cqu.moe",
     "method": "POST",
+    "path": "/api/v1/auth/passkey-recovery/authorize",
+    "operationId": "post_api_v1_auth_passkey_recovery_authorize",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/passkey-recovery/requests",
+    "operationId": "post_api_v1_auth_passkey_recovery_requests",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
     "path": "/api/v1/auth/passkey/delete-passkey",
     "operationId": "post_api_v1_auth_passkey_delete_passkey",
     "kind": "canonical"
@@ -1024,8 +1087,22 @@
   {
     "host": "auth.cqu.moe",
     "method": "POST",
+    "path": "/api/v1/auth/password-reset/open",
+    "operationId": "post_api_v1_auth_password_reset_open",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
     "path": "/api/v1/auth/refresh-token",
     "operationId": "post_api_v1_auth_refresh_token",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/registration/requests",
+    "operationId": "post_api_v1_auth_registration_requests",
     "kind": "canonical"
   },
   {
@@ -1087,6 +1164,34 @@
   {
     "host": "auth.cqu.moe",
     "method": "POST",
+    "path": "/api/v1/auth/security/email-changes",
+    "operationId": "post_api_v1_auth_security_email_changes",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
+    "path": "/api/v1/auth/security/email-changes/{flowId}/commit",
+    "operationId": "post_api_v1_auth_security_email_changes_flowId_commit",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "GET",
+    "path": "/api/v1/auth/security/events",
+    "operationId": "get_api_v1_auth_security_events",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "GET",
+    "path": "/api/v1/auth/security/overview",
+    "operationId": "get_api_v1_auth_security_overview",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "POST",
     "path": "/api/v1/auth/security/passkey/change-password",
     "operationId": "post_api_v1_auth_security_passkey_change_password",
     "kind": "canonical"
@@ -1124,6 +1229,13 @@
     "method": "POST",
     "path": "/api/v1/auth/security/passkey/two-factor/generate-backup-codes",
     "operationId": "post_api_v1_auth_security_passkey_two_factor_generate_backup_codes",
+    "kind": "canonical"
+  },
+  {
+    "host": "auth.cqu.moe",
+    "method": "DELETE",
+    "path": "/api/v1/auth/security/password",
+    "operationId": "delete_api_v1_auth_security_password",
     "kind": "canonical"
   },
   {

@@ -5,6 +5,8 @@ export const TURNSTILE_SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile
 export const TURNSTILE_SECRET = 'synthetic-e2e-turnstile-secret';
 
 const actions = new Map([
+  ['/auth/registration/requests', 'signup'],
+  ['/auth/passkey-recovery/requests', 'password-reset'],
   ['/auth/sign-up/email', 'signup'],
   ['/auth/sign-in/email', 'password-login'],
   ['/auth/request-password-reset', 'password-reset'],
@@ -15,6 +17,7 @@ const actions = new Map([
 
 export function turnstileAction(path) {
   const pathname = new URL(path, 'http://e2e.invalid').pathname.replace(/^\/api\/v1(?=\/)/, '');
+  if (/^\/auth\/flows\/[^/]+\/resend$/.test(pathname)) return 'email-verification';
   return actions.get(pathname) ?? null;
 }
 

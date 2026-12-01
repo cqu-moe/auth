@@ -5,11 +5,12 @@ import {
 } from "@cqu-moe/ui";
 import { KeyRound, Plus } from "lucide-react";
 import { authClient } from "../lib/auth-client";
-import { requestAuthentication } from "../lib/recent-authentication";
+import { saveIssuedCodes } from "../lib/save-issued-codes";
+import { securityRequest } from "../lib/security-request";
 import { PasskeySkeleton } from "./SettingsSkeletons";
 import SettingsCard from "./SettingsCard";
 
-type Key = { id: string; name?: string | null };
+type Key = { id: string; name?: string | null; deleteDisabledReason?: string | null };
 type Editor = { kind: "add" } | { kind: "rename" | "delete"; key: Key };
 
 export default function PasskeySettings() {
@@ -60,19 +61,21 @@ export default function PasskeySettings() {
     setBusy(true);
     setError("");
     try {
-      if (!await requestAuthentication("mfa")) return;
       const result = editor.kind === "add"
         ? await authClient.passkey.addPasskey({ name: trimmedName })
         : editor.kind === "rename"
           ? await authClient.passkey.updatePasskey({ id: editor.key.id, name: trimmedName })
-          : await authClient.passkey.deletePasskey({ id: editor.key.id });
+          : { error:null, data:await securityRequest("passkey/delete-passkey",{id:editor.key.id,confirm:true}) };
       if (result.error) {
         setError("操作未完成，请确认设备验证后重试。");
         return;
       }
       // Once the write succeeds, a failed refresh must not invite a duplicate write.
-      await load();
+      const data = result.data as {backupCodes?:string[];sessionRotated?:boolean} | null;
       setEditor(null);
+      if (data?.backupCodes) await saveIssuedCodes(data.backupCodes);
+      if (data?.sessionRotated) window.dispatchEvent(new Event("auth:sudo-ended"));
+      else await load();
       toast.success(editor.kind === "add" ? "Passkey 已添加" : editor.kind === "rename" ? "名称已更新" : "Passkey 已删除");
     } catch { setError("Passkey 操作未完成，请重试。"); }
     finally { busyRef.current = false; setBusy(false); }
@@ -100,8 +103,9 @@ export default function PasskeySettings() {
             </div>
             <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
               <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy || loading} aria-label={`重命名 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "rename", key }, event.currentTarget)}>重命名</Button>
-              <Button type="button" variant="destructive" size="sm" className="min-h-11" disabled={busy || loading} aria-label={`删除 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "delete", key }, event.currentTarget)}>删除</Button>
+              <Button type="button" variant="destructive" size="sm" className="min-h-11" disabled={busy || loading || !!key.deleteDisabledReason} aria-label={`删除 ${key.name || "未命名 Passkey"}`} onClick={event => openEditor({ kind: "delete", key }, event.currentTarget)}>删除</Button>
             </div>
+            {key.deleteDisabledReason && <p className="text-sm text-muted-foreground">{key.deleteDisabledReason}</p>}
           </li>)}
         </ul>}
         <div className={keys.length || loading ? "border-t border-border pt-4" : undefined}>
@@ -129,7 +133,7 @@ export default function PasskeySettings() {
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {deleting ? "删除后，将无法使用此 Passkey 登录。其他登录方式不受影响。"
+            {deleting ? "删除后，将无法使用此 Passkey 登录。如果这是最后一种二次验证方式，移除后仅凭密码即可登录，所有恢复码都会失效。"
               : editor?.kind === "rename" ? "修改显示名称，方便区分不同设备。"
                 : "为这个 Passkey 起个名称，再按照设备提示完成验证。"}
           </DialogDescription>

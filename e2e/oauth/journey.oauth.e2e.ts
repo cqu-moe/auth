@@ -1,3 +1,4 @@
+import { selectEmail, unlockPersonalSudo } from "../auth-fixture";
 import { test, beforeEach, afterEach, surfaceOf } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 import type { TestFixtures } from 'e2e';
@@ -67,7 +68,7 @@ async function expectBackgroundCourses(email: string) {
 const surface = () => surfaceOf(authWebEngine)!;
 async function signInUi({ app, screen, browser }: Journey, account: ReturnType<typeof credentials.user>) {
   await app.open('/login');
-  await screen.getByLabel('邮箱', { exact: true }).fill(account.username);
+  await selectEmail(screen, account.username);
   await browser.locator('#password').fill(account.password);
   const deadline = Date.now() + 90000;
   for (;;) {
@@ -146,14 +147,16 @@ test('OAuth S256 authorization, DPoP, refresh and one-device revocation preserve
 
   // A fresh website session is independent of both issued device sessions.
   await signInUi(context, account);
-  await app.open('/settings/security');
+  await unlockPersonalSudo(context, account, '/settings/security/devices');
   const websiteId = await browser.evaluate(async () => (await (await fetch('/api/v1/auth/get-session')).json()).session.id);
   expect([first.sessionId, second.sessionId]).not.toContain(websiteId);
-  await screen.getByRole('button', '查看登录设备').click();
   const sessionIds = await browser.evaluate(async () => (await (await fetch('/api/v1/auth/list-sessions')).json()).map((row: { id: string }) => row.id));
   const index = sessionIds.indexOf(first.sessionId);
   expect(index).toBeGreaterThanOrEqual(0);
-  await screen.getByRole('button', '退出此设备', { exact: true }).nth(index).click();
+  await browser.locator('#login-devices li button').nth(index).click();
+  const revoked = responseFor(/\/api\/v1\/auth\/revoke-session$/, 'POST');
+  await screen.getByRole('button', '确认退出').click();
+  expect((await revoked).status).toBe(200);
   await ended(context, 'one');
   await device(context, 'two');
   await app.open('/settings');
@@ -194,13 +197,11 @@ test('password change, administrator recovery and all-device logout each revoke 
   await authorize(context, account, 'password-device');
   await device(context, 'password-device');
   await signInUi(context, account);
-  await app.open('/settings/security');
+  await unlockPersonalSudo(context, account, '/settings/security/password');
+  await browser.locator('#new-password').fill(changed.password);
+  await browser.locator('#repeat-password').fill(changed.password);
   await screen.getByRole('button', '修改密码', { exact: true }).click();
-  await screen.getByLabel('当前密码').fill(account.password);
-  await screen.getByLabel('新密码').fill(changed.password);
-  await screen.getByLabel('确认新密码').fill(changed.password);
-  await browser.locator('#change-password-form button[type="submit"]').click();
-  await expect(screen.getByText('密码已更新')).toBeVisible();
+  await expect(screen.getByRole('button', '验证身份', { exact: true })).toBeVisible();
   await ended(context, 'password-device');
   await expectBackgroundCourses(account.username);
 
@@ -217,9 +218,9 @@ test('password change, administrator recovery and all-device logout each revoke 
   await authorize(context, recoveredAccount, 'logout-device');
   await device(context, 'logout-device');
   await signInUi(context, recoveredAccount);
-  await app.open('/settings/security');
-  await screen.getByRole('button', '查看登录设备').click();
+  await unlockPersonalSudo(context, recoveredAccount, '/settings/security/devices');
   await screen.getByRole('button', '退出全部设备（包括当前设备）').click();
+  await screen.getByRole('button', '确认退出').click();
   await expect(browser).toHaveURL(/login/);
   await ended(context, 'logout-device');
   await expectBackgroundCourses(account.username);

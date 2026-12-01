@@ -8,25 +8,30 @@ export async function prepareAccount(runtime, { email, password, name = 'Synthet
   const code = [...randomBytes(8)].map(byte => alphabet[byte % alphabet.length]).join('');
   await runtime.db.prepare('INSERT INTO registration_invitation(code,created_by,expires_at) VALUES (?,?,?)')
     .bind(code, 'synthetic-consumer', '2099-01-01T00:00:00.000Z').run();
-  const signup = await fetch(`${runtime.origin}/api/v1/auth/sign-up/email`, {
-    signal: AbortSignal.timeout(10000), method: 'POST', headers: { origin: runtime.origin, 'content-type': 'application/json', ...turnstileHeaders('/auth/sign-up/email', runtime.origin) },
-    body: JSON.stringify({ email, password, name, code }),
-  });
-  if (!signup.ok) throw new Error(`Synthetic signup failed (${signup.status})`);
-  const cookie = signup.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
-  await signup.arrayBuffer();
-  const delivered = await fetch(`${runtime.controlOrigin}/mail?email=${encodeURIComponent(email)}`, { signal: AbortSignal.timeout(10000) });
+  const cookies = new Map();
+  async function post(path, body) {
+    const response = await fetch(runtime.origin + '/api/v1' + path, {
+      signal: AbortSignal.timeout(10000), method: 'POST',
+      headers: { origin: runtime.origin, 'content-type': 'application/json', ...turnstileHeaders(path, runtime.origin),
+        cookie: [...cookies].map(([key, value]) => key + '=' + value).join('; ') },
+      body: JSON.stringify(body),
+    });
+    for (const cookie of response.headers.getSetCookie()) {
+      const pair = cookie.split(';', 1)[0];
+      const split = pair.indexOf('=');
+      cookies.set(pair.slice(0, split), pair.slice(split + 1));
+    }
+    const result = await response.json();
+    if (!response.ok) throw new Error(`Synthetic registration failed at ${path} (${response.status}, ${result.code})`);
+    return result;
+  }
+  const { data: { flowId } } = await post('/auth/registration/requests', { email, invitationCode:code });
+  const delivered = await fetch(`${runtime.controlOrigin}/mail?email=${encodeURIComponent(email)}`, {signal:AbortSignal.timeout(10000)});
   const { otp } = await delivered.json();
-  if (!otp) throw new Error('Synthetic verification message missing');
-  const verification = await fetch(`${runtime.origin}/api/v1/auth/email-otp/verify-email`, {
-    signal: AbortSignal.timeout(10000), method: 'POST', headers: { origin: runtime.origin, cookie, 'content-type': 'application/json' },
-    body: JSON.stringify({ email, otp }),
-  });
-  if (!verification.ok) throw new Error(`Synthetic verification failed (${verification.status})`);
-  await verification.arrayBuffer();
-  const response = await fetch(`${runtime.origin}/api/v1/auth/get-session`, { signal: AbortSignal.timeout(10000), headers: { cookie } });
-  const session = await response.json();
-  if (session?.user?.email !== email || session?.user?.emailVerified !== true) throw new Error('Verified identity readback failed');
-  // Deliberately do not hand out the preparation session: callers must exercise their real login flow.
-  return { email, password, userId: session.user.id };
+  if (!/^[A-Z0-9]{8}$/.test(otp)) throw new Error('Missing registration proof');
+  await post('/auth/email-proofs/confirm', {flowId, code:otp});
+  await post('/auth/sign-up/email', {flowId, email, password, name});
+  const user = await runtime.db.prepare('SELECT id,emailVerified FROM user WHERE email = ?').bind(email).first();
+  if (!user?.emailVerified) throw new Error('Verified identity readback failed');
+  return { email, password, userId: user.id };
 }

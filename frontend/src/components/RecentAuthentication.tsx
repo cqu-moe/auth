@@ -31,6 +31,7 @@ export default function RecentAuthentication() {
       const request = (event as CustomEvent<AuthenticationRequest>).detail;
       if (document.activeElement instanceof HTMLElement) returnFocus.current = document.activeElement;
       setPending((previous) => { previous?.resolve(false); return request; });
+      setMethod(request.methods && !request.methods.includes("totp") ? "backup-code" : "totp");
       setPassword(""); setChallenge(request.challenge ?? ""); setCode(""); setError(request.error ?? "");
     };
     window.addEventListener("auth:verify", listener);
@@ -38,6 +39,7 @@ export default function RecentAuthentication() {
   }, []);
   if (!pending) return null;
   const busy = busyAction !== null;
+  const allows = (method: string) => !pending.methods || pending.methods.includes(method);
   const finish = (verified: boolean) => { pending.resolve(verified); setPending(null); setPassword(""); setCode(""); };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -59,6 +61,14 @@ export default function RecentAuthentication() {
       });
       const result = await response.json();
       setPassword("");
+      if (result.code === "PASSWORD_RESET_REQUIRED") {
+        const session = await import("../lib/auth-client").then(({ authClient }) => authClient.getSession());
+        finish(false);
+        const email = session.data?.user.email;
+        window.dispatchEvent(new CustomEvent("auth:password-reset-required", { detail: { email, resetReason: result.message,
+          resetResendAt: Date.now() + (result.retryAfter ?? 60) * 1000 } }));
+        return;
+      }
       if (!response.ok) { setChallenge(""); setCode(""); setError(result.message ?? "验证失败，请重新输入密码"); return; }
       if (result.verified) finish(true);
       else setChallenge(result.challenge);
@@ -83,7 +93,7 @@ export default function RecentAuthentication() {
       }}>
       <DialogHeader>
         <DialogTitle>验证身份后继续</DialogTitle>
-        <DialogDescription>请确认是你本人操作，验证在五分钟内有效。</DialogDescription>
+        <DialogDescription>{pending.purpose === "admin" ? "确认是你本人操作，管理验证在五分钟内有效。" : "验证本人身份后，15 分钟内可以管理账号安全。"}</DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="space-y-4" noValidate>
         {challenge ? <>
@@ -98,7 +108,7 @@ export default function RecentAuthentication() {
               setError("");
             }}
           >
-            <option value="totp">身份验证器</option>
+            {allows("totp") && <option value="totp">身份验证器</option>}
             <option value="backup-code">备用恢复码</option>
           </select>
           <Label htmlFor="recent-code">验证码</Label>
@@ -126,7 +136,7 @@ export default function RecentAuthentication() {
               aria-describedby={error ? errorId : undefined}
             />
           )}
-        </> : <>
+        </> : allows("password") && <>
           <Label htmlFor="recent-password">当前密码</Label>
           <Input
             id="recent-password"
@@ -140,10 +150,10 @@ export default function RecentAuthentication() {
             aria-describedby={error ? errorId : undefined}
           />
         </>}
-        {error && <p id={errorId} role="alert" className="text-sm text-destructive">{error}{error.includes("设置") && <a href="/settings/two-factor" className="underline"> 前往安全设置</a>}</p>}
+        {error && <p id={errorId} role="alert" className="text-sm text-destructive">{error}{error.includes("设置") && <a href="/settings/security/two-factor" className="underline"> 前往安全设置</a>}</p>}
         <div className="flex gap-2">
           <Button type="button" variant="outline" disabled={busy} onClick={() => finish(false)}>取消</Button>
-          <ActionButton
+          {(challenge || allows("password")) && <ActionButton
             type="submit"
             className="flex-1"
             disabled={busy}
@@ -154,10 +164,10 @@ export default function RecentAuthentication() {
               success: "已验证",
               error: "重新验证",
             }}
-          />
+          />}
         </div>
       </form>
-      <ActionButton
+      {allows("passkey") && <ActionButton
         variant="outline"
         className="mt-3 w-full"
         disabled={busy}
@@ -169,7 +179,7 @@ export default function RecentAuthentication() {
           success: "已验证",
           error: "重试 Passkey",
         }}
-      />
+      />}
     </DialogContent>
   </Dialog>;
 }

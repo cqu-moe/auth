@@ -27,6 +27,7 @@ export function createHttpFixture() {
 
   const env = {
     DATABASE: createSqliteD1(database),
+    PASSWORD_ATTEMPTS: { limit: async () => ({ success: true }) },
     AUTH_RESEND_API_KEY: "re_test_placeholder",
     CQU_SESSION: namespace,
     CQU_LOGIN: namespace,

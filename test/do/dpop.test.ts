@@ -144,11 +144,11 @@ it("interoperates with oauth4webapi code exchange, same-key refresh and HTTP res
 
 it("enforces opt-in client policy, atomically reserves AS proofs and cleans expired reservations", async () => {
   const { createAuth } = await import("../../src/auth");
-  const fixture = await createOAuthFixture(env);
-  const { internalAdapter } = await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context;
   const { createApiFixture } = await import("./api-fixture");
   const api = await createApiFixture();
   const admin = await api.signIn("superAdmin");
+  const fixture = await createOAuthFixture(env);
+  const { internalAdapter } = await createAuth(env, new Request(env.BETTER_AUTH_URL)).$context;
   admin.set("content-type", "application/json");
   const configured = await api.request("/api/v1/admin/oauth-clients/quicklogin-test-client", {
     method: "PATCH", headers: admin, body: JSON.stringify({ dpop_bound_access_tokens: true }),

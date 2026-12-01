@@ -1,8 +1,9 @@
 import { enrollStrongSession } from "../../src/test-utils/auth-strength";
+
 import { applyD1Migrations, env } from "cloudflare:test";
 import { vi } from "vitest";
 import { createOTP } from "@better-auth/utils/otp";
-import { symmetricDecrypt } from "better-auth/crypto";
+import { hashPassword, symmetricDecrypt } from "better-auth/crypto";
 import { createAuth } from "../../src/auth";
 import worker from "../../src/index";
 import {
@@ -33,7 +34,7 @@ function requestContext() {
   };
 }
 
-function cookieHeader(headers: Headers): string {
+export function cookieHeader(headers: Headers): string {
   const setCookies = (headers as Headers & { getSetCookie?: () => string[] }).getSetCookie?.() ??
     (headers.get("set-cookie")?.split(/,(?=[^;]+?=)/) ?? []);
   return setCookies
@@ -50,7 +51,8 @@ function protectedTurnstileAction(path: string, origin: URL, method: string) {
   const pathname = new URL(path, origin).pathname;
   const prefix = "/api/v1/auth";
   if (!pathname.startsWith(prefix)) return undefined;
-  return TURNSTILE_ACTIONS[pathname.slice(prefix.length) as keyof typeof TURNSTILE_ACTIONS];
+  const operation = pathname.slice(prefix.length).replace(/^\/flows\/[^/]+\/resend$/, "/flows/:flowId/resend");
+  return TURNSTILE_ACTIONS[operation as keyof typeof TURNSTILE_ACTIONS];
 }
 
 export function withTurnstileToken(
@@ -71,7 +73,8 @@ export function withTurnstileToken(
 
 export async function withFakeResend<T>(
   run: () => Promise<T>,
-  expectedOrigin = env.BETTER_AUTH_URL
+  expectedOrigin = env.BETTER_AUTH_URL,
+  onEmail?: (mail: {to:string|string[];subject:string;text?:string})=>void
 ): Promise<T> {
   const redeemedNonces = new Set<string>();
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -95,8 +98,13 @@ export async function withFakeResend<T>(
       });
     }
     if (new URL(request.url).hostname !== "api.resend.com") {
+      // Password writes check HIBP; answer with a corpus that matches nothing.
+      if (new URL(request.url).origin === "https://api.pwnedpasswords.com") {
+        return new Response("00000000000000000000000000000000000:1\r\n", { headers: { "content-type": "text/plain" } });
+      }
       throw new Error(`unstubbed outbound request: ${request.method} ${request.url}`);
     }
+    if (onEmail) onEmail(await request.json());
     return Response.json({ id: "local-mail" });
   });
   try {
@@ -108,7 +116,7 @@ export async function withFakeResend<T>(
   }
 }
 
-export async function createApiFixture() {
+export async function createApiFixture(onEmail?: (mail: {to:string|string[];subject:string;text?:string})=>void) {
   await ensureMigrations();
   const origin = env.BETTER_AUTH_URL;
 
@@ -123,7 +131,7 @@ export async function createApiFixture() {
       );
       await execution.drain();
       return response;
-    });
+    }, origin, onEmail);
   }
 
   async function reauthenticateAdmin(headers: Headers) {
@@ -150,31 +158,34 @@ export async function createApiFixture() {
 
   async function signIn(role: TestRole, strong = true): Promise<Headers> {
     const id = sequence++;
-    const email = `fixture-${role}-${id}@example.com`;
+    const email = `fixture-${role.toLowerCase()}-${id}@example.com`;
     const auth = createAuth(env, new Request(`${origin}/login`));
-    const signup = await withFakeResend(() => auth.api.signUpEmail({
-      body: { email, password: "local-test-password", name: `Fixture ${role}` },
-      returnHeaders: true,
-    }));
+    const userId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const password = "local-test-password";
+    const hash = await hashPassword(password);
+    await env.DATABASE.batch([
+      env.DATABASE.prepare("INSERT INTO user(id,email,name,emailVerified,createdAt,updatedAt,role) VALUES(?,?,?,1,?,?,'user')")
+        .bind(userId, email, `Fixture ${role}`, now, now),
+      env.DATABASE.prepare("INSERT INTO account(id,userId,accountId,providerId,password,createdAt,updatedAt) VALUES(?,?,?,'credential',?,?,?)")
+        .bind(crypto.randomUUID(), userId, userId, hash, now, now),
+    ]);
+    const login = await withFakeResend(() => auth.api.signInEmail({ body: { email, password }, returnHeaders: true }));
+    const headers = new Headers({ cookie: cookieHeader(login.headers), "cf-connecting-ip": `198.51.100.${id % 250 + 1}` });
     if (role !== "user") {
       const ctx = await auth.$context;
       await ctx.adapter.update({
         model: "user",
-        where: [{ field: "id", value: signup.response.user.id }],
+        where: [{ field: "id", value: userId }],
         update: { role },
       });
-      const signedIn = await auth.api.signInEmail({
-        body: { email, password: "local-test-password" },
-        returnHeaders: true,
-      });
-      const headers = new Headers({ cookie: cookieHeader(signedIn.headers), "cf-connecting-ip": `198.51.100.${id % 250 + 1}` });
       if (!strong) return headers;
       const verified = await enrollStrongSession(auth, headers, "local-test-password");
       verified.set("cf-connecting-ip", headers.get("cf-connecting-ip")!);
       await reauthenticateAdmin(verified);
       return verified;
     }
-    return new Headers({ cookie: cookieHeader(signup.headers) });
+    return headers;
   }
 
   async function issueToken(input: {
@@ -200,10 +211,19 @@ export async function createApiFixture() {
     return new Headers({ authorization: `Bearer ${signed.token}` });
   }
 
+  /** Enroll TOTP through real HTTP so the account can hold a management role. Returns refreshed cookies. */
+  async function enrollTotp(headers: Headers): Promise<Headers> {
+    const auth = createAuth(env, new Request(`${origin}/settings/security`));
+    const verified = await enrollStrongSession(auth, headers, "local-test-password");
+    verified.set("cf-connecting-ip", headers.get("cf-connecting-ip") ?? "192.0.2.10");
+    return verified;
+  }
+
   return {
     request,
     signIn,
     reauthenticateAdmin,
+    enrollTotp,
     issueToken,
     database: env.DATABASE,
     close: async () => {},

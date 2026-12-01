@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import { act, StrictMode, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import ChangeEmail from "./ChangeEmail";
+import PasskeyRecovery from "./PasskeyRecovery";
+import LegacyEmailVerification from "../components/LegacyEmailVerification";
+
+vi.mock("./AccountSecurity", () => ({ SecurityPage: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../components/ResendFlowEmail", () => ({ default: () => null }));
+
+let root: Root;
+let container: HTMLElement;
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  container = document.createElement("div");
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+const render = (element: ReactNode) => act(async () => {
+  root.render(<MemoryRouter initialEntries={["/?flow=example"]}>{element}</MemoryRouter>);
+});
+const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+it.each([
+  { page: <ChangeEmail />, stage: "ready_to_commit", label: "提交换绑" },
+  { page: <PasskeyRecovery />, stage: "email_verified", label: "使用恢复码" },
+])("recovers a temporarily interrupted flow and displays $label", async ({ page, stage, label }) => {
+  const fetcher = vi.spyOn(globalThis, "fetch")
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(new Response("upstream unavailable", { status: 502 }))
+    .mockResolvedValueOnce(Response.json({ data: { flowId: "example", stage, expiresAt: new Date().toISOString() } }));
+  await render(page);
+  expect(container.textContent).toContain("正在自动重试");
+  await tick(3000);
+  await tick(6000);
+  expect(container.textContent).toContain(label);
+  expect(container.textContent).not.toContain("正在自动重试");
+  await tick(60000);
+  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET", "GET"]);
+});
+
+it("stops polling an expired Passkey recovery and offers a new request", async () => {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+    Response.json({ code: "FLOW_EXPIRED", message: "申请已过期" }, { status: 410 }),
+  );
+  await render(<PasskeyRecovery />);
+  await tick(60000);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(container.textContent).toContain("重新开始找回");
+  expect(container.querySelector('button[type="submit"]')).toBeNull();
+});
+
+it("recovers legacy email polling but submits the login completion only once", async () => {
+  let online = false;
+  const finish = vi.fn();
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+    if (!online || init?.method === "POST") throw new TypeError("offline");
+    return Response.json({ data: { stage: "email_verified" } });
+  });
+  await render(<StrictMode><LegacyEmailVerification
+    flow={{ emailVerificationRequired: true, flowId: "example", stage: "awaiting_email", expiresAt: "" }}
+    onComplete={finish} onRestart={() => {}}
+  /></StrictMode>);
+  expect(container.textContent).toContain("正在自动重试");
+  online = true;
+  await tick(3000);
+  await tick(60000);
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("请返回登录");
+  expect(finish).not.toHaveBeenCalled();
+});

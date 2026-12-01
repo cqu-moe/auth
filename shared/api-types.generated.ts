@@ -397,6 +397,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve an email to the registration or login form
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
+         */
+        post: operations["post_api_v1_auth_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -882,8 +902,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /admin/create-user
-         * @description Create a new user
+         * Create an account, checking any supplied initial password against the password policy
+         * @description Requires a strongly authenticated administrator with permission to perform the operation. Specifying a role also requires recent admin authentication and role assignment permission.
          */
         post: operations["post_api_v1_auth_admin_create_user"];
         delete?: never;
@@ -1098,10 +1118,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * POST auth /admin/set-user-password
-         * @description Set a user's password
-         */
+        /** POST auth /admin/set-user-password */
         post: operations["post_api_v1_auth_admin_set_user_password"];
         delete?: never;
         options?: never;
@@ -1211,8 +1228,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /change-password
-         * @description Change the password of the user
+         * Set or change the password inside personal sudo
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_change_password"];
         delete?: never;
@@ -1378,6 +1395,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/email-proofs/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm an email proof with a link token or an 8-character code
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
+         */
+        post: operations["post_api_v1_auth_email_proofs_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email-proofs/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview an email proof link without consuming it
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
+         */
+        post: operations["post_api_v1_auth_email_proofs_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/entry/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Restore the original browser's registration or second-factor step from an old bookmark
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
+         */
+        get: operations["get_api_v1_auth_entry_resume"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/error": {
         parameters: {
             query?: never;
@@ -1392,6 +1469,66 @@ export interface paths {
         get: operations["get_api_v1_auth_error"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/flows/{flowId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the status of an account flow owned by this browser
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
+         */
+        get: operations["get_api_v1_auth_flows_flowId"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/flows/{flowId}/complete-login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete a legacy login after the registered mailbox has been verified
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
+         */
+        post: operations["post_api_v1_auth_flows_flowId_complete_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/flows/{flowId}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend the pending email proof of an account flow
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
+         */
+        post: operations["post_api_v1_auth_flows_flowId_resend"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1506,8 +1643,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * GET auth /list-sessions
-         * @description List all active sessions for the user
+         * List the caller's devices for management
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         get: operations["get_api_v1_auth_list_sessions"];
         put?: never;
@@ -2007,6 +2144,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/passkey-recovery/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Spend one recovery code to authorize a replacement Passkey enrollment
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
+         */
+        post: operations["post_api_v1_auth_passkey_recovery_authorize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey-recovery/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Passkey-only account recovery for a verified mailbox
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
+         */
+        post: operations["post_api_v1_auth_passkey_recovery_requests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/passkey/delete-passkey": {
         parameters: {
             query?: never;
@@ -2017,8 +2194,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /passkey/delete-passkey
-         * @description Delete a specific passkey
+         * Remove a Passkey after re-checking the remaining login methods
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_passkey_delete_passkey"];
         delete?: never;
@@ -2035,8 +2212,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * GET auth /passkey/generate-authenticate-options
-         * @description Generate authentication options for a passkey
+         * Start a Passkey sign-in or the Passkey second step
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
          */
         get: operations["get_api_v1_auth_passkey_generate_authenticate_options"];
         put?: never;
@@ -2055,8 +2232,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * GET auth /passkey/generate-register-options
-         * @description Generate registration options for a new passkey
+         * Start a Passkey enrollment in the session, registration, or recovery context
+         * @description Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.
          */
         get: operations["get_api_v1_auth_passkey_generate_register_options"];
         put?: never;
@@ -2075,8 +2252,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * GET auth /passkey/list-user-passkeys
-         * @description List all passkeys for the authenticated user
+         * List the caller's Passkeys for management
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         get: operations["get_api_v1_auth_passkey_list_user_passkeys"];
         put?: never;
@@ -2097,8 +2274,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /passkey/update-passkey
-         * @description Update a specific passkey's name
+         * Rename a Passkey
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_passkey_update_passkey"];
         delete?: never;
@@ -2117,8 +2294,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /passkey/verify-authentication
-         * @description Verify authentication of a passkey
+         * Finish a Passkey sign-in or second step with a WebAuthn assertion
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
          */
         post: operations["post_api_v1_auth_passkey_verify_authentication"];
         delete?: never;
@@ -2137,10 +2314,30 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /passkey/verify-registration
-         * @description Verify registration of a new passkey
+         * Finish a Passkey enrollment bound to the session, registration, or recovery context
+         * @description Requires personal sudo or the initiating browser’s verified registration or authorized Passkey recovery flow.
          */
         post: operations["post_api_v1_auth_passkey_verify_registration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bind a password reset link to the browser that opened the email
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
+         */
+        post: operations["post_api_v1_auth_password_reset_open"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2167,6 +2364,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/registration/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a registration application bound to the requesting browser
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
+         */
+        post: operations["post_api_v1_auth_registration_requests"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/request-password-reset": {
         parameters: {
             query?: never;
@@ -2177,8 +2394,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /request-password-reset
-         * @description Send a password reset email to the user
+         * Request a password reset email for an existing password
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
          */
         post: operations["post_api_v1_auth_request_password_reset"];
         delete?: never;
@@ -2197,8 +2414,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /reset-password
-         * @description Reset the password for a user
+         * Write a new password with an explicit link token or its form reference and this browser's authorization
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
          */
         post: operations["post_api_v1_auth_reset_password"];
         delete?: never;
@@ -2237,8 +2454,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /revoke-other-sessions
-         * @description Revoke all other sessions for the user except the current one
+         * Revoke every other device and its OAuth refresh grants
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_revoke_other_sessions"];
         delete?: never;
@@ -2257,8 +2474,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /revoke-session
-         * @description Revoke a single session
+         * Revoke one device by its management reference
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_revoke_session"];
         delete?: never;
@@ -2277,8 +2494,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /revoke-sessions
-         * @description Revoke all sessions for the user
+         * Revoke every device and its OAuth refresh grants
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_revoke_sessions"];
         delete?: never;
@@ -2296,7 +2513,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST auth /security/challenge */
+        /**
+         * Start personal sudo or another security purpose with the current password
+         * @description Requires an ordinary session cookie.
+         */
         post: operations["post_api_v1_auth_security_challenge"];
         delete?: never;
         options?: never;
@@ -2313,8 +2533,91 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST auth /security/complete */
+        /**
+         * Finish a security challenge with TOTP or a recovery code
+         * @description Requires an ordinary session cookie.
+         */
         post: operations["post_api_v1_auth_security_complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/email-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a login-email change from the current session and sudo
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
+         */
+        post: operations["post_api_v1_auth_security_email_changes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/email-changes/{flowId}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Commit the verified email change in the original browser and session
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
+         */
+        post: operations["post_api_v1_auth_security_email_changes_flowId_commit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the caller's own security audit events, newest first
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
+         */
+        get: operations["get_api_v1_auth_security_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/security/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Summarize the account's login methods for the security overview
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
+         */
+        get: operations["get_api_v1_auth_security_overview"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2330,7 +2633,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST auth /security/passkey/change-password */
+        /**
+         * Set the first password or change the existing one with Passkey sudo
+         * @description Requires an ordinary session cookie and a personal sudo proof obtained with a user-verified Passkey. Returns 403 SUDO_REQUIRED otherwise.
+         */
         post: operations["post_api_v1_auth_security_passkey_change_password"];
         delete?: never;
         options?: never;
@@ -2347,7 +2653,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST auth /security/passkey/complete */
+        /**
+         * Finish a Passkey step-up for a security purpose
+         * @description Requires an ordinary session cookie.
+         */
         post: operations["post_api_v1_auth_security_passkey_complete"];
         delete?: never;
         options?: never;
@@ -2364,7 +2673,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST auth /security/passkey/options */
+        /**
+         * Start a Passkey step-up for a security purpose
+         * @description Requires an ordinary session cookie.
+         */
         post: operations["post_api_v1_auth_security_passkey_options"];
         delete?: never;
         options?: never;
@@ -2423,6 +2735,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/security/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove the password while a usable Passkey remains
+         * @description Requires an ordinary session cookie and a personal sudo proof obtained with a user-verified Passkey. Returns 403 SUDO_REQUIRED otherwise.
+         */
+        delete: operations["delete_api_v1_auth_security_password"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/security/status": {
         parameters: {
             query?: never;
@@ -2430,7 +2762,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** GET auth /security/status */
+        /**
+         * Read the personal sudo gate without exposing security details
+         * @description Requires an ordinary session cookie.
+         */
         get: operations["get_api_v1_auth_security_status"];
         put?: never;
         post?: never;
@@ -2470,8 +2805,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /sign-in/email
-         * @description Sign in with email and password
+         * Sign in with a password; a second step may be required
+         * @description Public. Origin checks, Turnstile and rate limits still apply where documented.
          */
         post: operations["post_api_v1_auth_sign_in_email"];
         delete?: never;
@@ -2530,8 +2865,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /sign-up/email
-         * @description Sign up a user using email and password
+         * Create the account from a verified registration flow and sign in
+         * @description Requires the signed flow cookie bound to the browser that started the flow. Email links grant only their confirmation action.
          */
         post: operations["post_api_v1_auth_sign_up_email"];
         delete?: never;
@@ -2550,8 +2885,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /two-factor/disable
-         * @description Use this endpoint to disable two factor authentication.
+         * Disable TOTP after re-checking the remaining login methods
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_two_factor_disable"];
         delete?: never;
@@ -2570,8 +2905,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /two-factor/enable
-         * @description Enable two factor authentication. Pass method 'totp' (default) to set up an authenticator app (returns TOTP URI and backup codes), or 'otp' to enable email/SMS-based codes immediately.
+         * Create a pending TOTP enrollment inside sudo
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_two_factor_enable"];
         delete?: never;
@@ -2590,8 +2925,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /two-factor/generate-backup-codes
-         * @description Generate new backup codes for two-factor authentication
+         * Regenerate the whole recovery-code group; codes appear only in this response
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
          */
         post: operations["post_api_v1_auth_two_factor_generate_backup_codes"];
         delete?: never;
@@ -2630,8 +2965,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /two-factor/verify-backup-code
-         * @description Verify a backup code for two-factor authentication
+         * Sign in or step up with a one-time recovery code
+         * @description Requires a pending password login challenge or an authenticated session. TOTP enrollment additionally requires its sudo-bound enrollment identifier.
          */
         post: operations["post_api_v1_auth_two_factor_verify_backup_code"];
         delete?: never;
@@ -2650,8 +2985,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * POST auth /two-factor/verify-totp
-         * @description Verify two factor TOTP
+         * Verify a TOTP code as the login second step or to finish an enrollment
+         * @description Requires a pending password login challenge or an authenticated session. TOTP enrollment additionally requires its sudo-bound enrollment identifier.
          */
         post: operations["post_api_v1_auth_two_factor_verify_totp"];
         delete?: never;
@@ -2761,6 +3096,63 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AuthError: {
+            code?: string;
+            message: string;
+        };
+        AuthPasskeyAuthenticationOptions: {
+            challenge: string;
+            rpId: string;
+            timeout: number;
+            allowCredentials?: {
+                id: string;
+                /** @constant */
+                type: "public-key";
+                transports?: string[];
+            }[];
+            /** @enum {string} */
+            userVerification: "required" | "preferred" | "discouraged";
+            extensions?: {
+                [key: string]: unknown;
+            };
+        };
+        AuthPasskeyRegistrationOptions: {
+            challenge: string;
+            rp: {
+                name: string;
+                id: string;
+            };
+            user: {
+                id: string;
+                name: string;
+                displayName: string;
+            };
+            pubKeyCredParams: {
+                type: string;
+                alg: number;
+            }[];
+            timeout: number;
+            excludeCredentials: {
+                id: string;
+                /** @constant */
+                type: "public-key";
+                transports?: string[];
+            }[];
+            authenticatorSelection: {
+                /** @enum {string} */
+                authenticatorAttachment?: "platform" | "cross-platform";
+                requireResidentKey?: boolean;
+                /** @enum {string} */
+                residentKey: "required" | "preferred" | "discouraged";
+                /** @enum {string} */
+                userVerification: "required" | "preferred" | "discouraged";
+            };
+            /** @enum {string} */
+            attestation?: "none" | "indirect" | "direct" | "enterprise";
+            extensions?: {
+                [key: string]: unknown;
+            };
+        };
         ApiProblem: {
             /** @constant */
             type: "about:blank";
@@ -5751,6 +6143,77 @@ export interface operations {
             };
         };
     };
+    post_api_v1_auth_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            next: "login" | "register";
+                            methods?: ("password" | "passkey" | "totp")[];
+                            invitationRequired?: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: INVALID_EMAIL */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_EMAIL";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     get_api_v1_admin_users: {
         parameters: {
             query?: {
@@ -5862,8 +6325,51 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Administrator permission or recent strong authentication required */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Target lacks a strong factor for management, or another state conflict */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"] & {
+                        /** @constant */
+                        code?: "ADMIN_STRONG_FACTOR_REQUIRED";
+                    };
+                };
+            };
             /** @description Unsupported request media type */
             415: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Revocation or server failure; role unchanged */
+            500: {
                 headers: {
                     "Cache-Control"?: "no-store";
                     [name: string]: unknown;
@@ -7574,11 +8080,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The email of the user */
+                    /** Format: email */
                     email: string;
-                    password?: string;
-                    /** @description The name of the user */
                     name: string;
+                    password?: string;
                     role?: string | string[];
                     data?: {
                         [key: string]: unknown;
@@ -7587,24 +8092,51 @@ export interface operations {
             };
         };
         responses: {
-            /** @description User created */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        user?: components["schemas"]["AuthUser"];
+                        user: components["schemas"]["AuthUser"];
                     };
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, INVALID_EMAIL, USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL, INVALID_ROLE_TYPE, YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_COMPROMISED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_EMAIL";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_ROLE_TYPE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_SET_NON_EXISTENT_VALUE";
                         message: string;
                     };
                 };
@@ -7620,13 +8152,34 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: STRONG_AUTH_REQUIRED, RECENT_AUTH_REQUIRED, YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS, YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE, YOU_ARE_NOT_ALLOWED_TO_BAN_USERS; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "STRONG_AUTH_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "RECENT_AUTH_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_CREATE_USERS";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_CHANGE_USERS_ROLE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "YOU_ARE_NOT_ALLOWED_TO_BAN_USERS";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -7640,6 +8193,29 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Policy error: ADMIN_STRONG_FACTOR_REQUIRED */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "ADMIN_STRONG_FACTOR_REQUIRED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -7661,6 +8237,20 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
                     };
                 };
             };
@@ -8620,25 +9210,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The new password */
-                    newPassword: string;
-                    /** @description The user id */
                     userId: string;
+                    newPassword: string;
                 };
             };
         };
         responses: {
-            /** @description Password set */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        status?: boolean;
-                    };
-                };
-            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -9278,85 +9855,82 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The new password to set */
                     newPassword: string;
-                    /** @description The current password is required */
-                    currentPassword: string;
-                    /** @description Must be a boolean value */
+                    currentPassword?: string;
                     revokeOtherSessions?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Password successfully changed */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @description New session token if other sessions were revoked */
+                        status: boolean;
+                        user?: components["schemas"]["AuthUser"];
                         token?: string | null;
-                        user: {
-                            /** @description The unique identifier of the user */
-                            id: string;
-                            /**
-                             * Format: email
-                             * @description The email address of the user
-                             */
-                            email: string;
-                            /** @description The name of the user */
-                            name: string;
-                            /**
-                             * Format: uri
-                             * @description The profile image URL of the user
-                             */
-                            image?: string | null;
-                            /** @description Whether the email has been verified */
-                            emailVerified: boolean;
-                            /**
-                             * Format: date-time
-                             * @description When the user was created
-                             */
-                            createdAt: string;
-                            /**
-                             * Format: date-time
-                             * @description When the user was last updated
-                             */
-                            updatedAt: string;
-                        };
                     };
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_COMPROMISED, PASSWORD_TOO_LONG */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_COMPROMISED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
                         message: string;
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED, PASSKEY_AUTH_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSKEY_AUTH_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -9370,6 +9944,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -9391,6 +9974,20 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
                     };
                 };
             };
@@ -10214,6 +10811,482 @@ export interface operations {
             };
         };
     };
+    post_api_v1_auth_email_proofs_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                } | {
+                    flowId: string;
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            stage: "awaiting_new_email" | "ready_to_commit" | "email_verified";
+                            /** @enum {string} */
+                            continueAt: "original_browser";
+                            flowId?: string;
+                            /** @description Validated navigation target returned only to the initiating browser */
+                            returnTo?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: FLOW_EXPIRED, INVALID_CODE */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "FLOW_EXPIRED" | "INVALID_CODE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: ORIGINAL_BROWSER_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "ORIGINAL_BROWSER_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_email_proofs_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                            /** @enum {string} */
+                            stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                            canConfirm: boolean;
+                            /** Format: email */
+                            targetEmail?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: FLOW_EXPIRED */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "FLOW_EXPIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    get_api_v1_auth_entry_resume: {
+        parameters: {
+            query: {
+                from: "register" | "two-factor";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @constant */
+                            next: "login";
+                        } | {
+                            /** @constant */
+                            next: "registration";
+                            flowId: string;
+                        } | {
+                            /** @constant */
+                            next: "two-factor";
+                            methods: ("totp" | "passkey")[];
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: VALIDATION_ERROR */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "VALIDATION_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     get_api_v1_auth_error: {
         parameters: {
             query?: never;
@@ -10230,6 +11303,471 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_api_v1_auth_flows_flowId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            flowId: string;
+                            /** @enum {string} */
+                            purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                            /** @enum {string} */
+                            stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** Format: email */
+                            email?: string;
+                            emailSent?: boolean;
+                            /** Format: email */
+                            targetEmail?: string;
+                            /** Format: date-time */
+                            resendAt?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: FLOW_EXPIRED, INVALID_CODE */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "FLOW_EXPIRED" | "INVALID_CODE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: INVALID_TWO_FACTOR_COOKIE */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_TWO_FACTOR_COOKIE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: ORIGINAL_BROWSER_REQUIRED, PASSKEY_RECOVERY_UNAVAILABLE; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "ORIGINAL_BROWSER_REQUIRED" | "PASSKEY_RECOVERY_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_flows_flowId_complete_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            status: boolean;
+                            /** @enum {string} */
+                            next: "session" | "password_reset_required" | "replace_factor";
+                            /** @enum {string} */
+                            reason?: "short" | "exposed";
+                            retryAfter?: number;
+                            backupCodes?: string[];
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: FLOW_EXPIRED, INVALID_CODE */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "FLOW_EXPIRED" | "INVALID_CODE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: INVALID_TWO_FACTOR_COOKIE */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_TWO_FACTOR_COOKIE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: ORIGINAL_BROWSER_REQUIRED, PASSKEY_RECOVERY_UNAVAILABLE; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "ORIGINAL_BROWSER_REQUIRED" | "PASSKEY_RECOVERY_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_flows_flowId_resend: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Cloudflare Turnstile token for this action */
+                "x-turnstile-token": string;
+            };
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            flowId: string;
+                            /** @enum {string} */
+                            purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                            /** @enum {string} */
+                            stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** Format: email */
+                            email?: string;
+                            emailSent?: boolean;
+                            /** Format: email */
+                            targetEmail?: string;
+                            /** Format: date-time */
+                            resendAt?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: FLOW_EXPIRED, INVALID_CODE */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "FLOW_EXPIRED" | "INVALID_CODE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: INVALID_TWO_FACTOR_COOKIE */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_TWO_FACTOR_COOKIE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: ORIGINAL_BROWSER_REQUIRED, PASSKEY_RECOVERY_UNAVAILABLE; Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "ORIGINAL_BROWSER_REQUIRED" | "PASSKEY_RECOVERY_UNAVAILABLE" | "TURNSTILE_REQUIRED" | "TURNSTILE_FAILED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Turnstile verification failed or unavailable; Turnstile verification is unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "TURNSTILE_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
             };
         };
     };
@@ -10773,13 +12311,25 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthSession"][];
+                    "application/json": {
+                        id: string;
+                        current: boolean;
+                        /** Format: date-time */
+                        createdAt: string;
+                        /** Format: date-time */
+                        updatedAt: string;
+                        /** Format: date-time */
+                        lastActiveAt: string;
+                        browserName: string;
+                        ip: string | null;
+                    }[];
                 };
             };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
@@ -10793,24 +12343,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -10823,6 +12385,24 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
                     };
                 };
             };
@@ -13616,6 +15196,374 @@ export interface operations {
             };
         };
     };
+    post_api_v1_auth_passkey_recovery_authorize: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    flowId: string;
+                    recoveryCode: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            flowId: string;
+                            /** @enum {string} */
+                            purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                            /** @enum {string} */
+                            stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** Format: email */
+                            email?: string;
+                            emailSent?: boolean;
+                            /** Format: email */
+                            targetEmail?: string;
+                            /** Format: date-time */
+                            resendAt?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: FLOW_EXPIRED */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "FLOW_EXPIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: INVALID_BACKUP_CODE */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BACKUP_CODE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSKEY_RECOVERY_UNAVAILABLE; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "PASSKEY_RECOVERY_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_passkey_recovery_requests: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+                /** @description Cloudflare Turnstile token for this action */
+                "x-turnstile-token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            flowId: string;
+                            /** @enum {string} */
+                            purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                            /** @enum {string} */
+                            stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** Format: email */
+                            email?: string;
+                            emailSent?: boolean;
+                            /** Format: email */
+                            targetEmail?: string;
+                            /** Format: date-time */
+                            resendAt?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSKEY_RECOVERY_UNAVAILABLE; Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "PASSKEY_RECOVERY_UNAVAILABLE" | "TURNSTILE_REQUIRED" | "TURNSTILE_FAILED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: EMAIL_DELIVERY_FAILED; Turnstile verification is unavailable */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "EMAIL_DELIVERY_FAILED" | "TURNSTILE_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     post_api_v1_auth_passkey_delete_passkey: {
         parameters: {
             query?: never;
@@ -13626,21 +15574,21 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The ID of the passkey to delete. Eg: "some-passkey-id" */
                     id: string;
+                    confirm?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Passkey deleted successfully */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @description Indicates whether the deletion was successful */
                         status: boolean;
+                        sessionRotated: boolean;
                     };
                 };
             };
@@ -13655,37 +15603,79 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
             };
-            /** @description Not Found. The requested resource was not found. */
+            /** @description Policy error: FACTOR_NOT_FOUND */
             404: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "FACTOR_NOT_FOUND";
+                        message: string;
                     };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -13714,44 +15704,22 @@ export interface operations {
     };
     get_api_v1_auth_passkey_generate_authenticate_options: {
         parameters: {
-            query?: never;
+            query?: {
+                email?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        challenge?: string;
-                        rp?: {
-                            name?: string;
-                            id?: string;
-                        };
-                        user?: {
-                            id?: string;
-                            name?: string;
-                            displayName?: string;
-                        };
-                        timeout?: number;
-                        allowCredentials?: {
-                            id?: string;
-                            type?: string;
-                            transports?: string[];
-                        }[];
-                        userVerification?: string;
-                        authenticatorSelection?: {
-                            authenticatorAttachment?: string;
-                            requireResidentKey?: boolean;
-                            userVerification?: string;
-                        };
-                        extensions?: Record<string, never>;
-                    };
+                    "application/json": components["schemas"]["AuthPasskeyAuthenticationOptions"];
                 };
             };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
@@ -13765,13 +15733,16 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_TWO_FACTOR_COOKIE */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_TWO_FACTOR_COOKIE";
                         message: string;
                     };
                 };
@@ -13825,6 +15796,7 @@ export interface operations {
     get_api_v1_auth_passkey_generate_register_options: {
         parameters: {
             query?: {
+                flowId?: string;
                 /**
                  * @description Type of authenticator to use for registration.
                  *                               "platform" for device-specific authenticators,
@@ -13845,72 +15817,63 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        challenge?: string;
-                        rp?: {
-                            name?: string;
-                            id?: string;
-                        };
-                        user?: {
-                            id?: string;
-                            name?: string;
-                            displayName?: string;
-                        };
-                        pubKeyCredParams?: {
-                            type?: string;
-                            alg?: number;
-                        }[];
-                        timeout?: number;
-                        excludeCredentials?: {
-                            id?: string;
-                            type?: string;
-                            transports?: string[];
-                        }[];
-                        authenticatorSelection?: {
-                            authenticatorAttachment?: string;
-                            requireResidentKey?: boolean;
-                            userVerification?: string;
-                        };
-                        attestation?: string;
-                        extensions?: Record<string, never>;
-                    };
+                    "application/json": components["schemas"]["AuthPasskeyRegistrationOptions"];
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: FLOW_EXPIRED */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "FLOW_EXPIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED, PASSKEY_RECOVERY_UNAVAILABLE; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSKEY_RECOVERY_UNAVAILABLE";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -13959,13 +15922,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Passkeys retrieved successfully */
+            /** @description Successful response */
             200: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthPasskey"][];
+                    "application/json": (components["schemas"]["AuthPasskey"] & {
+                        allowedActions: ("rename" | "delete")[];
+                        deleteDisabledReason: string | null;
+                    })[];
                 };
             };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
@@ -13979,24 +15946,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -14009,6 +15988,24 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
                     };
                 };
             };
@@ -14046,15 +16043,13 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The ID of the passkey which will be updated. Eg: "passkey-id" */
                     id: string;
-                    /** @description The new name which the passkey will be updated to. Eg: "my-new-passkey-name" */
                     name: string;
                 };
             };
         };
         responses: {
-            /** @description Passkey updated successfully */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14076,37 +16071,79 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
             };
-            /** @description Not Found. The requested resource was not found. */
+            /** @description Policy error: FACTOR_NOT_FOUND */
             404: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "FACTOR_NOT_FOUND";
+                        message: string;
                     };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -14136,7 +16173,10 @@ export interface operations {
     post_api_v1_auth_passkey_verify_authentication: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -14144,53 +16184,95 @@ export interface operations {
             content: {
                 "application/json": {
                     response: {
-                        [key: string]: unknown;
+                        id: string;
+                        rawId: string;
+                        /** @constant */
+                        type: "public-key";
+                        response: {
+                            [key: string]: unknown;
+                        };
                     };
                 };
             };
         };
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        session?: components["schemas"]["AuthSession"];
-                        user?: components["schemas"]["AuthUser"];
+                        session: components["schemas"]["AuthSession"];
+                        user: components["schemas"]["AuthUser"];
+                    } | {
+                        flowId: string;
+                        /** @enum {string} */
+                        purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                        /** @enum {string} */
+                        stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                        /** Format: date-time */
+                        expiresAt: string;
+                        /** Format: email */
+                        email?: string;
+                        emailSent?: boolean;
+                        /** Format: email */
+                        targetEmail?: string;
+                        /** Format: date-time */
+                        resendAt?: string;
+                        /** @constant */
+                        emailVerificationRequired: true;
+                    } | {
+                        session: components["schemas"]["AuthSession"];
+                        user: components["schemas"]["AuthUser"];
+                        backupCodes: string[];
                     };
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: PASSKEY_VERIFICATION_FAILED */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSKEY_VERIFICATION_FAILED";
                         message: string;
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_TWO_FACTOR_COOKIE */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_TWO_FACTOR_COOKIE";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: EMAIL_NOT_VERIFIED, PASSKEY_NOT_ALLOWED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "EMAIL_NOT_VERIFIED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSKEY_NOT_ALLOWED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -14204,6 +16286,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -14240,52 +16331,97 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    response: unknown;
-                    /** @description Name of the passkey */
+                    response: {
+                        id: string;
+                        rawId: string;
+                        /** @constant */
+                        type: "public-key";
+                        response: {
+                            [key: string]: unknown;
+                        };
+                    };
                     name?: string;
-                    /** @description Create a session after registering the passkey */
-                    createSession?: boolean;
+                    flowId?: string;
                 };
             };
         };
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuthPasskey"] & {
-                        session?: components["schemas"]["AuthSession"];
-                        user?: components["schemas"]["AuthUser"];
+                    "application/json": {
+                        id: string;
+                        name: string;
+                        userId: string;
+                        credentialID: string;
+                        backupCodes?: string[];
+                        sessionRotated?: boolean;
+                    } | {
+                        verified: boolean;
+                        user: components["schemas"]["AuthUser"];
+                        backupCodes: string[];
+                    } | {
+                        status: boolean;
+                        /** @enum {string} */
+                        next: "sign_in_with_new_passkey";
                     };
                 };
             };
-            /** @description Bad request */
+            /** @description Policy error: PASSKEY_VERIFICATION_FAILED, FLOW_EXPIRED */
             400: {
                 headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
-            401: {
-                headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSKEY_VERIFICATION_FAILED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "FLOW_EXPIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
-            403: {
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
+            401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Policy error: SUDO_REQUIRED, PASSKEY_RECOVERY_UNAVAILABLE; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSKEY_RECOVERY_UNAVAILABLE";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -14299,6 +16435,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -14319,6 +16464,166 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_password_reset_open: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: boolean;
+                        requestId: string;
+                        /** Format: date-time */
+                        expiresAt: string;
+                    };
+                };
+            };
+            /** @description Policy error: EMAIL_NOT_VERIFIED, PASSWORD_NOT_SET */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "EMAIL_NOT_VERIFIED" | "PASSWORD_NOT_SET";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: INVALID_TOKEN */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_TOKEN";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
                         message?: string;
                     };
                 };
@@ -14433,6 +16738,203 @@ export interface operations {
             };
         };
     };
+    post_api_v1_auth_registration_requests: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+                /** @description Cloudflare Turnstile token for this action */
+                "x-turnstile-token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                    invitationCode?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            flowId: string;
+                            /** @enum {string} */
+                            purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                            /** @enum {string} */
+                            stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** Format: email */
+                            email?: string;
+                            emailSent?: boolean;
+                            /** Format: email */
+                            targetEmail?: string;
+                            /** Format: date-time */
+                            resendAt?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Policy error: INVITATION_REQUIRED, INVALID_INVITATION, FLOW_EXPIRED */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVITATION_REQUIRED" | "INVALID_INVITATION" | "FLOW_EXPIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: ORIGINAL_BROWSER_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "ORIGINAL_BROWSER_REQUIRED" | "TURNSTILE_REQUIRED" | "TURNSTILE_FAILED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: EMAIL_RATE_LIMITED */
+            429: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "EMAIL_RATE_LIMITED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "TURNSTILE_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     post_api_v1_auth_request_password_reset: {
         parameters: {
             query?: never;
@@ -14446,33 +16948,36 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The email address of the user to send a password reset email to */
+                    /** Format: email */
                     email: string;
-                    /** @description The URL to redirect the user to reset their password. If the token isn't valid or expired, it'll be redirected with a query parameter `?error=INVALID_TOKEN`. If the token is valid, it'll be redirected with a query parameter `?token=VALID_TOKEN */
                     redirectTo?: string;
                 };
             };
         };
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        status?: boolean;
-                        message?: string;
+                        status: boolean;
+                        message: string;
+                        retryAfter?: number;
                     };
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: RESET_PASSWORD_DISABLED */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "RESET_PASSWORD_DISABLED";
                         message: string;
                     };
                 };
@@ -14514,14 +17019,26 @@ export interface operations {
                     };
                 };
             };
-            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
-            429: {
+            /** @description Unsupported request media type */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
+            /** @description Policy error: PASSWORD_RESET_RATE_LIMITED */
+            429: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "PASSWORD_RESET_RATE_LIMITED";
+                        message: string;
                     };
                 };
             };
@@ -14536,13 +17053,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Turnstile verification is unavailable */
+            /** @description Policy error: EMAIL_DELIVERY_FAILED; Turnstile verification is unavailable */
             503: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "EMAIL_DELIVERY_FAILED";
+                        message: string;
+                    } | {
                         /** @constant */
                         code: "TURNSTILE_UNAVAILABLE";
                         message: string;
@@ -14556,50 +17078,77 @@ export interface operations {
             query?: {
                 token?: string;
             };
-            header?: never;
+            header?: {
+                /** @description Reference returned by password-reset/open. Required when no link token is sent. */
+                "x-auth-reset-request"?: string;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The new password to set */
                     newPassword: string;
-                    /** @description The token to reset the password */
                     token?: string;
                 };
             };
         };
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        status?: boolean;
+                        status: boolean;
                     };
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, EMAIL_NOT_VERIFIED, PASSWORD_NOT_SET */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_COMPROMISED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "EMAIL_NOT_VERIFIED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_NOT_SET";
                         message: string;
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_TOKEN, PASSWORD_RESET_OPEN_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_TOKEN";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_RESET_OPEN_REQUIRED";
                         message: string;
                     };
                 };
@@ -14626,6 +17175,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
             429: {
                 headers: {
@@ -14645,6 +17203,20 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
                     };
                 };
             };
@@ -14751,20 +17323,15 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": Record<string, never>;
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @description Indicates if all other sessions were revoked successfully */
                         status: boolean;
                     };
                 };
@@ -14780,24 +17347,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -14810,6 +17389,24 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
                     };
                 };
             };
@@ -14844,23 +17441,21 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": {
-                    /** @description The token to revoke */
-                    token: string;
+                    sessionId: string;
                 };
             };
         };
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @description Indicates if the session was revoked successfully */
                         status: boolean;
                     };
                 };
@@ -14876,37 +17471,79 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
             };
-            /** @description Not Found. The requested resource was not found. */
+            /** @description Policy error: SESSION_NOT_FOUND */
             404: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "SESSION_NOT_FOUND";
+                        message: string;
                     };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -14940,20 +17577,15 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
-            content: {
-                "application/json": Record<string, never>;
-            };
-        };
+        requestBody?: never;
         responses: {
-            /** @description Success */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @description Indicates if all sessions were revoked successfully */
                         status: boolean;
                     };
                 };
@@ -14969,24 +17601,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -14999,6 +17643,24 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
                     };
                 };
             };
@@ -15038,11 +17700,27 @@ export interface operations {
                 "application/json": {
                     password: string;
                     /** @enum {string} */
-                    purpose: "password" | "email" | "mfa" | "admin";
+                    purpose: "password" | "email" | "mfa" | "sudo" | "admin";
                 };
             };
         };
         responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        verified: true;
+                    } | {
+                        /** @constant */
+                        verified: false;
+                        challenge: string;
+                    };
+                };
+            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -15054,24 +17732,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_PASSWORD, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_PASSWORD";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: PASSWORD_RESET_REQUIRED, MFA_SETUP_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_RESET_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "MFA_SETUP_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -15087,14 +17781,26 @@ export interface operations {
                     };
                 };
             };
-            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
-            429: {
+            /** @description Unsupported request media type */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
+            /** @description Policy error: PASSWORD_RATE_LIMITED */
+            429: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "PASSWORD_RATE_LIMITED";
+                        message: string;
                     };
                 };
             };
@@ -15106,6 +17812,20 @@ export interface operations {
                 content: {
                     "application/json": {
                         message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
                     };
                 };
             };
@@ -15129,6 +17849,17 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        verified: boolean;
+                    };
+                };
+            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -15140,13 +17871,20 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_CODE, INVALID_BACKUP_CODE */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_CODE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_BACKUP_CODE";
                         message: string;
                     };
                 };
@@ -15173,6 +17911,15 @@ export interface operations {
                     };
                 };
             };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
             429: {
                 headers: {
@@ -15191,6 +17938,700 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_security_email_changes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    newEmail: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            flowId: string;
+                            /** @enum {string} */
+                            purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                            /** @enum {string} */
+                            stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** Format: email */
+                            email?: string;
+                            emailSent?: boolean;
+                            /** Format: email */
+                            targetEmail?: string;
+                            /** Format: date-time */
+                            resendAt?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "UNAUTHORIZED" | "SESSION_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "SUDO_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: EMAIL_UNAVAILABLE */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "EMAIL_UNAVAILABLE";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    post_api_v1_auth_security_email_changes_flowId_commit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flowId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            status: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "UNAUTHORIZED" | "SESSION_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "SUDO_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: EMAIL_PROOF_REQUIRED, AUTH_STATE_CHANGED */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "EMAIL_PROOF_REQUIRED" | "AUTH_STATE_CHANGED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    get_api_v1_auth_security_events: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            id: string;
+                            /** @enum {string} */
+                            type: "admin_recovery" | "password_reset" | "password_added" | "password_changed" | "password_removed" | "passkey_added" | "passkey_changed" | "passkey_removed" | "totp_added" | "totp_changed" | "totp_removed" | "recovery_codes_generated" | "recovery_code_used" | "passkey_recovered" | "email_changed" | "new_browser";
+                            /** Format: date-time */
+                            occurredAt: string;
+                            actorId?: string | null;
+                            targetId: string;
+                            detail?: string | null;
+                            label: string;
+                            browserName?: string | null;
+                            ip?: string | null;
+                        }[];
+                        nextCursor: string | null;
+                    };
+                };
+            };
+            /** @description Policy error: INVALID_CURSOR */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_CURSOR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "UNAUTHORIZED" | "SESSION_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "SUDO_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "LAST_STRONG_FACTOR" | "CONFIRM_PASSWORD_ONLY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    get_api_v1_auth_security_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: email */
+                            email: string;
+                            /** @enum {string|null} */
+                            sudoMethod: "password" | "passkey" | "recovery-code" | null;
+                            recoveryCodesRemaining: number;
+                            hasPassword: boolean;
+                            passkeyCount: number;
+                            totpEnabled: boolean;
+                            allowedActions: ("change_email" | "manage_factors" | "manage_devices" | "view_activity" | "change_password" | "delete_password" | "set_password" | "manage_recovery_codes")[];
+                            disabledReasons: {
+                                [key: string]: string;
+                            };
+                        };
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "UNAUTHORIZED" | "SESSION_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "SUDO_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "LAST_STRONG_FACTOR" | "CONFIRM_PASSWORD_ONLY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
                         message?: string;
                     };
                 };
@@ -15212,35 +18653,75 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: boolean;
+                        user?: components["schemas"]["AuthUser"];
+                        token?: string | null;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_COMPROMISED, PASSWORD_TOO_LONG */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_COMPROMISED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
                         message: string;
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED, PASSKEY_AUTH_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSKEY_AUTH_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -15254,6 +18735,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -15278,6 +18768,20 @@ export interface operations {
                     };
                 };
             };
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE */
+            503: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
+                    };
+                };
+            };
         };
     };
     post_api_v1_auth_security_passkey_complete: {
@@ -15291,11 +18795,24 @@ export interface operations {
             content: {
                 "application/json": {
                     challengeId: string;
-                    response: string;
+                    response: {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
         responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        verified: boolean;
+                    };
+                };
+            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -15307,24 +18824,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: PASSKEY_VERIFICATION_FAILED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSKEY_VERIFICATION_FAILED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: PASSKEY_NOT_ALLOWED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSKEY_NOT_ALLOWED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -15338,6 +18867,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -15375,29 +18913,51 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    purpose: "password" | "email" | "mfa" | "admin";
+                    purpose: "password" | "email" | "mfa" | "sudo" | "admin";
                 };
             };
         };
         responses: {
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
-            400: {
+            /** @description Successful response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        challengeId: string;
+                        options: components["schemas"]["AuthPasskeyAuthenticationOptions"];
+                    };
+                };
+            };
+            /** @description Policy error: PASSKEY_NOT_REGISTERED */
+            400: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "PASSKEY_NOT_REGISTERED";
                         message: string;
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
@@ -15422,6 +18982,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -15457,7 +19026,10 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    confirm?: boolean;
+                    password?: string;
+                };
             };
         };
         responses: {
@@ -15538,7 +19110,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    /** @enum {unknown} */
+                    method?: "totp";
+                    password?: string;
+                };
             };
         };
         responses: {
@@ -15619,7 +19195,9 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>;
+                "application/json": {
+                    password?: string;
+                };
             };
         };
         responses: {
@@ -15691,10 +19269,188 @@ export interface operations {
             };
         };
     };
+    delete_api_v1_auth_security_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @constant */
+                    confirm: true;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            status: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
+            401: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "UNAUTHORIZED" | "SESSION_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: SUDO_REQUIRED, PASSKEY_AUTH_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
+            403: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "SUDO_REQUIRED" | "PASSKEY_AUTH_REQUIRED";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Policy error: PASSWORD_REMOVAL_FORBIDDEN */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "PASSWORD_REMOVAL_FORBIDDEN";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INVALID_BODY";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+            /** @description Request or policy error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": {
+                        /** @constant */
+                        type: "about:blank";
+                        title: string;
+                        status: number;
+                        detail: string;
+                        /** @enum {string} */
+                        code: "INTERNAL_ERROR";
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     get_api_v1_auth_security_status: {
         parameters: {
             query?: {
-                purpose?: "password" | "email" | "mfa" | "admin";
+                purpose?: "password" | "email" | "mfa" | "sudo" | "admin";
             };
             header?: never;
             path?: never;
@@ -15702,6 +19458,22 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date-time */
+                        expiresAt: string | null;
+                        methods: ("password" | "passkey" | "totp")[];
+                        strong: boolean;
+                        verified: boolean;
+                    };
+                };
+            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -15713,13 +19485,20 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
@@ -15905,6 +19684,8 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
                 /** @description Cloudflare Turnstile token for this action */
                 "x-turnstile-token": string;
             };
@@ -15914,19 +19695,16 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description Email of the user */
+                    /** Format: email */
                     email: string;
-                    /** @description Password of the user */
                     password: string;
-                    /** @description Callback URL to use as a redirect for email verification */
                     callbackURL?: string;
-                    /** @description If this is false, the session will not be remembered. Default is `true`. */
                     rememberMe?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Success - Returns either session details or redirect URL */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -15935,10 +19713,32 @@ export interface operations {
                     "application/json": {
                         /** @enum {boolean} */
                         redirect: false;
-                        /** @description Session token */
-                        token: string;
-                        url?: string | null;
+                        token: string | null;
                         user: components["schemas"]["AuthUser"];
+                    } | {
+                        flowId: string;
+                        /** @enum {string} */
+                        purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                        /** @enum {string} */
+                        stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                        /** Format: date-time */
+                        expiresAt: string;
+                        /** Format: email */
+                        email?: string;
+                        emailSent?: boolean;
+                        /** Format: email */
+                        targetEmail?: string;
+                        /** Format: date-time */
+                        resendAt?: string;
+                        /** @constant */
+                        emailVerificationRequired: true;
+                    } | {
+                        /** @constant */
+                        twoFactorRedirect: true;
+                        twoFactorMethods: ("totp" | "passkey")[];
+                        /** @enum {boolean} */
+                        redirect?: false;
+                        token?: string | null;
                     };
                 };
             };
@@ -15953,24 +19753,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_EMAIL_OR_PASSWORD */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_EMAIL_OR_PASSWORD";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
+            /** @description Policy error: PASSWORD_RESET_REQUIRED, EMAIL_NOT_VERIFIED; Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. A correct password that requires an email reset returns PASSWORD_RESET_REQUIRED. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_RESET_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "EMAIL_NOT_VERIFIED";
+                        message: string;
+                    } | {
                         message?: string;
                     } | {
                         /** @enum {unknown} */
@@ -15990,14 +19802,26 @@ export interface operations {
                     };
                 };
             };
-            /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
-            429: {
+            /** @description Unsupported request media type */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
+            /** @description Policy error: PASSWORD_RATE_LIMITED */
+            429: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "PASSWORD_RATE_LIMITED";
+                        message: string;
                     };
                 };
             };
@@ -16012,15 +19836,20 @@ export interface operations {
                     };
                 };
             };
-            /** @description Turnstile verification is unavailable */
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE; Turnstile or password safety check unavailable */
             503: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
                         /** @constant */
-                        code: "TURNSTILE_UNAVAILABLE";
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
+                    } | {
+                        /** @enum {unknown} */
+                        code: "TURNSTILE_UNAVAILABLE" | "PASSWORD_CHECK_UNAVAILABLE";
                         message: string;
                     };
                 };
@@ -16277,73 +20106,54 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": {
-                    /** @description The name of the user */
                     name: string;
-                    /** @description The email of the user */
+                    /** Format: email */
                     email: string;
-                    /** @description The password of the user */
                     password: string;
-                    /** @description The profile image URL of the user */
-                    image?: string;
-                    /** @description The URL to use for email verification callback */
-                    callbackURL?: string;
-                    /** @description If this is false, the session will not be remembered. Default is `true`. */
-                    rememberMe?: boolean;
-                    code?: string;
+                    flowId: string;
+                    invitationCode?: string;
                 };
             };
         };
         responses: {
-            /** @description Successfully created user */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @description Authentication token for the session */
-                        token?: string | null;
-                        user: {
-                            /** @description The unique identifier of the user */
-                            id: string;
-                            /**
-                             * Format: email
-                             * @description The email address of the user
-                             */
-                            email: string;
-                            /** @description The name of the user */
-                            name: string;
-                            /**
-                             * Format: uri
-                             * @description The profile image URL of the user
-                             */
-                            image?: string | null;
-                            /** @description Whether the email has been verified */
-                            emailVerified: boolean;
-                            /**
-                             * Format: date-time
-                             * @description When the user was created
-                             */
-                            createdAt: string;
-                            /**
-                             * Format: date-time
-                             * @description When the user was last updated
-                             */
-                            updatedAt: string;
-                        };
+                        /** @enum {string|null} */
+                        token: null;
+                        user: components["schemas"]["AuthUser"];
                     };
                 };
             };
-            /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
+            /** @description Policy error: PASSWORD_TOO_SHORT, PASSWORD_TOO_LONG, PASSWORD_COMPROMISED, FLOW_EXPIRED */
             400: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_TOO_SHORT";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_TOO_LONG";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "PASSWORD_COMPROMISED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "FLOW_EXPIRED";
                         message: string;
                     };
                 };
@@ -16359,13 +20169,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
+            /** @description Policy error: ORIGINAL_BROWSER_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action.; alternatively, Turnstile verification is missing or invalid. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "ORIGINAL_BROWSER_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     } | {
                         /** @enum {unknown} */
@@ -16385,14 +20200,48 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unprocessable Entity. User already exists or failed to create user. */
-            422: {
+            /** @description Policy error: EMAIL_UNAVAILABLE, INVITATION_REQUIRED, INVALID_INVITATION */
+            409: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        message?: string;
+                        /** @constant */
+                        code: "EMAIL_UNAVAILABLE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVITATION_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_INVITATION";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
+                };
+            };
+            /** @description Policy error: USER_ALREADY_EXISTS */
+            422: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "USER_ALREADY_EXISTS";
+                        message: string;
                     };
                 };
             };
@@ -16418,13 +20267,18 @@ export interface operations {
                     };
                 };
             };
-            /** @description Turnstile verification is unavailable */
+            /** @description Policy error: PASSWORD_CHECK_UNAVAILABLE; Turnstile verification is unavailable */
             503: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "PASSWORD_CHECK_UNAVAILABLE";
+                        message: string;
+                    } | {
                         /** @constant */
                         code: "TURNSTILE_UNAVAILABLE";
                         message: string;
@@ -16443,8 +20297,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description User password */
-                    password: string;
+                    confirm?: boolean;
+                    password?: string;
                 };
             };
         };
@@ -16456,7 +20310,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        status?: boolean;
+                        status: boolean;
+                        sessionRotated: boolean;
                     };
                 };
             };
@@ -16471,24 +20326,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -16502,6 +20369,33 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -16538,12 +20432,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description User password */
-                    password: string;
-                    /** @enum {string} */
-                    method?: "otp" | "totp";
-                    /** @description Custom issuer for the TOTP URI */
-                    issuer?: string;
+                    /** @constant */
+                    method?: "totp";
+                    password?: string;
                 };
             };
         };
@@ -16555,15 +20446,11 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /**
-                         * @description The 2FA method that was enabled.
-                         * @enum {string}
-                         */
-                        method: "otp" | "totp";
-                        /** @description TOTP URI for authenticator app setup. Only present when method is 'totp'. */
-                        totpURI?: string;
-                        /** @description Recovery backup codes. Only present when method is 'totp'. */
-                        backupCodes?: string[];
+                        /** @constant */
+                        method: "totp";
+                        enrollmentId: string;
+                        /** Format: uri */
+                        totpURI: string;
                     };
                 };
             };
@@ -16578,24 +20465,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -16609,6 +20508,33 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Policy error: LAST_STRONG_FACTOR, CONFIRM_PASSWORD_ONLY */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "LAST_STRONG_FACTOR";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "CONFIRM_PASSWORD_ONLY";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -16645,25 +20571,20 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The users password. */
-                    password: string;
+                    password?: string;
                 };
             };
         };
         responses: {
-            /** @description Backup codes generated successfully */
+            /** @description Successful response */
             200: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /**
-                         * @description Indicates if the backup codes were generated successfully
-                         * @enum {boolean}
-                         */
-                        status: true;
-                        /** @description Array of generated backup codes in plain text */
+                        status: boolean;
                         backupCodes: string[];
                     };
                 };
@@ -16679,24 +20600,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -16710,6 +20643,29 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Policy error: STRONG_FACTOR_REQUIRED */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "STRONG_FACTOR_REQUIRED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -16834,78 +20790,54 @@ export interface operations {
     post_api_v1_auth_two_factor_verify_backup_code: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description A backup code to verify. Eg: "123456" */
                     code: string;
-                    /** @description If true, the session cookie will not be set. */
                     disableSession?: boolean;
-                    /** @description If true, the device will be trusted for 30 days. It'll be refreshed on every sign in request within this time. Eg: true */
                     trustDevice?: boolean;
                 };
             };
         };
         responses: {
-            /** @description Backup code verified successfully */
+            /** @description Successful response */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        /** @description The authenticated user object with two-factor details */
-                        user: {
-                            /** @description Unique identifier of the user */
-                            id: string;
-                            /**
-                             * Format: email
-                             * @description User's email address
-                             */
-                            email?: string | null;
-                            /** @description Whether the email is verified */
-                            emailVerified?: boolean | null;
-                            /** @description User's name */
-                            name?: string | null;
-                            /**
-                             * Format: uri
-                             * @description User's profile image URL
-                             */
-                            image?: string | null;
-                            /** @description Whether two-factor authentication is enabled for the user */
-                            twoFactorEnabled: boolean;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the user was created
-                             */
-                            createdAt: string;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the user was last updated
-                             */
-                            updatedAt: string;
-                        };
-                        /** @description The current session object, included unless disableSession is true */
-                        session: {
-                            /** @description Session token */
-                            token: string;
-                            /** @description ID of the user associated with the session */
-                            userId: string;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the session was created
-                             */
-                            createdAt: string;
-                            /**
-                             * Format: date-time
-                             * @description Timestamp when the session expires
-                             */
-                            expiresAt: string;
-                        };
+                        flowId: string;
+                        /** @enum {string} */
+                        purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                        /** @enum {string} */
+                        stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                        /** Format: date-time */
+                        expiresAt: string;
+                        /** Format: email */
+                        email?: string;
+                        emailSent?: boolean;
+                        /** Format: email */
+                        targetEmail?: string;
+                        /** Format: date-time */
+                        resendAt?: string;
+                        /** @constant */
+                        emailVerificationRequired: true;
+                    } | {
+                        user: components["schemas"]["AuthUser"];
+                    } | {
+                        user: components["schemas"]["AuthUser"];
+                        token: string;
+                        /** @enum {string} */
+                        next: "replace_factor";
+                        backupCodes?: string[];
                     };
                 };
             };
@@ -16920,13 +20852,20 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_BACKUP_CODE, INVALID_TWO_FACTOR_COOKIE */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_BACKUP_CODE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_TWO_FACTOR_COOKIE";
                         message: string;
                     };
                 };
@@ -16951,6 +20890,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -16980,17 +20928,19 @@ export interface operations {
     post_api_v1_auth_two_factor_verify_totp: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Percent-encoded post-login destination for the browser that owns a mailbox verification flow */
+                "x-auth-return-to"?: string;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
                 "application/json": {
-                    /** @description The otp code to verify. Eg: "012345" */
                     code: string;
-                    /** @description If true, the device will be trusted for 30 days. It'll be refreshed on every sign in request within this time. Eg: true */
                     trustDevice?: boolean;
+                    enrollmentId?: string;
                 };
             };
         };
@@ -17002,7 +20952,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        status?: boolean;
+                        flowId: string;
+                        /** @enum {string} */
+                        purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
+                        /** @enum {string} */
+                        stage: "awaiting_email" | "awaiting_old_email" | "awaiting_new_email" | "email_verified" | "ready_to_commit" | "bind_passkey" | "complete_login";
+                        /** Format: date-time */
+                        expiresAt: string;
+                        /** Format: email */
+                        email?: string;
+                        emailSent?: boolean;
+                        /** Format: email */
+                        targetEmail?: string;
+                        /** Format: date-time */
+                        resendAt?: string;
+                        /** @constant */
+                        emailVerificationRequired: true;
+                    } | {
+                        user: components["schemas"]["AuthUser"];
+                        token: string;
+                        backupCodes?: string[];
+                    } | {
+                        status: boolean;
+                    } | {
+                        status: boolean;
+                        backupCodes: string[];
+                        sessionRotated: boolean;
                     };
                 };
             };
@@ -17017,24 +20992,40 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: INVALID_CODE, INVALID_TWO_FACTOR_COOKIE */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "INVALID_CODE";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "INVALID_TWO_FACTOR_COOKIE";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED, EMAIL_NOT_VERIFIED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "EMAIL_NOT_VERIFIED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -17048,6 +21039,15 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */

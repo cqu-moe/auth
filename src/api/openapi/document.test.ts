@@ -29,6 +29,7 @@ function schemaAccepts(
   if (schema.nullable && value === null) return true;
   if (schema.const !== undefined && value !== schema.const) return false;
   if (schema.enum && !schema.enum.includes(value)) return false;
+  if (schema.allOf && !schema.allOf.every((part: Record<string, any>) => schemaAccepts(part, value, components))) return false;
   if (schema.oneOf) {
     return schema.oneOf.filter((entry: Record<string, any>) =>
       schemaAccepts(entry, value, components)
@@ -199,10 +200,10 @@ describe("complete API document", () => {
       expect(Object.keys(paths["/api/v1/auth/get-session"])).toEqual(["get"]);
       expect(paths["/api/v1/auth/get-session"].get.responses["200"].content["application/json"].schema.properties)
         .toHaveProperty("caps");
-      expect(paths["/api/v1/auth/sign-up/email"].post.requestBody.content["application/json"].schema.properties.code)
+      expect(paths["/api/v1/auth/sign-up/email"].post.requestBody.content["application/json"].schema.properties.invitationCode)
         .toMatchObject({ type: "string", pattern: "^[A-Z0-9]{8}$" });
       for (const [suffix] of Object.entries(TURNSTILE_ACTIONS)) {
-        const operation = paths[`/api/v1/auth${suffix}`].post;
+        const operation = paths[`/api/v1/auth${suffix.replace(/:(\w+)/g, "{$1}")}`].post;
         expect(operation.parameters, suffix).toContainEqual({
           name: TURNSTILE_TOKEN_HEADER,
           in: "header",
@@ -210,9 +211,19 @@ describe("complete API document", () => {
           description: "Cloudflare Turnstile token for this action",
           schema: { type: "string", minLength: 1, maxLength: 2048 },
         });
+        if (operation.responses["403"].content["application/problem+json"]) {
+          for (const [status, code] of [[403, "TURNSTILE_REQUIRED"], [403, "TURNSTILE_FAILED"], [503, "TURNSTILE_UNAVAILABLE"]] as const) {
+            const schema = operation.responses[String(status)].content["application/problem+json"].schema;
+            expect(schemaAccepts(schema, { type: "about:blank", title: "Error", detail: "verification", status, code, message: "verification" }, body.components.schemas), suffix).toBe(true);
+          }
+          continue;
+        }
         const forbiddenSchema = operation.responses["403"].content["application/json"].schema;
-        expect(forbiddenSchema.anyOf, suffix).toHaveLength(2);
-        expect(forbiddenSchema.anyOf[1], suffix).toMatchObject({
+        // Security-model contracts may add their own policy codes to the same
+        // 403; the Turnstile branch must always remain one of the alternatives.
+        const turnstileBranch = forbiddenSchema.anyOf.find((branch: any) =>
+          JSON.stringify(branch?.properties?.code?.enum) === JSON.stringify(["TURNSTILE_REQUIRED", "TURNSTILE_FAILED"]));
+        expect(turnstileBranch, suffix).toMatchObject({
           type: "object",
           required: ["code", "message"],
           properties: {
@@ -220,6 +231,12 @@ describe("complete API document", () => {
             message: { type: "string" },
           },
         });
+        for (const branch of forbiddenSchema.anyOf) {
+          // Native Better Auth errors mark only `message` required; contract
+          // policy errors require both `code` and `message`.
+          expect(branch.type, suffix).toBe("object");
+          expect(Object.keys(branch.properties ?? {}), suffix).toContain("message");
+        }
         const components = body.components.schemas as Record<string, any>;
         expect(schemaAccepts(
           forbiddenSchema,
@@ -236,14 +253,17 @@ describe("complete API document", () => {
           { code: "TURNSTILE_REQUIRED", message: "请完成安全验证后重试" },
           components
         ), suffix).toBe(true);
-        expect(operation.responses["503"].content["application/json"].schema, suffix)
-          .toMatchObject({
-            required: ["code", "message"],
-            properties: {
-              code: { const: "TURNSTILE_UNAVAILABLE" },
-              message: { type: "string" },
-            },
-          });
+        const unavailableSchema = operation.responses["503"].content["application/json"].schema;
+        const unavailableBranches = unavailableSchema.anyOf ?? [unavailableSchema];
+        for (const branch of unavailableBranches) {
+          expect(branch, suffix).toMatchObject({ type: "object" });
+          expect(Object.keys(branch.properties ?? {}), suffix).toContain("code");
+        }
+        const unavailableCodes = JSON.stringify(unavailableBranches.map((branch: any) => branch.properties.code));
+        expect(unavailableCodes, suffix).toContain("TURNSTILE_UNAVAILABLE");
+        if (["/sign-in/email", "/sign-up/email"].includes(suffix)) {
+          expect(unavailableCodes, suffix).toContain("PASSWORD_CHECK_UNAVAILABLE");
+        }
       }
       expect(paths["/api/v1/auth/oauth2/token"].post.parameters ?? [])
         .not.toContainEqual(expect.objectContaining({ name: TURNSTILE_TOKEN_HEADER }));
@@ -270,6 +290,9 @@ describe("complete API document", () => {
         `${method} ${path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")}`
       ).sort();
       expect(documented).toEqual(runtime);
+      expect(JSON.stringify(body)).not.toContain("x-planned");
+      expect(documented).toContain("POST /api/v1/auth/flows/{flowId}/complete-login");
+      expect(documented).toContain("POST /api/v1/auth/registration/requests");
     } finally {
       await fixture.close();
     }

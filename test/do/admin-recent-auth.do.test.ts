@@ -5,7 +5,8 @@ import { createApiFixture } from "./api-fixture";
 
 async function fixture() {
   const api = await createApiFixture();
-  const targetHeaders = await api.signIn("user");
+  let targetHeaders = await api.signIn("user");
+  targetHeaders = await api.enrollTotp(targetHeaders);
   const headers = await api.signIn("superAdmin");
   headers.set("content-type", "application/json");
   headers.set("origin", env.BETTER_AUTH_URL);
@@ -47,12 +48,15 @@ describe("recent administrator authority", () => {
     expect((await f.api.request("/api/v1/admin/users", { headers: f.headers })).status).toBe(200);
     await f.api.reauthenticateAdmin(f.headers);
     const accepted = await f.send(path, method, body);
-    expect(accepted.status, await accepted.clone().text()).toBe(200);
     if (path.endsWith("/create-user")) {
-      expect(await accepted.json()).toMatchObject({ user: { role: "superAdmin" } });
-    } else {
-      expect(await f.context.internalAdapter.findUserById(f.target.id)).toMatchObject({ role: "superAdmin" });
+      // A fresh account cannot hold a strong factor yet, so the role gate
+      // refuses after admission and leaves no half-created account.
+      expect(accepted.status).toBe(409);
+      expect(await accepted.json()).toMatchObject({ code: "ADMIN_STRONG_FACTOR_REQUIRED" });
+      return;
     }
+    expect(accepted.status, await accepted.clone().text()).toBe(200);
+    expect(await f.context.internalAdapter.findUserById(f.target.id)).toMatchObject({ role: "superAdmin" });
   });
 
   it("blocks OAuth credential issuance with stale, wrong-purpose, or cross-session proofs and permits a fresh challenge", async () => {

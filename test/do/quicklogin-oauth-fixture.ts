@@ -1,3 +1,4 @@
+import { cookieHeader, withFakeResend } from "./api-fixture";
 import { makeSignature } from "better-auth/crypto";
 import type { Env } from "../../src/types";
 import { createAuth } from "../../src/auth";
@@ -18,6 +19,18 @@ export interface OAuthFixture {
 export interface AuthorizedInstall {
   request(): Request;
   refresh(): Promise<AuthorizedInstall>;
+}
+
+/**
+ * Binds a reset link to a fresh browser the way the /recover page does, so the
+ * returned headers may submit the new password through /reset-password.
+ */
+export async function openPasswordReset(authHandler: (request: Request) => Promise<Response>, token: string) {
+  const headers = new Headers({ origin: BASE_URL, "content-type": "application/json" });
+  const opened = await authHandler(new Request(`${BASE_URL}/api/v1/auth/password-reset/open`, { method: "POST", headers, body: JSON.stringify({ token }) }));
+  if (opened.status !== 200) throw new Error(`password-reset/open failed: ${opened.status} ${await opened.text()}`);
+  headers.set("cookie", cookieHeader(opened.headers));
+  return headers;
 }
 
 export class OAuthFixtureError extends Error {
@@ -96,6 +109,21 @@ async function createClient(
       metadata: input.metadata,
     },
   });
+}
+
+/** Set up the synthetic fixture's first credential and enter personal sudo through HTTP. */
+export async function unlockDeviceSettings(fixture: OAuthFixture, headers = fixture.websiteSession.headers) {
+  const ctx = await createAuth(fixture.env, new Request(BASE_URL)).$context;
+  const userId = fixture.websiteSession.userId;
+  const password = "device-management-fixture";
+  await ctx.internalAdapter.linkAccount({ userId, accountId: userId, providerId: "credential", password: await ctx.password.hash(password) });
+  const proofHeaders = new Headers(headers);
+  proofHeaders.set("origin", BASE_URL);
+  proofHeaders.set("content-type", "application/json");
+  const response = await withFakeResend(() => fixture.authHandler(new Request(BASE_URL + "/api/v1/auth/security/challenge", {
+    method: "POST", headers: proofHeaders, body: JSON.stringify({ password, purpose: "sudo" }),
+  })));
+  if (!response.ok) throw new Error("Device management reauthentication failed: " + response.status);
 }
 
 export async function createOAuthFixture(fixtureEnv: Env): Promise<OAuthFixture> {

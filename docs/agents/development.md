@@ -51,3 +51,7 @@ Auth 邮件使用专用 secret `AUTH_RESEND_API_KEY`，不回退到旧 `RESEND_A
 ```
 
 仅隔离环境设置此覆盖值，生产配置不增加该字段。`schedule-notifications` 队列固定使用 `CQU Schedule <noreply@schedule.cqu.moe>`，并使用独立 `SCHEDULE_RESEND_API_KEY`，不回退到 Auth key。cutover 期间旧生产 `RESEND_API_KEY` binding 保留给已部署旧版本使用；新版本发布确认后再移除。此变量不改变 [Auth 二次验证策略](../adr/0006-sensitive-operation-reauthentication.md)：中央账号邮件 2FA 路由禁用，继续使用 TOTP、恢复码或 Passkey。本配置不涉及学校 CQU 邮件验证码接收。
+
+### 账号安全模型切换
+
+发布本版 Worker 前，按序应用 D1 迁移至 0026。0025 在登录邮箱变更时撤销旧重置链接及浏览器授权，0026 记录旧恢复码迁移的重试顺序。0024 记录邮件重置密码成功时的账号版本，供 QuickLogin 撤销旧设备授权。0023 在同一个事务中清理旧中央会话和 OAuth 凭据，并禁止旧版 Worker 继续写入认证数据。即使环境已执行过 0019，两个版本交接期间签发的凭据也会在这次切换时撤销。切换到新版之前，旧实例上的登录和续期可能暂时失败。切换后如需回滚应用，应使用支持新写入协议的修复版本。重跑 0023 会保留新版签发的会话。

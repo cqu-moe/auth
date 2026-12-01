@@ -5,7 +5,8 @@ import { applyD1Migrations, createExecutionContext, env, SELF } from "cloudflare
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { createAuth } from "../../src/auth";
-import { authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
+import { cookieHeader, withFakeResend } from "./api-fixture";
+import { unlockDeviceSettings, authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
 
 beforeAll(async () => applyD1Migrations(env.DATABASE, env.TEST_MIGRATIONS));
 beforeEach(async () => {
@@ -21,6 +22,7 @@ describe("interactive device lifetime", () => {
     const live = await install.refresh();
     const userinfo = () => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/userinfo`, { headers: live.request().headers }));
     expect((await userinfo()).status).toBe(200);
+    await unlockDeviceSettings(fixture);
     const headers = new Headers(fixture.websiteSession.headers);
     headers.set("origin", env.BETTER_AUTH_URL);
     const response = await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/revoke-sessions`, { method: "POST", headers }));
@@ -43,6 +45,7 @@ describe("interactive device lifetime", () => {
     const otherUser = await ctx.adapter.create<{ id: string }>({ model: "user", data: { name: "Other", email: `${crypto.randomUUID()}@example.com`, emailVerified: true, createdAt: new Date(), updatedAt: new Date() } });
     const otherSession = await ctx.internalAdapter.createSession(otherUser.id);
     const otherHeaders = new Headers({ cookie: `${ctx.authCookies.sessionToken.name}=${otherSession!.token}.${await makeSignature(otherSession!.token, env.BETTER_AUTH_SECRET)}` });
+    await unlockDeviceSettings(fixture);
     const logoutHeaders = new Headers(fixture.websiteSession.headers);
     logoutHeaders.set("origin", env.BETTER_AUTH_URL);
     expect((await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/revoke-sessions`, { method: "POST", headers: logoutHeaders }))).status).toBe(200);
@@ -103,7 +106,7 @@ describe("interactive device lifetime", () => {
     expect(await introspect()).toEqual({ active: false });
   });
 
-  it.each([false, true])("changing a password preserves the verified current session and ends other sessions (revokeOtherSessions=%s)", async (revokeOtherSessions) => {
+  it.each([false, true])("changing a password issues a fresh session and revokes every previous session (revokeOtherSessions=%s)", async (revokeOtherSessions) => {
     const fixture = await createOAuthFixture(env);
     const currentClient = await authorizeWithOverrides(fixture, { websiteSession: fixture.websiteSession,
       clientId: OTHER_CLIENT_ID, redirectUri: OTHER_REDIRECT_URI, scopes: ["openid", "offline_access"] });
@@ -124,9 +127,10 @@ describe("interactive device lifetime", () => {
     }));
     expect(response.status, await response.clone().text()).toBe(200);
     const read = (headers: Headers) => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers })).then(r => r.json());
-    expect(await read(fixture.websiteSession.headers)).toMatchObject({ user: { id: userId } });
+    expect(await read(fixture.websiteSession.headers)).toBeNull();
+    expect(await read(new Headers({ cookie: cookieHeader(response.headers) }))).toMatchObject({ user: { id: userId } });
     expect(await read(otherHeaders)).toBeNull();
-    await expect(currentClient.refresh()).resolves.toBeDefined();
+    await expect(currentClient.refresh()).rejects.toMatchObject({ stage: "refresh" });
   });
 
   it("password recovery ends device credentials and trust, preserves MFA and private background RPC", async () => {
@@ -149,9 +153,9 @@ describe("interactive device lifetime", () => {
       method: "POST", headers: { origin: env.BETTER_AUTH_URL, "content-type": "application/json", cookie }, body: JSON.stringify(body),
     }));
     const user = await ctx.internalAdapter.findUserById(userId);
-    const trusted = await json("/sign-in/email", { email: user!.email, password: "old-test-password" }, `${cookieName}=${trustValue}.${await makeSignature(trustValue, env.BETTER_AUTH_SECRET)}`);
-    expect(await trusted.clone().json()).toMatchObject({ user: { id: userId } });
-    const rotatedTrust = (trusted.headers as Headers & { getSetCookie(): string[] }).getSetCookie().find(value => value.startsWith(`${cookieName}=`))!.split(";")[0];
+    const rememberedCookie = `${cookieName}=${trustValue}.${await makeSignature(trustValue, env.BETTER_AUTH_SECRET)}`;
+    const trusted = await json("/sign-in/email", { email: user!.email, password: "old-test-password" }, rememberedCookie);
+    expect(await trusted.clone().json()).toMatchObject({ twoFactorRedirect: true });
     const install = await authorizeWithOverrides(fixture, { websiteSession: fixture.websiteSession, clientId: OTHER_CLIENT_ID, redirectUri: OTHER_REDIRECT_URI, scopes: ["openid", "offline_access"] });
     await ctx.adapter.create({ model: "oauthClient", data: { clientId: "background-test", clientSecret: await hashOAuthClientSecret("background-secret"), disabled: false, redirectUris: [], metadata: { subsystem: "calendar", rpcMethods: ["getCaps"] } } });
     await env.DATABASE.prepare("INSERT INTO user_entitlement (user_id,subsystem,capability,value) VALUES (?, 'calendar','sync','1')").bind(userId).run();
@@ -159,10 +163,14 @@ describe("interactive device lifetime", () => {
     const args = { userId, clientId: "background-test", clientSecret: "background-secret" };
     expect(await rpc.getCaps(args)).toMatchObject({ calendar: { sync: true } });
     await ctx.internalAdapter.createVerificationValue({ identifier: "reset-password:recover-test", value: userId, expiresAt: new Date(Date.now() + 600000) });
-    expect((await json("/reset-password", { token: "recover-test", newPassword: "new-test-password" })).status).toBe(200);
+    const opener = await openPasswordReset(fixture.authHandler, "recover-test");
+    const reset = await withFakeResend(() => fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/reset-password`, {
+      method: "POST", headers: opener, body: JSON.stringify({ token: "recover-test", newPassword: "new-test-password" }),
+    })));
+    expect(reset.status, await reset.clone().text()).toBe(200);
     await expect(install.refresh()).rejects.toMatchObject({ status: 400 });
     expect(await rpc.getCaps(args)).toMatchObject({ calendar: { sync: true } });
-    const login = await json("/sign-in/email", { email: user!.email, password: "new-test-password" }, rotatedTrust);
+    const login = await json("/sign-in/email", { email: user!.email, password: "new-test-password" }, rememberedCookie);
     expect(await login.json()).toMatchObject({ twoFactorRedirect: true, twoFactorMethods: expect.arrayContaining(["totp"]) });
   });
 

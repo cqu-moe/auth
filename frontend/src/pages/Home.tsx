@@ -183,7 +183,7 @@ function Guide() {
         <details>
           <summary>忘记密码或校园连接失效怎么办？</summary>
           <p>
-            忘记 CQU Moe 密码时可使用<Link to="/reset-password">邮箱重置</Link>
+            忘记 CQU Moe 密码时可使用<Link to="/recover">邮箱重置</Link>
             。校园连接失效时，在账号设置中按提示重新绑定；不要通过重复注册解决连接问题。
           </p>
         </details>

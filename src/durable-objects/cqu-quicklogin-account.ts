@@ -34,6 +34,8 @@ import { QuickloginDeviceClient } from "../services/quicklogin/device-client";
 import { revokeProviderGrantFamily } from "../services/quicklogin/oauth-grants";
 
 const ACCOUNT_KEY = "account";
+const RESET_WATCH = "passwordResetWatchUntil";
+const APPLIED_RESET = "appliedPasswordResetRevision";
 const OWNER_KEY = "ownerUserId";
 const OUTBOX_KEY = "outbox";
 const PREVIEW_PREFIX = "quotaPreview:";
@@ -79,6 +81,12 @@ function readNow(value: unknown): number {
     throw new QuickloginAccountError("INVALID_REQUEST");
   }
   return value;
+}
+
+async function scheduleEarlier(tx: DurableObjectTransaction, deadline: number | null) {
+  if (deadline === null) return;
+  const scheduled = await tx.getAlarm();
+  if (scheduled === null || deadline < scheduled) await tx.setAlarm(deadline);
 }
 
 function sameDeviceSet(left: string[], right: string[]): boolean {
@@ -137,6 +145,7 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
       const operation = readString(body.operation);
       const ownerUserId = readString(body.ownerUserId);
       await this.ensureOwner(ownerUserId);
+      await this.syncPasswordReset(ownerUserId);
       const payload = body.payload;
       let result: unknown;
 
@@ -158,6 +167,12 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
           });
           break;
         }
+        case "watch_password_reset":
+          await this.watchPasswordReset(readNow(payload.expiresAt));
+          break;
+        case "sync_password_reset":
+          // The authority check above has applied any committed reset.
+          break;
         case "create_pending_grant":
           result = await this.mutate(
             {
@@ -293,7 +308,7 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
               const reduced = reduceAccount(state, { type: "notify_binding_changed" }, Date.now());
               const outbox = mergeOutboxEvents((await tx.get<OutboxEvent[]>(OUTBOX_KEY)) ?? [], reduced.events);
               await tx.put({ [ACCOUNT_KEY]: reduced.state, [OUTBOX_KEY]: outbox, bindingRevision: revision });
-              const next = nextOutboxAlarm(outbox); if (next !== null) await tx.setAlarm(next);
+              await scheduleEarlier(tx, nextOutboxAlarm(outbox));
             });
             break;
           }
@@ -358,7 +373,39 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
     }
   }
 
+  // Register a durable wake-up before the Worker is allowed to commit. During
+  // this window every account operation observes the authoritative D1 revision.
+  // A lost response on either side therefore cannot revive or spuriously revoke a grant.
+  private async watchPasswordReset(expiresAt: number): Promise<void> {
+    await this.ctx.storage.transaction(async tx => {
+      const until = Math.max(expiresAt, (await tx.get<number>(RESET_WATCH)) ?? 0);
+      await tx.put(RESET_WATCH, until);
+      await scheduleEarlier(tx, until + 1);
+    });
+  }
+
+  private async syncPasswordReset(userId: string): Promise<void> {
+    const until = await this.ctx.storage.get<number>(RESET_WATCH);
+    if (until === undefined) return;
+    // The reset write and the expiry decision both use the primary database clock.
+    const row = await this.env.DATABASE.prepare(
+      `SELECT (SELECT quickloginPasswordResetRevision FROM user WHERE id=?) AS revision,
+              unixepoch('subsec')*1000 AS checkedAt`
+    ).bind(userId).first<{ revision: number | null; checkedAt: number }>();
+    if (!row) throw new Error("Missing password reset status");
+    if (row.revision && row.revision > ((await this.ctx.storage.get<number>(APPLIED_RESET)) ?? 0)) {
+      await this.mutate({ type: "revoke_all_grants" }, row.checkedAt, row.revision);
+    }
+    if (row.checkedAt >= until) {
+      await this.ctx.storage.transaction(async tx => {
+        const latest = await tx.get<number>(RESET_WATCH);
+        if (latest !== undefined && latest <= row.checkedAt) await tx.delete(RESET_WATCH);
+      });
+    }
+  }
+
   async alarm(): Promise<void> {
+    if (this.ownerUserId) await this.syncPasswordReset(this.ownerUserId);
     const now = Date.now();
     const snapshot =
       (await this.ctx.storage.get<OutboxEvent[]>(OUTBOX_KEY)) ?? [];
@@ -384,7 +431,9 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
         return [event];
       }));
       await tx.put(OUTBOX_KEY, next);
-      const alarm = nextOutboxAlarm(next);
+      const watch = await tx.get<number>(RESET_WATCH);
+      const outboxAlarm = nextOutboxAlarm(next);
+      const alarm = watch === undefined ? outboxAlarm : Math.min(watch + 1, outboxAlarm ?? Infinity);
       if (alarm === null) await tx.deleteAlarm();
       else await tx.setAlarm(alarm);
     });
@@ -503,7 +552,7 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
       const device = state.devices[state.grants[grantId]!.deviceId!];
       if (!device) throw new QuickloginAccountError("FORBIDDEN");
       await tx.put({ [ACCOUNT_KEY]: state, [OUTBOX_KEY]: outbox, [key]: { deviceId: device.deviceId, fingerprint }, [`v3:client:${device.deviceId}`]: input.client });
-      const next = nextOutboxAlarm(outbox); if (next !== null) await tx.setAlarm(next);
+      await scheduleEarlier(tx, nextOutboxAlarm(outbox));
       result = device;
     });
     return result;
@@ -544,14 +593,17 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
         [OUTBOX_KEY]: nextOutbox,
         [MIGRATION_KEY]: input,
       });
-      const alarm = nextOutboxAlarm(nextOutbox);
-      if (alarm !== null) await tx.setAlarm(alarm);
+      await scheduleEarlier(tx, nextOutboxAlarm(nextOutbox));
     });
   }
 
-  private async mutate(command: AccountCommand, now: number): Promise<unknown> {
+  private async mutate(command: AccountCommand, now: number, resetRevision?: number): Promise<unknown> {
     let result: unknown;
     await this.ctx.storage.transaction(async (tx) => {
+      if (resetRevision !== undefined) {
+        if (((await tx.get<number>(APPLIED_RESET)) ?? 0) >= resetRevision) return;
+        await tx.put(APPLIED_RESET, resetRevision);
+      }
       const state =
         (await tx.get<AccountState>(ACCOUNT_KEY)) ?? emptyAccountState();
       const outbox = (await tx.get<OutboxEvent[]>(OUTBOX_KEY)) ?? [];
@@ -562,11 +614,7 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
         [ACCOUNT_KEY]: reduction.state,
         [OUTBOX_KEY]: nextOutbox,
       });
-      const alarm = nextOutboxAlarm(nextOutbox);
-      const currentAlarm = await tx.getAlarm();
-      if (alarm !== null && (currentAlarm === null || alarm < currentAlarm)) {
-        await tx.setAlarm(alarm);
-      }
+      await scheduleEarlier(tx, nextOutboxAlarm(nextOutbox));
     });
     return result;
   }
@@ -658,11 +706,7 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
         } satisfies StoredQuotaResult,
       });
       await tx.delete(`${PREVIEW_PREFIX}${input.token}`);
-      const alarm = nextOutboxAlarm(nextOutbox);
-      const currentAlarm = await tx.getAlarm();
-      if (alarm !== null && (currentAlarm === null || alarm < currentAlarm)) {
-        await tx.setAlarm(alarm);
-      }
+      await scheduleEarlier(tx, nextOutboxAlarm(nextOutbox));
     });
 
     if (changedPreview) throw new PreviewChangedError(changedPreview);

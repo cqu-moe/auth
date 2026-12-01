@@ -122,6 +122,7 @@ export function UsersSection() {
   const [error, setError] = useState("");
   const [recoveryUser, setRecoveryUser] = useState<User | null>(null);
   const [entitlementUser, setEntitlementUser] = useState<User | null>(null);
+  const [roleChange, setRoleChange] = useState<{ user: User; role: string } | null>(null);
 
   const fetchUsers = useCallback(async (page = 1) => {
     setRefreshing(true);
@@ -158,6 +159,8 @@ export function UsersSection() {
       });
       if (res.ok) {
         await fetchUsers(pagination.page);
+      } else if (res.status === 409) {
+        setError(await readErrorMessage(res, "操作失败，请稍后重试"));
       } else {
         setError("操作失败，请稍后重试");
       }
@@ -195,6 +198,17 @@ export function UsersSection() {
     );
   }
 
+  const requestRoleChange = (user: User, role: string) => {
+    if (role !== user.role) setRoleChange({ user, role });
+  };
+
+  const confirmRoleChange = async () => {
+    if (!roleChange) return;
+    const { user, role } = roleChange;
+    setRoleChange(null);
+    await updateUser(user.id, { role });
+  };
+
   return (
     <div aria-busy={refreshing}>
       {error && (
@@ -221,7 +235,7 @@ export function UsersSection() {
               <RoleSelect
                 value={user.role}
                 disabled={actionLoading === user.id || refreshing}
-                onChange={(role) => updateUser(user.id, { role })}
+                onChange={(role) => requestRoleChange(user, role)}
                 ariaLabel={`${user.name} 的角色`}
               />
               <span className="shrink-0 text-xs text-muted-foreground">
@@ -286,7 +300,7 @@ export function UsersSection() {
                   <RoleSelect
                     value={user.role}
                     disabled={actionLoading === user.id || refreshing}
-                    onChange={(role) => updateUser(user.id, { role })}
+                    onChange={(role) => requestRoleChange(user, role)}
                     ariaLabel={`${user.name} 的角色`}
                   />
                 </TableCell>
@@ -375,6 +389,34 @@ export function UsersSection() {
       )}
 
       {recoveryUser && <AccountRecovery user={recoveryUser} onClose={() => setRecoveryUser(null)} />}
+      {roleChange && (
+        <Modal
+          onClose={() => setRoleChange(null)}
+          title="变更管理角色"
+          description={`${roleChange.user.name} · ${roleChange.user.email}`}
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setRoleChange(null)}>取消</Button>
+              <Button onClick={() => { void confirmRoleChange(); }}>确认变更</Button>
+            </>
+          }
+        >
+          <div className="space-y-3 text-sm">
+            <p>
+              角色将变更为
+              <strong className="ml-1 text-foreground">
+                {USER_ROLE_OPTIONS.find((option) => option.value === roleChange.role)?.label ?? roleChange.role}
+              </strong>
+              。
+            </p>
+            <Alert>
+              <AlertDescription>
+                变更生效后，该账号的所有设备都会退出登录，需要重新登录后才能继续使用。
+              </AlertDescription>
+            </Alert>
+          </div>
+        </Modal>
+      )}
       {entitlementUser && (
         <EntitlementPanel
           user={entitlementUser}

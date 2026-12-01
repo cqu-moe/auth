@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -17,8 +17,10 @@ for (const explicit of [false, true]) test(explicit
     const email = 'artifact-mail@example.test';
     await prepareAccount(runtime, { email, password: 'Synthetic-only-123!' });
     const response = await fetch(`${runtime.controlOrigin}/mail?email=${email}`);
-    const { otp } = await response.json();
-    assert.match(otp, /^\d{6}$/);
+    const { otp: registrationCode } = await response.json();
+    assert.match(registrationCode, /^[A-Z0-9]{8}$/);
+    // Short numeric strings can coincide with UUID, duration, or commit metadata.
+    const otp = String(randomInt(100000, 1000000));
     if (explicit) {
       const registered = await fetch(`${runtime.controlOrigin}/artifact-secret`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ values: [otp] }),
