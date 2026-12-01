@@ -1,5 +1,5 @@
 import { V3Error, type DeviceV3Read } from "./device-v3-store";
-import type { Operation, OperationRequest, ReconcileRequest, ReceiptRequest, VersionTuple, ExportEnvelope, ReceiptAck } from "./protocol-v3";
+import type { Operation, OperationRequest, ReconcileRequest, ReceiptRequest, VersionTuple, ExportEnvelope, ReceiptAck } from "../../../shared/quicklogin-protocol-v3";
 import type { Env } from "../../types";
 import type { CookieEnvelope, DeviceAuthority, ErrorCode, StoredDeviceSession } from "./contracts";
 
@@ -30,7 +30,7 @@ export class QuickloginDeviceClient {
     );
     const body = await response.json<{ result?: T; error?: { code: ErrorCode; retryAt?: number | null } }>();
     if (!response.ok || body.error) {
-      if (operation.startsWith("v3_")) throw new V3Error((body.error?.code ?? "INTERNAL_STATE_UNAVAILABLE") as import("./protocol-v3").ReasonCode, body.error?.retryAt ?? null);
+      if (operation.startsWith("v3_")) throw new V3Error((body.error?.code ?? "INTERNAL_STATE_UNAVAILABLE") as import("../../../shared/quicklogin-protocol-v3").ReasonCode, body.error?.retryAt ?? null);
       throw new QuickloginDeviceError(body.error?.code ?? "TEMPORARY_UNAVAILABLE");
     }
     return body.result as T;

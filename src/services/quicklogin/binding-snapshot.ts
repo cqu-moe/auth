@@ -1,4 +1,4 @@
-import type { BindingFacts } from './protocol-v3';
+import type { BindingFacts } from '../../../shared/quicklogin-protocol-v3';
 export interface BindingSnapshot extends BindingFacts {
   bindingEpoch: number;
   credentialRevision: number;

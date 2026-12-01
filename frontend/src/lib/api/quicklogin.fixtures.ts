@@ -1,4 +1,4 @@
-import type { DeviceSnapshot, Overview } from "./quicklogin-protocol.generated";
+import type { DeviceSnapshot, Overview } from "../../../../shared/quicklogin-protocol-v3";
 export function deviceSnapshot(now = Date.now()): DeviceSnapshot {
   return {
     snapshotId: "snapshot-a", serverTime: now, observedAt: now, freshUntil: now + 60_000,

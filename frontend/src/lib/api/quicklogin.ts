@@ -1,7 +1,7 @@
 import type { ApiSuccess } from "../../../../shared/api-response";
 import type { components } from "../../../../shared/api-types.generated";
 import { ApiError, apiRequest } from "./http";
-import { ContractError, parseApiResponse, parseOverview, type Overview } from "./quicklogin-protocol.generated";
+import { ContractError, parseApiResponse, parseOverview, type Overview } from "../../../../shared/quicklogin-protocol-v3";
 
 export async function getQuickloginOverview(signal?: AbortSignal): Promise<Overview> {
   return parseApiResponse(await apiRequest<unknown>("/cqu/quicklogin/overview", { signal }), parseOverview).data;

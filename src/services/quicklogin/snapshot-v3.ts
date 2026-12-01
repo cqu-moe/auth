@@ -3,7 +3,7 @@ import { QuickloginAccountClient } from './account-client';
 import { QuickloginDeviceClient } from './device-client';
 import { QuickloginLoginBrokerClient } from './login-broker-client';
 import type { BindingSnapshot } from './binding-snapshot';
-import { derivePresentation, type DeviceSnapshot, type BindingFacts, type ReasonCode } from './protocol-v3';
+import { derivePresentation, type DeviceSnapshot, type BindingFacts, type ReasonCode } from '../../../shared/quicklogin-protocol-v3';
 import { quickloginDeviceModeEnabled } from './mode';
 import { quickloginSessionUsableUntil } from './maintenance';
 export const unknownBinding: BindingFacts = { state: 'unknown', credentialsState: 'unknown', evidenceAt: null, evidenceKind: 'none', evidenceCredentialRevision: null, bindingTransitionId: null };

@@ -8,7 +8,7 @@ import {
   settleUi,
 } from "../../lib/api/quicklogin.testbots";
 import { deviceSnapshot, overview } from "../../lib/api/quicklogin.fixtures";
-import type { Overview } from "../../lib/api/quicklogin-protocol.generated";
+import type { Overview } from "../../../../shared/quicklogin-protocol-v3";
 import QuickloginSettings from "./QuickloginSettings";
 import DeviceList from "./DeviceList";
 import { QUICKLOGIN_REVOKE_WARNING } from "./device-list";

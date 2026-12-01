@@ -355,7 +355,7 @@ describe("quicklogin device HTTP", () => {
 
 describe('QuickLogin v3 HTTP contracts', () => {
  it.each([env.QUICKLOGIN_EXTENSION_ORIGIN, 'chrome-extension://ainapeknaclcpoioimonkodmoakhacjd'])('serves capabilities and registers the existing bearer device with a parsed v3 snapshot for %s', async origin => {
-  const { parseApiResponse, parseCapabilities, parseRegistrationResponse, parseReconcileResponse } = await import('../../src/services/quicklogin/protocol-v3');
+  const { parseApiResponse, parseCapabilities, parseRegistrationResponse, parseReconcileResponse } = await import('../../shared/quicklogin-protocol-v3');
   const capabilities = await SELF.fetch('http://localhost:8787/api/v1/cqu/quicklogin/capabilities', { headers: { Origin: origin } });
   expect(capabilities.status).toBe(200);
   expect(parseApiResponse(await capabilities.json(), parseCapabilities).data.supportedProtocolVersions).toEqual([2,3]);

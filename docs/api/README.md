@@ -54,6 +54,13 @@ projection also drops `pattern` constraints; the application still enforces them
 
 ## QuickLogin contract boundaries
 
+The Worker and SPA import the v3 wire contract directly from
+`shared/quicklogin-protocol-v3.ts`. The API generation and check commands derive
+the local OpenAPI schemas from this file. For a separately checked out extension,
+`node scripts/generate-quicklogin-protocol.mjs --extension-root <checkout> --check`
+compares its standalone contract and digest byte for byte. Omit `--check` to
+regenerate the extension copy.
+
 - `GET` device list and device `DELETE` use the Auth website Cookie and require the
   configured website origin at runtime where applicable.
 - Register, device `PUT`, status, refresh, and export use Bearer authentication and

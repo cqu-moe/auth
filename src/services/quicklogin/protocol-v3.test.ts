@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { derivePresentation, parseApiProblem, parseApiResponse, parseBindingFacts, parseCapabilities, parseDeviceSnapshot, parseExportEnvelope, parseOperation, parseOperationRequest, parseReceipt, parseReceiptAck, parseReconcileRequest, type DeviceSnapshot, type LocalPresentation, type Receipt, type StatusCode } from './protocol-v3';
+import { derivePresentation, parseApiProblem, parseApiResponse, parseBindingFacts, parseCapabilities, parseDeviceSnapshot, parseExportEnvelope, parseOperation, parseOperationRequest, parseReceipt, parseReceiptAck, parseReconcileRequest, type DeviceSnapshot, type LocalPresentation, type Receipt, type StatusCode } from '../../../shared/quicklogin-protocol-v3';
 const now = 1_800_000_000_000;
 const tuple = { deviceId: 'device-test', generation: 2, bindingEpoch: 3, credentialRevision: 4, sessionVersion: 5 };
 const client = { extensionVersion: '0.2.0', buildId: 'build-test', browserVersion: '152.0.0.0', installationId: 'installation-test' };

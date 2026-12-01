@@ -7,7 +7,7 @@ import { QuickloginDeviceClient } from '../../src/services/quicklogin/device-cli
 import { QuickloginLoginBrokerClient } from '../../src/services/quicklogin/login-broker-client';
 import { readStorage, seedSession, seedCredentials, validStorageState, spyBrowserFetch } from './helpers';
 import { snapshotV3 } from '../../src/services/quicklogin/snapshot-v3';
-import { tupleForSnapshot } from '../../src/services/quicklogin/protocol-v3';
+import { tupleForSnapshot } from '../../shared/quicklogin-protocol-v3';
 beforeEach(() => { vi.spyOn(CquQuickloginDeviceDO.prototype, "alarm").mockResolvedValue(); vi.spyOn(CquSessionDO.prototype, "alarm").mockResolvedValue(); });
 afterEach(() => vi.restoreAllMocks());
 async function setup() {
@@ -239,7 +239,7 @@ it('commits the operation result at the same point as its new session version',a
 });
 
 it('starts a fresh maintenance operation after the prior successful operation deadline', async () => {
- const { parseOperation } = await import('../../src/services/quicklogin/protocol-v3');
+ const { parseOperation } = await import('../../shared/quicklogin-protocol-v3');
  const { DeviceV3Store } = await import('../../src/services/quicklogin/device-v3-store');
  const t = await setup();
  let now = Date.now(); vi.spyOn(Date, 'now').mockImplementation(() => now);

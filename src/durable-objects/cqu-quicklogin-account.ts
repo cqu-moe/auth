@@ -1,4 +1,4 @@
-import { parseRegistrationRequest, type ClientMetadata } from "../services/quicklogin/protocol-v3";
+import { parseRegistrationRequest, type ClientMetadata } from "../../shared/quicklogin-protocol-v3";
 import { V3Error } from "../services/quicklogin/device-v3-store";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
@@ -95,7 +95,7 @@ function sameDeviceSet(left: string[], right: string[]): boolean {
   return right.every((deviceId) => expected.has(deviceId));
 }
 
-function errorStatus(code: ErrorCode | import("../services/quicklogin/protocol-v3").ReasonCode): number {
+function errorStatus(code: ErrorCode | import("../../shared/quicklogin-protocol-v3").ReasonCode): number {
   switch (code) {
     case "FORBIDDEN":
     case "DEVICE_REVOKED":
@@ -439,7 +439,7 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
     });
   }
 
-  private errorResponse(code: ErrorCode | import("../services/quicklogin/protocol-v3").ReasonCode, status: number): Response {
+  private errorResponse(code: ErrorCode | import("../../shared/quicklogin-protocol-v3").ReasonCode, status: number): Response {
     return Response.json(
       { error: { code, message: code } },
       { status, headers: { "cache-control": "no-store" } }

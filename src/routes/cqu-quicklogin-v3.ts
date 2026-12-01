@@ -11,7 +11,7 @@ import { acceptedQuickloginOrigin } from '../services/quicklogin/extension-origi
 import { quickloginDeviceModeEnabled } from '../services/quicklogin/mode';
 import { snapshotV3, unknownBinding } from '../services/quicklogin/snapshot-v3';
 import { V3Error } from '../services/quicklogin/device-v3-store';
-import { parseRegistrationRequest, parseReconcileRequest, parseOperationRequest, parseExportRequest, parseReceiptRequest, sameTuple, tupleForSnapshot, derivePresentation, type ReceiptAck, type DeviceSnapshot, type ReasonCode, type ActionCode } from '../services/quicklogin/protocol-v3';
+import { parseRegistrationRequest, parseReconcileRequest, parseOperationRequest, parseExportRequest, parseReceiptRequest, sameTuple, tupleForSnapshot, derivePresentation, type ReceiptAck, type DeviceSnapshot, type ReasonCode, type ActionCode } from '../../shared/quicklogin-protocol-v3';
 const router = new Hono<HonoEnv>();
 const BUILD = 'development';
 const paths = ['/capabilities', '/registrations', '/overview', '/devices/:id/reconcile', '/devices/:id/operations', '/devices/:id/operations/:operationId', '/devices/:id/exports', '/devices/:id/receipts', '/devices/:id/resume-ticket'];

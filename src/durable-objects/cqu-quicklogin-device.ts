@@ -1,5 +1,5 @@
 import { DeviceV3Store, V3Error, settleV3Operation, sessionTuple } from "../services/quicklogin/device-v3-store";
-import { sameTuple, type VersionTuple, type ReasonCode } from "../services/quicklogin/protocol-v3";
+import { sameTuple, type VersionTuple, type ReasonCode } from "../../shared/quicklogin-protocol-v3";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
 import {
