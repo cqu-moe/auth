@@ -6,7 +6,10 @@ import { UsersSection } from "./UsersSection";
 
 const mocks = vi.hoisted(() => ({ adminFetch: vi.fn(), useSession: vi.fn() }));
 
-vi.mock("../../lib/api/admin", () => ({ adminFetch: mocks.adminFetch }));
+vi.mock("../../lib/api/admin", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../lib/api/admin")>()),
+  adminFetch: mocks.adminFetch,
+}));
 vi.mock("../../lib/auth-client", () => ({
   authClient: { useSession: mocks.useSession },
 }));
@@ -97,4 +100,26 @@ it("cancels without sending the role change", async () => {
 
   expect(mocks.adminFetch.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it("bans and unbans with the v1 banned body instead of a legacy action", async () => {
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/admin/users?")) return Response.json({ data: [member], pagination: { page: 1, limit: 20, total: 1, totalPages: 1 } });
+    if (path === `/admin/users/${member.id}` && init?.method === "PATCH") {
+      return Response.json({ data: { id: member.id, banned: JSON.parse(String(init.body)).banned } });
+    }
+    throw new Error(`unexpected admin path: ${path}`);
+  });
+  await renderUi(createElement(UsersSection));
+  await settleUi();
+
+  const banButton = [...document.querySelectorAll("button")].find((node) => node.textContent?.includes("封禁"));
+  if (!banButton) throw new Error("missing ban button");
+  await click(banButton);
+
+  const patches = mocks.adminFetch.mock.calls.filter(([, init]) => init?.method === "PATCH");
+  expect(patches).toHaveLength(1);
+  expect(patches[0]?.[0]).toBe(`/admin/users/${member.id}`);
+  expect(JSON.parse(String(patches[0]?.[1]?.body))).toEqual({ banned: true });
+  expect(JSON.stringify(patches[0]?.[1]?.body)).not.toContain("action");
 });

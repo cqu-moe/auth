@@ -11,35 +11,11 @@ import {
   PageState,
   Textarea,
 } from "@cqu-moe/ui";
-import { adminFetch } from "../../lib/api/admin";
+import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
+import type { OAuthClientView } from "../../lib/api/types";
 import MenuSelect from "../../components/MenuSelect";
 import { OAuthClientEditorSkeleton, OAuthClientsSkeleton } from "./AdminSkeletons";
 import { CopyButton, FieldLabel, Modal, StringListInput, Toggle } from "./ui";
-
-interface ClientConfig {
-  id: string;
-  client_id: string;
-  client_name: string | null;
-  client_uri: string | null;
-  logo_uri: string | null;
-  tos_uri: string | null;
-  policy_uri: string | null;
-  contacts: string[];
-  redirect_uris: string[];
-  post_logout_redirect_uris: string[];
-  token_endpoint_auth_method: string | null;
-  grant_types: string[];
-  response_types: string[];
-  scope: string;
-  type: string | null;
-  require_pkce: boolean;
-  skip_consent: boolean;
-  enable_end_session: boolean;
-  subject_type: string | null;
-  disabled: boolean;
-  metadata: unknown;
-  // Legacy compat fields (may also be present): clientId, name
-}
 
 // Body sent to POST/PATCH /admin/oauth-clients (snake_case, flat).
 // Optional fields are omitted entirely when empty rather than sent as null/[]:
@@ -91,19 +67,6 @@ const AUTH_METHOD_OPTIONS = [
   { value: "client_secret_basic", label: "Basic (client_secret_basic)" },
   { value: "client_secret_post", label: "Post (client_secret_post)" },
 ];
-
-// Read the message from a non-2xx response. The backend's errorResponse shape is
-// { detail: { error: { code, message } } }, so read that path (not body.error).
-async function readErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as {
-      detail?: { error?: { message?: string } };
-    };
-    return body?.detail?.error?.message ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
 
 function CredentialModal({
   title,
@@ -250,29 +213,29 @@ function emptyEditorState(): EditorState {
   };
 }
 
-function stateFromClient(client: ClientConfig, cquScopes: string[]): EditorState {
+function stateFromClient(client: OAuthClientView, cquScopes: string[]): EditorState {
   return {
     client_name: client.client_name ?? "",
-    redirect_uris: client.redirect_uris.length ? client.redirect_uris : [""],
+    redirect_uris: client.redirect_uris?.length ? client.redirect_uris : [""],
     // CQU scopes live in their own checkbox section; keep them out of the text
     // field so the two don't duplicate (buildPayload re-merges them on save).
     scope: (client.scope ?? "")
       .split(" ")
       .filter((s) => s && !CQU_SCOPE_KEYS.has(s))
       .join(" "),
-    grant_types: client.grant_types.length ? client.grant_types : ["authorization_code"],
+    grant_types: client.grant_types?.length ? client.grant_types : ["authorization_code"],
     type: client.type ?? "web",
-    skip_consent: client.skip_consent,
+    skip_consent: client.skip_consent ?? false,
     client_uri: client.client_uri ?? "",
     logo_uri: client.logo_uri ?? "",
     tos_uri: client.tos_uri ?? "",
     policy_uri: client.policy_uri ?? "",
-    contacts: client.contacts,
-    post_logout_redirect_uris: client.post_logout_redirect_uris,
-    require_pkce: client.require_pkce,
+    contacts: client.contacts ?? [],
+    post_logout_redirect_uris: client.post_logout_redirect_uris ?? [],
+    require_pkce: client.require_pkce ?? false,
     token_endpoint_auth_method: client.token_endpoint_auth_method ?? "client_secret_basic",
-    response_types: client.response_types.length ? client.response_types : ["code"],
-    enable_end_session: client.enable_end_session,
+    response_types: client.response_types?.length ? client.response_types : ["code"],
+    enable_end_session: client.enable_end_session ?? false,
     metadata:
       client.metadata == null
         ? ""
@@ -295,7 +258,7 @@ function OAuthClientEditor({
   onSaved,
   onCreated,
 }: {
-  client: ClientConfig | null; // null = create mode
+  client: OAuthClientView | null; // null = create mode
   onClose: () => void;
   onSaved: () => void;
   // Called in create mode with the one-time secret so the parent can display it.
@@ -323,10 +286,10 @@ function OAuthClientEditor({
       setInitLoading(true);
       setInitError(false);
       try {
-        const res = await adminFetch(`/admin/oauth-clients/${client.id}/scopes`);
+        const res = await adminFetch(`/admin/oauth-clients/${client.client_id}/scopes`);
         if (!res.ok) throw new Error("无法读取客户端权限");
-        const data = (await res.json()) as { scopes: string[] };
-        if (!cancelled) setState(stateFromClient(client, data.scopes ?? []));
+        const data = (await res.json()) as { data: { scopes: string[] } };
+        if (!cancelled) setState(stateFromClient(client, data.data?.scopes ?? []));
       } catch {
         if (!cancelled) setInitError(true);
       } finally {
@@ -443,7 +406,7 @@ function OAuthClientEditor({
         body: JSON.stringify({ scopes: state.cqu_scopes }),
       });
       if (!res.ok) {
-        setError(await readErrorMessage(res, "保存 CQU 服务权限失败"));
+        setError(await adminErrorMessage(res, "保存 CQU 服务权限失败"));
         return false;
       }
       return true;
@@ -462,7 +425,7 @@ function OAuthClientEditor({
     try {
       // Target an existing client, or one we already created in this session
       // (after a create that failed only at the CQU-scope step).
-      const targetId = client?.id ?? createdId;
+      const targetId = client?.client_id ?? createdId;
       if (targetId) {
         const res = await adminFetch(`/admin/oauth-clients/${targetId}`, {
           method: "PATCH",
@@ -470,7 +433,7 @@ function OAuthClientEditor({
           body: JSON.stringify(payload),
         });
         if (!res.ok) {
-          setError(await readErrorMessage(res, "保存失败，请稍后重试"));
+          setError(await adminErrorMessage(res, "保存失败，请稍后重试"));
           return;
         }
         // Switching a public client to confidential mints a new secret, returned
@@ -491,7 +454,7 @@ function OAuthClientEditor({
           body: JSON.stringify(payload),
         });
         if (!res.ok) {
-          setError(await readErrorMessage(res, "创建失败，请稍后重试"));
+          setError(await adminErrorMessage(res, "创建失败，请稍后重试"));
           return;
         }
         const data = (await res.json()) as {
@@ -528,11 +491,11 @@ function OAuthClientEditor({
     setError("");
     setRotating(true);
     try {
-      const res = await adminFetch(`/admin/oauth-clients/${client.id}/rotate-secret`, {
+      const res = await adminFetch(`/admin/oauth-clients/${client.client_id}/secrets`, {
         method: "POST",
       });
       if (!res.ok) {
-        setError(await readErrorMessage(res, "重新生成密钥失败"));
+        setError(await adminErrorMessage(res, "重新生成密钥失败"));
         return;
       }
       const data = (await res.json()) as {
@@ -814,15 +777,15 @@ function OAuthClientEditor({
 
 // --- OAuth Clients Section ---
 export function OAuthClientsSection() {
-  const [clients, setClients] = useState<ClientConfig[]>([]);
+  const [clients, setClients] = useState<OAuthClientView[]>([]);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
-  // editor: undefined = closed, null = create, ClientConfig = edit
-  const [editor, setEditor] = useState<ClientConfig | null | undefined>(undefined);
-  const [deleteTarget, setDeleteTarget] = useState<ClientConfig | null>(null);
+  // editor: undefined = closed, null = create, OAuthClientView = edit
+  const [editor, setEditor] = useState<OAuthClientView | null | undefined>(undefined);
+  const [deleteTarget, setDeleteTarget] = useState<OAuthClientView | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [createdSecret, setCreatedSecret] = useState<{ clientId: string; clientSecret: string } | null>(null);
 
@@ -832,11 +795,11 @@ export function OAuthClientsSection() {
     try {
       const res = await adminFetch("/admin/oauth-clients");
       if (res.ok) {
-        const data = (await res.json()) as { data: ClientConfig[] };
+        const data = (await res.json()) as { data: OAuthClientView[] };
         setClients(data.data ?? []);
         setHasLoaded(true);
       } else {
-        setError(await readErrorMessage(res, "加载 OAuth 客户端失败"));
+        setError(await adminErrorMessage(res, "加载 OAuth 客户端失败"));
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -859,14 +822,14 @@ export function OAuthClientsSection() {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const res = await adminFetch(`/admin/oauth-clients/${deleteTarget.id}`, {
+      const res = await adminFetch(`/admin/oauth-clients/${deleteTarget.client_id}`, {
         method: "DELETE",
       });
       if (res.ok) {
         setDeleteTarget(null);
         await fetchClients();
       } else {
-        setError(await readErrorMessage(res, "删除失败，请稍后重试"));
+        setError(await adminErrorMessage(res, "删除失败，请稍后重试"));
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -923,7 +886,7 @@ export function OAuthClientsSection() {
       )}
 
       {clients.map((client) => (
-        <div key={client.id} className="flex flex-col gap-4 border-b border-border py-5 first:pt-0 last:border-b-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
+        <div key={client.client_id} className="flex flex-col gap-4 border-b border-border py-5 first:pt-0 last:border-b-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <h4 className="truncate text-sm font-semibold text-foreground">

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildOpenApiDocument } from "../../src/api/openapi/document";
 import { createApiFixture } from "./api-fixture";
 
 describe("admin OAuth API v1", () => {
@@ -61,6 +62,10 @@ describe("admin OAuth API v1", () => {
         headers,
         body: JSON.stringify({
           client_name: "Local client",
+          tos_uri: "https://client.example/terms",
+          policy_uri: "https://client.example/privacy",
+          contacts: ["admin@client.example"],
+          metadata: { team: "example" },
           redirect_uris: ["https://client.example/callback"],
           token_endpoint_auth_method: "client_secret_basic",
           grant_types: ["authorization_code", "refresh_token"],
@@ -90,7 +95,13 @@ describe("admin OAuth API v1", () => {
       expect(item).not.toHaveProperty("name");
       expect(item).not.toHaveProperty("client_secret");
       expect(item).not.toHaveProperty("clientSecret");
-      expect(item.scope).toBe("openid cqu:ticket:friends");
+      expect(item).toMatchObject({
+        scope: "openid cqu:ticket:friends", tos_uri: "https://client.example/terms",
+        policy_uri: "https://client.example/privacy", contacts: ["admin@client.example"],
+        type: "web", dpop_bound_access_tokens: false, metadata: { team: "example" },
+      });
+      const view = buildOpenApiDocument([]).components.schemas.OAuthClientView;
+      expect(Object.keys(item).sort()).toEqual(Object.keys(view.properties).sort());
 
       const scopePath = `/api/v1/admin/oauth-clients/${client.data.client_id}/scopes`;
       for (const scopes of [["cqu:ticket:friends"], [], ["cqu:ticket:jwxt", "cqu:ticket:any"]]) {

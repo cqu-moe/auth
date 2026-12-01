@@ -3236,6 +3236,13 @@ export interface components {
             skip_consent?: boolean;
             enable_end_session?: boolean;
             disabled?: boolean;
+            tos_uri?: string | null;
+            policy_uri?: string | null;
+            contacts?: string[];
+            type?: string;
+            dpop_bound_access_tokens?: boolean;
+            subject_type?: string | null;
+            metadata?: unknown;
         };
         QuickloginV3Capabilities: {
             /** @constant */

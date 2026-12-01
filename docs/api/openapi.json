@@ -34575,7 +34575,38 @@
           },
           "disabled": {
             "type": "boolean"
-          }
+          },
+          "tos_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "policy_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "type": {
+            "type": "string"
+          },
+          "dpop_bound_access_tokens": {
+            "type": "boolean"
+          },
+          "subject_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadata": {}
         }
       },
       "QuickloginV3Capabilities": {
