@@ -612,8 +612,8 @@ test('recovery codes are delivered once, then only the remaining count is readab
   expect(JSON.stringify(overview)).not.toContain(firstGroup);
 
   const securityNav = screen.getByRole('navigation', '账号安全', { exact: true });
-  await expect(securityNav.getByRole('link', '恢复码')).toHaveCount(0);
-  await securityNav.getByRole('link', '二次验证').click();
+  await expect(securityNav.getByRole('link')).toHaveCount(5);
+  await securityNav.getByRole('link', '二次验证 TOTP 已启用', { exact: true }).click();
   await hideRevealedCodes();
   await expect(screen.getByRole('heading', '恢复码', { exact: true })).toBeVisible();
   await expect(screen.getByText('剩余 10 枚恢复码', { exact: true })).toBeVisible();
