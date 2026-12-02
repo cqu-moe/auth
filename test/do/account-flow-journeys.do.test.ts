@@ -168,9 +168,12 @@ it("email and one code grant only registration of a replacement key on the reque
   owner.headers.set("x-auth-return-to", encodeURIComponent("/settings/cqu"));
   const requested = await owner.call("passkey-recovery/requests", { email: user.email });
   expect(requested.status).toBe(200);
-  const {
-    data: { flowId },
-  } = await requested.json<{ data: { flowId: string } }>();
+  const { data: { flowId, emailSent } } = await requested.json<{ data: { flowId: string; emailSent: boolean } }>();
+  expect(emailSent).toBe(true);
+  const repeat = await owner.call("passkey-recovery/requests", { email: user.email });
+  const { data: second } = await repeat.json<{ data: { flowId: string; emailSent: boolean } }>();
+  expect(second.emailSent).toBe(false);
+  expect(await (await owner.call("flows/" + second.flowId)).json()).toMatchObject({ data: { emailSent: false } });
   const confirmation = await phone.call("email-proofs/confirm", { token: emailToken(user.email) });
   expect(confirmation.status).toBe(200);
   expect(await confirmation.json()).toEqual({ data: { stage: "email_verified", continueAt: "original_browser" } });

@@ -51,7 +51,7 @@ export async function ownedFlow(env: Env, ctx: GenericEndpointContext, id: strin
   return flow;
 }
 
-type MailStatus = { resendAt: number | null; emailSent?: boolean };
+type MailStatus = { resendAt: number | null; emailSent: boolean };
 
 export function flowState(flow: AccountFlow, mail?: MailStatus) {
   return {
@@ -62,8 +62,7 @@ export function flowState(flow: AccountFlow, mail?: MailStatus) {
     ...(flow.purpose === "registration" ? { email: flow.email } : {}),
     ...(flow.purpose === "change_email" ? { targetEmail: flow.targetEmail } : {}),
     ...(mail?.resendAt ? { resendAt: new Date(mail.resendAt).toISOString() } : {}),
-    ...(mail?.emailSent !== undefined && (flow.purpose === "registration" || flow.purpose === "change_email")
-      ? { emailSent: mail.emailSent } : {}),
+    ...(mail && { emailSent: mail.emailSent }),
   };
 }
 

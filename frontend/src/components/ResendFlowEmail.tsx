@@ -1,9 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Alert, AlertDescription, Button } from "@cqu-moe/ui";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { securityRequest } from "../lib/security-request";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "./TurnstileVerification";
+
+export function FlowEmailStatus({ sent, children }: { sent?: boolean; children: ReactNode }) {
+  return <p className="text-sm text-muted-foreground" role="status">
+    {sent === false ? "本次申请的确认邮件尚未发送。请在倒计时结束后重新发送。"
+      : sent === true ? children : "正在确认邮件发送状态…"}
+  </p>;
+}
 
 export default function ResendFlowEmail({ flowId, resendAt }: { flowId: string; resendAt?: string }) {
   const verification = useTurnstile("email-verification");

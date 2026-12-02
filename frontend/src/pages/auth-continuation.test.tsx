@@ -8,7 +8,7 @@ import { ThemeProvider } from "@cqu-moe/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withRedirectParam } from "../lib/post-login-redirect";
 import { startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser";
-import type { Delivery } from "../lib/save-issued-codes";
+import RecoveryCodeDelivery from "../components/RecoveryCodeDelivery";
 import { getAuthEntry } from "../lib/api/auth-entry";
 import EntryLayout from "../components/EntryLayout";
 import Login from "./Login";
@@ -50,6 +50,7 @@ vi.mock("../lib/refresh-login-session", () => ({
 
 vi.mock("../lib/auth-client", () => ({
   authClient: {
+    $store: { atoms: { session: { get: () => ({ data: { user: { id: "current-user", emailVerified: true } }, isPending: false }) } } },
     useSession: () => ({
       data: { user: { id: "current-user", email: "user@example.com", emailVerified: false } },
       refetch: authMocks.refetch,
@@ -157,28 +158,54 @@ it.each(["options", "credential"] as const)("leaving registration during %s ends
   } finally { request.mockRestore(); cancel.mockRestore(); }
 });
 
-it.each(["current-user", "previous-user"])("checks the issuing identity before continuing a login for %s", async owner => {
+it.each(["current-user", "previous-user"])("retries only the session read before delivering login codes for %s", async owner => {
   const batch = { user: { emailVerified: true }, backupCodes: ["fixture-marker"], recoveryCodeOwnerId: owner };
   authMocks.passkey.mockResolvedValueOnce({ data: batch, error: null });
-  const deliveries: Delivery[] = [];
-  const receive = (event: Event) => { deliveries.push((event as CustomEvent<Delivery>).detail); };
-  window.addEventListener("auth:save-recovery-codes", receive);
-  try {
-    await renderPage(<Login />, "/login");
-    await selectEmail();
-    const passkey = Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("使用 Passkey 登录"))!;
-    await act(async () => passkey.click());
-    expect(container.querySelector("[data-location]")?.textContent).toBe("/login");
-    expect(deliveries).toHaveLength(owner === "current-user" ? 1 : 0);
-    if (owner === "current-user") {
-      expect(deliveries[0].recoveryCodeOwnerId).toBe(owner);
-      await act(async () => deliveries[0].done(true));
-      expect(container.querySelector("[data-location]")?.textContent).toBe("/settings");
-    }
-  } finally { window.removeEventListener("auth:save-recovery-codes", receive); }
+  authMocks.refetch.mockRejectedValueOnce(new Error("503"));
+  await renderPage(<><RecoveryCodeDelivery /><Login /></>, "/login");
+  await selectEmail();
+  const passkey = container.querySelector<HTMLButtonElement>('button[aria-label="使用 Passkey 登录"]')!;
+  await act(async () => passkey.click());
+  const retry = document.querySelector<HTMLButtonElement>('[role="dialog"] button')!;
+  expect(retry.textContent).toBe("重新检查登录状态");
+  expect(document.body.textContent).not.toContain("fixture-marker");
+  await act(async () => retry.click());
+  expect(authMocks.refetch).toHaveBeenCalledTimes(2);
+  expect(authMocks.passkey).toHaveBeenCalledOnce();
+  expect(container.querySelector("[data-location]")?.textContent).toBe("/login");
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (owner === "current-user") {
+    expect(dialog?.textContent).toContain("fixture-marker");
+    await act(async () => dialog!.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+    const done = Array.from(dialog!.querySelectorAll("button")).find(b => b.textContent === "完成设置")!;
+    await act(async () => done.click());
+    expect(container.querySelector("[data-location]")?.textContent).toBe("/settings");
+  } else {
+    expect(dialog).toBeNull();
+    expect(document.body.textContent).not.toContain("fixture-marker");
+  }
 });
 
 describe("authentication continuation links", () => {
+  it("lets the issuing user save a late login receipt after leaving the form", async () => {
+    let finish!: () => void;
+    authMocks.refetch.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const data = { user: { emailVerified: true }, backupCodes: ["pending-receipt"], recoveryCodeOwnerId: "current-user" };
+    authMocks.passkey.mockResolvedValueOnce({ data, error: null });
+    await renderPage(<><RecoveryCodeDelivery /><Routes>
+      <Route path="/login" element={<Login />} /><Route path="/" element={<p>首页</p>} />
+    </Routes></>, "/login");
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="使用 Passkey 登录"]')!.click());
+    await act(async () => anchor("返回首页")!.click());
+    expect(document.body.textContent).not.toContain("pending-receipt");
+    await act(async () => finish());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("pending-receipt");
+    await act(async () => dialog.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+    await act(async () => Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "完成设置")!.click());
+    expect(container.querySelector("[data-location]")?.textContent).toBe("/");
+  });
+
   it.each(["password", "Passkey"])("waits for the authenticated session before navigating after %s login", async method => {
     let finish!: () => void;
     authMocks.refetch.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));

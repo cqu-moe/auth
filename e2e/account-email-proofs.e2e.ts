@@ -221,12 +221,21 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
     await confirmation.close();
   }
   const registered = responseFor(/\/passkey\/verify-registration$/, "POST");
+  await page.route("**/api/v1/auth/get-session*", route => route.fulfill({
+    status: 503, contentType: "application/json", body: JSON.stringify({ message: "Temporary session read failure" }),
+  }), { times: 1 });
   await page.getByRole("button", { name: "创建 Passkey", exact: true }).click();
   const result = await registered;
   expect(result.status).toBe(200);
   const { backupCodes } = await result.json<{ backupCodes: string[] }>();
   expect(backupCodes.length).toBe(10);
   await protectArtifacts(backupCodes);
+  await page.getByRole("button", { name: "重新检查登录状态" }).waitFor();
+  expect(await page.getByRole("heading", { name: "保存备用恢复码" }).count()).toBe(0);
+  await page.getByRole("button", { name: "重新检查登录状态" }).click();
+  await page.getByRole("heading", { name: "保存备用恢复码" }).waitFor();
+  const displayed = await page.getByRole("dialog").locator("code").allTextContents();
+  expect(displayed.length === backupCodes.length && displayed.every((code, i) => code === backupCodes[i])).toBe(true);
   await page.getByText("我已保存这些恢复码，知道关闭此页面后将无法再次查看。").click();
   await page.getByRole("button", { name: "完成设置" }).click();
   await page.waitForURL("**/settings?from=registration");

@@ -6,7 +6,7 @@ import { securityRequest } from "../lib/security-request";
 import { authClient } from "../lib/auth-client";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { SecurityPage } from "./AccountSecurity";
-import ResendFlowEmail from "../components/ResendFlowEmail";
+import ResendFlowEmail, { FlowEmailStatus } from "../components/ResendFlowEmail";
 
 type Flow = { flowId: string; stage: keyof typeof stageMessage; expiresAt: string; resendAt?: string; targetEmail?: string; emailSent?: boolean };
 const stageMessage = {
@@ -80,9 +80,8 @@ export default function ChangeEmail() {
       {readProblem && <Alert variant={readProblem.terminal ? "destructive" : "default"}><AlertDescription role="alert">{readProblem.message}</AlertDescription></Alert>}
       {id && !current && !readProblem && <p className="field-hint" role="status">正在读取换绑申请…</p>}
       {current && <section className="content-panel grid gap-3">
-        <p className="field-hint" role="status">{pending && current.emailSent === false
-          ? "本次申请的确认邮件尚未发送。请在倒计时结束后重新发送。"
-          : stageMessage[current.stage]}</p>
+        {pending ? <FlowEmailStatus sent={current.emailSent}>{stageMessage[current.stage]}</FlowEmailStatus>
+          : <p className="field-hint" role="status">{stageMessage[current.stage]}</p>}
         <p className="field-hint">
           {current.targetEmail && <><span className="font-medium">拟换入 </span>{current.targetEmail}{" · "}</>}
           申请有效至 {new Date(current.expiresAt).toLocaleTimeString()}

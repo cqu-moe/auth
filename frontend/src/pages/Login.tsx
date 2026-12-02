@@ -150,6 +150,7 @@ export default function Login() {
       flow={location.state.legacyVerification} email={location.state.email} onRestart={restart}
       onComplete={async result => {
         if (result.next === "password_reset_required") {
+          if (!handoff.canRetry()) return;
           navigate(withRedirectParam("/recover", postLoginRedirect), { replace: true, state: {
             email: location.state?.email, resetResendAt: Date.now() + (result.retryAfter ?? 60) * 1000,
             resetReason: result.reason === "short" ? "当前密码少于 15 个字符" : "当前密码已出现在泄露库中",

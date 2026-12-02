@@ -6,7 +6,7 @@ import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey-registration
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import PassportStep from "../components/PassportStep";
 import EntryFormPending from "../components/EntryFormPending";
-import ResendFlowEmail from "../components/ResendFlowEmail";
+import ResendFlowEmail, { FlowEmailStatus } from "../components/ResendFlowEmail";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { useTurnstile } from "../lib/use-turnstile";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
@@ -160,9 +160,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
             value={invitation} onChange={e => setInvitation(e.target.value.toUpperCase())} /></div>
       </>}
       {stage === "awaiting_email" && <>
-        {flow?.emailSent === false
-          ? <p className="text-sm text-muted-foreground">这次申请还未发信。倒计时结束后可重新发送邮件。</p>
-          : <p className="text-sm text-muted-foreground">请打开 <strong className="font-medium text-foreground">{email}</strong> 收到的确认链接，或在这里输入邮件中的 8 位验证码。</p>}
+        <FlowEmailStatus sent={flow?.emailSent}>请打开 <strong className="font-medium text-foreground">{email}</strong> 收到的确认链接，或在这里输入邮件中的 8 位验证码。</FlowEmailStatus>
         <div className="field"><Label htmlFor="registration-code">验证码</Label>
           <Input id="registration-code" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
             className="font-mono tracking-widest" required readOnly={busy} maxLength={8} pattern="[A-Z0-9]{8}" value={code} onChange={e => setCode(e.target.value.toUpperCase())} /></div>

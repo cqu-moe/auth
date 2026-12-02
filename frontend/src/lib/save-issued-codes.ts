@@ -4,16 +4,23 @@ import type { paths } from "../../../shared/api-types.generated";
 
 type GenerateResponse = paths["/api/v1/auth/two-factor/generate-backup-codes"]["post"]["responses"][200]["content"]["application/json"];
 type IssuedCodes = Pick<GenerateResponse, "backupCodes" | "recoveryCodeOwnerId">;
-export type MayIssueCodes = IssuedCodes | { backupCodes?: undefined };
-export type Delivery = IssuedCodes & { id: number; done: (saved: boolean) => void };
+export type MayIssueCodes = IssuedCodes | { backupCodes?: never; recoveryCodeOwnerId?: never };
+export type Delivery = IssuedCodes & { id: number; source: "login" | "settings"; done: (saved: boolean) => void };
 let deliveryId = 0;
+let receiver: ((delivery: Delivery) => void) | undefined;
+
+export function subscribeToCodeDelivery(receive: (delivery: Delivery) => void) {
+  receiver = receive;
+  return () => { receiver = undefined; };
+}
 
 // Reserve the order before waiting for a write or session refresh.
-export function beginCodeDelivery() {
+export function beginCodeDelivery(source: Delivery["source"] = "settings") {
   const id = ++deliveryId;
-  return (batch: IssuedCodes) => new Promise<boolean>(done => window.dispatchEvent(new CustomEvent<Delivery>(
-    "auth:save-recovery-codes", { detail: { ...batch, id, done } },
-  )));
+  return (batch: IssuedCodes) => new Promise<boolean>(done => {
+    if (receiver) receiver({ ...batch, id, source, done });
+    else done(false);
+  });
 }
 
 // A settings card can unmount while the server is issuing codes or the user is saving them.

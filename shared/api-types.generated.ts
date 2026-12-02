@@ -11515,8 +11515,15 @@ export interface operations {
                             /** @enum {string} */
                             reason?: "short" | "exposed";
                             retryAfter?: number;
-                            backupCodes?: string[];
-                            recoveryCodeOwnerId?: string;
+                        } | {
+                            status: boolean;
+                            /** @enum {string} */
+                            next: "session" | "password_reset_required" | "replace_factor";
+                            /** @enum {string} */
+                            reason?: "short" | "exposed";
+                            retryAfter?: number;
+                            backupCodes: string[];
+                            recoveryCodeOwnerId: string;
                         };
                     };
                 };
@@ -16240,6 +16247,11 @@ export interface operations {
                         session: components["schemas"]["AuthSession"];
                         user: components["schemas"]["AuthUser"];
                     } | {
+                        session: components["schemas"]["AuthSession"];
+                        user: components["schemas"]["AuthUser"];
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
+                    } | {
                         flowId: string;
                         /** @enum {string} */
                         purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
@@ -16256,11 +16268,6 @@ export interface operations {
                         resendAt?: string;
                         /** @constant */
                         emailVerificationRequired: true;
-                    } | {
-                        session: components["schemas"]["AuthSession"];
-                        user: components["schemas"]["AuthUser"];
-                        backupCodes: string[];
-                        recoveryCodeOwnerId: string;
                     };
                 };
             };
@@ -16392,9 +16399,15 @@ export interface operations {
                         name: string;
                         userId: string;
                         credentialID: string;
-                        backupCodes?: string[];
-                        recoveryCodeOwnerId?: string;
                         sessionRotated?: boolean;
+                    } | {
+                        id: string;
+                        name: string;
+                        userId: string;
+                        credentialID: string;
+                        sessionRotated?: boolean;
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     } | {
                         verified: boolean;
                         user: components["schemas"]["AuthUser"];
@@ -20882,8 +20895,13 @@ export interface operations {
                         token: string;
                         /** @enum {string} */
                         next: "replace_factor";
-                        backupCodes?: string[];
-                        recoveryCodeOwnerId?: string;
+                    } | {
+                        user: components["schemas"]["AuthUser"];
+                        token: string;
+                        /** @enum {string} */
+                        next: "replace_factor";
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     };
                 };
             };
@@ -21017,8 +21035,11 @@ export interface operations {
                     } | {
                         user: components["schemas"]["AuthUser"];
                         token: string;
-                        backupCodes?: string[];
-                        recoveryCodeOwnerId?: string;
+                    } | {
+                        user: components["schemas"]["AuthUser"];
+                        token: string;
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     } | {
                         status: boolean;
                     } | {

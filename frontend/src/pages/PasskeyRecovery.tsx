@@ -4,7 +4,7 @@ import { Button, Input, Label } from "@cqu-moe/ui";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import EntryFormPending from "../components/EntryFormPending";
 import PassportStep from "../components/PassportStep";
-import ResendFlowEmail from "../components/ResendFlowEmail";
+import ResendFlowEmail, { FlowEmailStatus } from "../components/ResendFlowEmail";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { requestPasskeyRecovery, securityRequest, SecurityRequestError } from "../lib/security-request";
@@ -13,7 +13,7 @@ import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey-registration";
 import { useTurnstile } from "../lib/use-turnstile";
 
-type Flow = { purpose: string; stage: string; resendAt?: string };
+type Flow = { purpose: string; stage: string; resendAt?: string; emailSent?: boolean };
 
 const steps = {
   request: { title: "找回 Passkey", description: "先确认登录邮箱，再用一条恢复码绑定新 Passkey。", action: "发送确认邮件" },
@@ -90,7 +90,8 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
     }
   }
 
-  return <PassportStep title={title} description={description}>
+  return <PassportStep title={title} description={stage === "awaiting_email"
+    ? <FlowEmailStatus sent={flow?.emailSent}>{description}</FlowEmailStatus> : description}>
     <form className="grid gap-4" onSubmit={submit} aria-busy={busy}>
       {stage === "request" && <div className="field">
         <Label htmlFor="recover-key-email">登录邮箱</Label>

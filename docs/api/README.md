@@ -40,7 +40,7 @@ New business operations wrap success in `{data}`, except `password-reset/open`,
 which retains its existing flat `{status, requestId, expiresAt}` response. Security events
 return `{data, nextCursor}` at the top level. Registration flows may include
 `email` for restoration in the original browser. Change-email flows may include
-`targetEmail`. While registration or an authenticated email change awaits mail,
+`targetEmail`. While a browser-owned flow awaits email confirmation,
 `emailSent` reports whether the current application and stage have a live message.
 Replacing an application can invalidate its links while the mailbox stays on its
 60-second cooldown.

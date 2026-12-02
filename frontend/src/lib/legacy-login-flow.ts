@@ -1,5 +1,5 @@
 /** The server's answer once an old account proved its original credentials. */
-export type LegacyLoginFlow = { emailVerificationRequired: true; flowId: string; stage: string; expiresAt: string; resendAt?: string };
+export type LegacyLoginFlow = { emailVerificationRequired: true; flowId: string; stage: string; expiresAt: string; resendAt?: string; emailSent?: boolean };
 
 /** Returns the mailbox step when the sign-in response asks for it. */
 export function legacyLoginFlow(data: unknown): LegacyLoginFlow | null {
@@ -12,5 +12,6 @@ export function legacyLoginFlow(data: unknown): LegacyLoginFlow | null {
     stage: value.stage,
     expiresAt: typeof value.expiresAt === "string" ? value.expiresAt : "",
     ...(typeof value.resendAt === "string" ? { resendAt: value.resendAt } : {}),
+    ...(typeof value.emailSent === "boolean" ? { emailSent: value.emailSent } : {}),
   };
 }

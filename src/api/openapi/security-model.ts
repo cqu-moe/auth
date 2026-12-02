@@ -59,6 +59,10 @@ function object(
   return { type: "object", additionalProperties: false, required, properties };
 }
 
+function withOptionalRecoveryCodes(base: ReturnType<typeof object>) {
+  return [base, object({ ...base.properties, ...issuedRecoveryCodes }, [...base.required, ...Object.keys(issuedRecoveryCodes)])];
+}
+
 function envelope(data: Schema) {
   return object({ data });
 }
@@ -112,8 +116,7 @@ const flowState = object({
   expiresAt: isoDateTime,
   // Registration only: lets the original browser restore its registration page.
   email: { type: "string", format: "email" },
-  // Registration and email changes: whether this waiting stage has its own
-  // live message, even if another application holds the mailbox cooldown.
+  // Whether this waiting stage has a live message of its own.
   emailSent: { type: "boolean" },
   // change_email only: the target whose ownership still has to be proven.
   targetEmail: { type: "string", format: "email" },
@@ -164,8 +167,7 @@ const legacyMailboxStep = object({
 }, [...flowState.required, "emailVerificationRequired"]);
 const factorLogin = object({
   user: { $ref: "#/components/schemas/AuthUser" }, token: { type: "string" },
-  ...issuedRecoveryCodes,
-}, ["user", "token"]);
+});
 const sessionWithUser = object({
   session: { $ref: "#/components/schemas/AuthSession" },
   user: { $ref: "#/components/schemas/AuthUser" },
@@ -239,12 +241,11 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   dataOperation({
     method: "POST", path: "/api/v1/auth/flows/{flowId}/complete-login", auth: "browser-flow-proof",
     summary: "Complete a legacy login after the registered mailbox has been verified",
-    data: object({
+    data: { anyOf: withOptionalRecoveryCodes(object({
       status: { type: "boolean" },
       next: { type: "string", enum: ["session", "password_reset_required", "replace_factor"] },
       reason: { type: "string", enum: ["short", "exposed"] }, retryAfter: { type: "integer" },
-      ...issuedRecoveryCodes,
-    }, ["status", "next"]),
+    }, ["status", "next"])) },
     errors: browserFlowErrors,
   }),
   dataOperation({
@@ -418,8 +419,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["email", "password"]),
     success: {
       anyOf: [
-        sessionUser,
-        object({ ...sessionUser.properties, ...issuedRecoveryCodes }),
+        ...withOptionalRecoveryCodes(sessionUser),
         legacyMailboxStep,
         object({
           twoFactorRedirect: { type: "boolean", const: true },
@@ -451,9 +451,8 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     request: object({ response: webAuthnAssertion }),
     success: {
       anyOf: [
-        sessionWithUser,
+        ...withOptionalRecoveryCodes(sessionWithUser),
         legacyMailboxStep,
-        object({ ...sessionWithUser.properties, ...issuedRecoveryCodes }),
       ],
     },
     errors: {
@@ -485,11 +484,11 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["response"]),
     success: {
       anyOf: [
-        object({
+        ...withOptionalRecoveryCodes(object({
           id: nonEmptyString, name: { type: "string" }, userId: nonEmptyString,
           credentialID: { type: "string" },
-          ...issuedRecoveryCodes, sessionRotated: { type: "boolean" },
-        }, ["id", "name", "userId", "credentialID"]),
+          sessionRotated: { type: "boolean" },
+        }, ["id", "name", "userId", "credentialID"])),
         object({ verified: { type: "boolean" }, user: { $ref: "#/components/schemas/AuthUser" }, ...issuedRecoveryCodes }),
         object({ status: { type: "boolean" }, next: { type: "string", enum: ["sign_in_with_new_passkey"] } }),
       ],
@@ -686,7 +685,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["code"]),
     success: {
       anyOf: [
-        legacyMailboxStep, factorLogin,
+        legacyMailboxStep, ...withOptionalRecoveryCodes(factorLogin),
         object({ status: { type: "boolean" } }),
         object({ status: { type: "boolean" }, ...issuedRecoveryCodes, sessionRotated: { type: "boolean" } }),
       ],
@@ -716,11 +715,11 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       anyOf: [
         legacyMailboxStep,
         object({ user: { $ref: "#/components/schemas/AuthUser" } }),
-        object({
+        ...withOptionalRecoveryCodes(object({
           user: { $ref: "#/components/schemas/AuthUser" },
           token: { type: "string", writeOnly: true },
-          next: { type: "string", enum: ["replace_factor"] }, ...issuedRecoveryCodes,
-        }, ["user", "token", "next"]),
+          next: { type: "string", enum: ["replace_factor"] },
+        })),
       ],
     },
     errors: { "401": ["INVALID_BACKUP_CODE", "INVALID_TWO_FACTOR_COOKIE"] },

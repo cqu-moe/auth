@@ -3,16 +3,13 @@ import { useState } from "react";
 import { Alert, AlertDescription, Button } from "@cqu-moe/ui";
 import { MailCheck } from "lucide-react";
 import PassportStep from "./PassportStep";
-import ResendFlowEmail from "./ResendFlowEmail";
+import ResendFlowEmail, { FlowEmailStatus } from "./ResendFlowEmail";
 import type { LegacyLoginFlow } from "../lib/legacy-login-flow";
 import { securityRequest } from "../lib/security-request";
+import type { paths } from "../../../shared/api-types.generated";
 
-type Completion = {
-  next: "session" | "password_reset_required" | "replace_factor";
-  reason?: "short" | "exposed";
-  retryAfter?: number;
-  backupCodes?: string[];
-};
+type Completion = paths["/api/v1/auth/flows/{flowId}/complete-login"]["post"]["responses"][200]["content"]["application/json"]["data"];
+type MailStep = Pick<LegacyLoginFlow, "stage" | "resendAt" | "emailSent">;
 
 export default function LegacyEmailVerification({
   flow,
@@ -26,17 +23,17 @@ export default function LegacyEmailVerification({
   onRestart: () => void;
 }) {
   const [error, setError] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
-  const readProblem = useAccountFlowStatus(flow.flowId, (status, signal) => {
+  const [mail, setMail] = useState<MailStep>(flow);
+  const readProblem = useAccountFlowStatus<MailStep>(flow.flowId, (status, signal) => {
+    setMail(status);
     if (status.stage === "awaiting_email") return;
     if (status.stage !== "email_verified") {
       setError("申请已失效，请重新登录");
       return;
     }
-    setConfirmed(true);
     const path = "flows/" + encodeURIComponent(flow.flowId) + "/complete-login";
     void securityRequest<{ data: Completion }>(path, {})
-      .then(result => { if (!signal.aborted) return onComplete(result.data); })
+      .then(result => onComplete(result.data))
       .catch(cause => {
         if (!signal.aborted) setError(cause instanceof Error && !(cause instanceof TypeError) ? cause.message : "暂时无法完成验证，请返回登录后重新尝试");
       });
@@ -44,18 +41,18 @@ export default function LegacyEmailVerification({
   return (
     <PassportStep title="验证登录邮箱">
       <div className="space-y-4">
-        {!error && !readProblem?.terminal && (confirmed ? (
+        {!error && !readProblem?.terminal && (mail.stage === "email_verified" ? (
           <p role="status" className="text-sm">邮箱已确认，正在继续登录…</p>
         ) : (
           <>
             <div className="flex items-start gap-3">
               <MailCheck aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" size={20} />
-              <p className="text-sm text-muted-foreground">
+              <FlowEmailStatus sent={mail.emailSent}>
                 请打开 <span className="font-medium text-foreground">{email || "你的登记邮箱"}</span>
                  收到的确认邮件。确认后，此浏览器会继续登录。
-              </p>
+              </FlowEmailStatus>
             </div>
-            <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />
+            <ResendFlowEmail flowId={flow.flowId} resendAt={mail.resendAt} />
           </>
         ))}
         {readProblem && (

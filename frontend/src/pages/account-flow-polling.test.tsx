@@ -8,7 +8,9 @@ import PasskeyRecovery from "./PasskeyRecovery";
 import LegacyEmailVerification from "../components/LegacyEmailVerification";
 
 vi.mock("./AccountSecurity", () => ({ SecurityPage: ({ children }: { children: ReactNode }) => children }));
-vi.mock("../components/ResendFlowEmail", () => ({ default: () => null }));
+vi.mock("../components/ResendFlowEmail", async importOriginal => ({
+  ...await importOriginal<typeof import("../components/ResendFlowEmail")>(), default: () => null,
+}));
 const notify = vi.hoisted(() => vi.fn());
 vi.mock("../lib/auth-client", () => ({ authClient: {
   useSession: () => ({ data: { user: { email: "current@example.test" } } }), $store: { notify },
@@ -110,6 +112,19 @@ it.each(["awaiting_old_email", "awaiting_new_email"])("only asks users to open m
   expect(container.querySelector("details")?.open).toBe(false);
   await tick(3000);
   expect(container.querySelector('[role="status"]')?.textContent).toContain(stage === "awaiting_old_email" ? "请打开旧邮箱" : "请打开新邮箱");
+});
+
+it.each(["legacy_login", "passkey_recovery"])("tracks mail for the current %s application across resends", async purpose => {
+  const flow = { flowId: "example", purpose, stage: "awaiting_email", expiresAt: "", emailSent: false };
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ data: flow }))
+    .mockResolvedValueOnce(Response.json({ data: { ...flow, emailSent: true } }));
+  await render(purpose === "legacy_login"
+    ? <LegacyEmailVerification flow={{ ...flow, emailVerificationRequired: true }} onComplete={async () => {}} onRestart={() => {}} />
+    : <PasskeyRecovery />);
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("尚未发送");
+  await tick(3000);
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(purpose === "legacy_login" ? "收到的确认邮件" : "点击邮件中的确认链接");
 });
 
 it.each([null, "email_verified", "bind_passkey"])("protects recovery codes without WebAuthn at stage %s", async stage => {

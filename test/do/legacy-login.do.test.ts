@@ -150,6 +150,25 @@ async function hashPassword(password: string) {
   return context.password.hash(password);
 }
 
+it("tracks whether a restarted legacy login actually sent mail for this application", async () => {
+  const user = await legacyAccount();
+  const external = externalServices();
+  const tab = browser();
+  try {
+    const signIn = async () => {
+      const response = await request("sign-in/email", tab, { email: user.email, password: PASSWORD });
+      expect(response.status).toBe(200);
+      absorb(tab, response);
+      return response.json<{ flowId: string; emailSent: boolean }>();
+    };
+    expect((await signIn()).emailSent).toBe(true);
+    const second = await signIn();
+    expect(second.emailSent).toBe(false);
+    expect(external.mails).toHaveLength(1);
+    expect(await (await request("flows/" + second.flowId, tab)).json()).toMatchObject({ data: { emailSent: false } });
+  } finally { external.restore(); }
+});
+
 it("keeps the mailbox proof after the password and issues a session only to the originating browser", async () => {
   const user = await legacyAccount();
   const external = externalServices();
