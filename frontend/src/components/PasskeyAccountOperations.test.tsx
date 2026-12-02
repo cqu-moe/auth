@@ -6,7 +6,6 @@ import { ThemeProvider } from "@cqu-moe/ui";
 import { click, cleanupUi, renderUi, setInputValue, submit } from "../lib/api/quicklogin.testbots";
 import SecurityPassword from "../pages/SecurityPassword";
 import TwoFactorSettings from "../pages/TwoFactorSettings";
-import RecoveryCodes from "../pages/RecoveryCodes";
 
 const state = vi.hoisted(() => ({ enabled: true, refetch: vi.fn(async () => undefined) }));
 vi.mock("../lib/auth-client", () => ({ authClient: {
@@ -66,6 +65,9 @@ it.each(["enable", "disable"] as const)("keeps the %s operation on the server-ve
   const submitted: Array<{ path: string; body: Record<string, unknown> }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = recordRequest(submitted, input, init);
+    if (path === "security/overview") return Response.json({ data: {
+      allowedActions: state.enabled ? ["manage_recovery_codes"] : [], recoveryCodesRemaining: state.enabled ? 4 : 0,
+    } });
     if (path === "two-factor/enable") return Response.json({ method: "totp", enrollmentId: "enroll-1", totpURI: "otpauth://totp/Auth:user?secret=JBSWY3DPEHPK3PXP" });
     return Response.json({ status: true });
   });
@@ -74,12 +76,12 @@ it.each(["enable", "disable"] as const)("keeps the %s operation on the server-ve
   expect(container.querySelector('input[type="password"]')).toBeNull();
   if (operation === "enable") {
     await vi.waitFor(() => expect(container.querySelector("#two-factor-totp")).not.toBeNull());
-    expect(submitted.map(({ path }) => path)).toEqual(["two-factor/enable"]);
-    expect(submitted[0].body).toEqual({});
+    expect(submitted.map(({ path }) => path)).toEqual(["security/overview", "two-factor/enable"]);
+    expect(submitted[1].body).toEqual({});
   } else {
-    expect(submitted).toHaveLength(0);
+    expect(submitted.map(({ path }) => path)).toEqual(["security/overview"]);
     await click(await button(container, "确认移除"));
-    await vi.waitFor(() => expect(submitted.map(({ path }) => path)).toEqual(["two-factor/disable"]));
+    await vi.waitFor(() => expect(submitted.map(({ path }) => path)).toEqual(["security/overview", "two-factor/disable"]));
     expect(submitted[submitted.length - 1]?.body).toEqual({ confirm: true });
   }
   expect(submitted.every(({ body }) => !("password" in body) && !("currentPassword" in body))).toBe(true);
@@ -93,7 +95,7 @@ it("regenerates recovery codes through the sudo-protected endpoint and reveals t
     if (path === "two-factor/generate-backup-codes") return Response.json({ backupCodes: ["new-code"] });
     return Response.json({});
   });
-  const container = await render(createElement(RecoveryCodes));
+  const container = await render(createElement(TwoFactorSettings));
   await click(await button(container, "重新生成恢复码"));
   await vi.waitFor(() => expect(container.textContent).toContain("new-code"));
   expect(submitted[submitted.length - 1]?.path).toBe("two-factor/generate-backup-codes");

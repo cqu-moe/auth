@@ -5,6 +5,7 @@ import SettingsCard from "../components/SettingsCard";
 import { SecurityPage } from "./AccountSecurity";
 import { VerificationCodeInput } from "../components/VerificationCodeInput";
 import PasskeySettings from "../components/PasskeySettings";
+import RecoveryCodeSettings from "../components/RecoveryCodeSettings";
 import { saveIssuedCodes } from "../lib/save-issued-codes";
 import { securityRequest } from "../lib/security-request";
 import { normalizeOtp } from "../lib/two-factor";
@@ -123,5 +124,6 @@ export default function TwoFactorSettings({ initialEnrollment }: { initialEnroll
       </div>}
     </SettingsCard>
     <PasskeySettings />
+    <RecoveryCodeSettings />
   </SecurityPage>;
 }

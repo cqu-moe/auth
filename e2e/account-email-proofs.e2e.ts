@@ -285,6 +285,7 @@ test("a migrated account receives its new recovery codes only on the first compl
   expect("backupCodes" in (await (await second).json<Record<string, unknown>>())).toBe(false);
   await page.waitForURL("**/settings/security/two-factor");
   await page.goto(origin() + "/settings/security/recovery-codes");
+  await page.waitForURL("**/settings/security/two-factor#recovery-codes");
   await page.getByText(/剩余 9 枚恢复码/).waitFor();
 });
 
@@ -390,8 +391,9 @@ for (const kind of ["TOTP", "Passkey"] as const) {
       await screen.getByRole("button", "退出登录", { exact: true }).click();
       await signIn(fixture, account);
       await expect(browser).toHaveURL(/\/settings$/);
-      await unlockPersonalSudo(fixture, account, "/settings/security/recovery-codes");
-      await expect(screen.getByRole("link", "前往设置二次验证")).toBeVisible();
+      await unlockPersonalSudo(fixture, account, "/settings/security/two-factor");
+      await expect(screen.getByText("绑定 Passkey 或身份验证器后，即可领取恢复码。")).toBeVisible();
+      await expect(screen.getByRole("button", "重新生成恢复码")).toHaveCount(0);
     },
   );
 }

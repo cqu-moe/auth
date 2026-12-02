@@ -1,8 +1,8 @@
 .security-task {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) auto;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-height: 4rem;
   padding: var(--space-4) var(--space-5);
   color: var(--foreground);
@@ -11,7 +11,7 @@
 }
 .security-task:hover { background: var(--muted); }
 .security-task:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.security-task-value { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.security-task-value { color: var(--muted-foreground); text-align: end; overflow-wrap: anywhere; }
 .security-task-chevron { grid-column: -2; color: var(--muted-foreground); }
 .security-task-value:empty { display: none; }
 
@@ -48,7 +48,5 @@
 .security-revoke-dialog::backdrop { background: var(--overlay); }
 
 @media (max-width: 639px) {
-  .security-task { grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-3); padding: var(--space-4); }
-  .security-task-value { grid-column: 1; grid-row: 2; }
-  .security-task-chevron { grid-row: 1 / span 2; align-self: center; }
+  .security-task { padding: var(--space-4); }
 }

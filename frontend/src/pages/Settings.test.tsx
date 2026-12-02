@@ -81,7 +81,7 @@ beforeEach(() => {
       return Response.json({ verified: true, strong: true, methods: ["password"], expiresAt: new Date(Date.now() + 900_000).toISOString() });
     }
     if (url.pathname === "/api/v1/auth/security/overview") {
-      return Response.json({ data: { email: "user@example.com", hasPassword: true, passkeyCount: 0, totpEnabled: false, recoveryCodesRemaining: 0 } });
+      return Response.json({ data: { email: "user@example.com", hasPassword: true, passkeyCount: 0, totpEnabled: false, recoveryCodesRemaining: 0, allowedActions: [] } });
     }
     return bindingResponse();
   }));
@@ -176,6 +176,16 @@ it("waits for a restored sudo grant before offering another challenge", async ()
     finishStatus(Response.json({ verified: true, expiresAt: new Date(Date.now() + 900_000).toISOString() }));
   });
   expect(actionLink("登录设备")?.getAttribute("href")).toBe("/settings/security/devices");
+  expect(actionLink("二次验证")?.getAttribute("href")).toBe("/settings/security/two-factor");
+  expect(actionLink("恢复码")).toBeUndefined();
+});
+
+it("takes a saved recovery-code link directly to the section in two-factor settings", async () => {
+  await renderSettings("/settings/security/recovery-codes");
+  expect(window.location.pathname + window.location.hash).toBe("/settings/security/two-factor#recovery-codes");
+  expect(document.activeElement?.id).toBe("recovery-codes");
+  expect(container.querySelector("h1")?.textContent).toBe("设置二次验证");
+  expect(container.textContent).toContain("绑定 Passkey 或身份验证器后，即可领取恢复码。");
 });
 
 it("updates the single document title during navigation without including query data", async () => {

@@ -83,7 +83,7 @@ export function PersonalSudoGate() {
   </Layout>;
 }
 
-type Overview = { email: string; hasPassword: boolean; passkeyCount: number; totpEnabled: boolean; recoveryCodesRemaining?: number };
+type Overview = { email: string; hasPassword: boolean; passkeyCount: number; totpEnabled: boolean };
 
 function taskDescription(path: string, data: Overview) {
   if (path === "email") return data.email;
@@ -91,9 +91,6 @@ function taskDescription(path: string, data: Overview) {
   if (path === "two-factor") {
     return [data.passkeyCount ? `${data.passkeyCount} 把 Passkey` : "", data.totpEnabled ? "TOTP 已启用" : ""]
       .filter(Boolean).join(" · ") || "尚未启用";
-  }
-  if (path === "recovery-codes" && data.recoveryCodesRemaining !== undefined) {
-    return data.totpEnabled || data.passkeyCount ? `剩余 ${data.recoveryCodesRemaining} 枚` : "尚未生成";
   }
   return null;
 }

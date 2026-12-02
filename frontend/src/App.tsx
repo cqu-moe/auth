@@ -27,7 +27,6 @@ import {
 import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-redirect";
 
 const Settings = lazy(() => import("./pages/Settings"));
-const RecoveryCodes = lazy(() => import("./pages/RecoveryCodes"));
 const SecurityPassword = lazy(() => import("./pages/SecurityPassword"));
 const SecurityActivity = lazy(() => import("./pages/SecurityActivity"));
 const Recover = lazy(() => import("./pages/Recover"));
@@ -56,6 +55,7 @@ const pageTitles = {
   "/settings/cqu": "CQU 集成",
   "/settings/email": "修改登录邮箱",
   "/settings/two-factor": "设置二次验证",
+  "/settings/security/recovery-codes": "恢复码",
   "/admin": "管理控制台",
   "/admin/users": "用户管理",
   "/admin/presets": "权益预设",
@@ -176,7 +176,7 @@ export default function App() {
               <Route path="email" element={<ChangeEmail />} />
               <Route path="password" element={<SecurityPassword />} />
               <Route path="two-factor" element={<TwoFactorSettings />} />
-              <Route path="recovery-codes" element={<RecoveryCodes />} />
+              <Route path="recovery-codes" element={<Navigate replace to="/settings/security/two-factor#recovery-codes" />} />
               <Route path="devices" element={<SecurityDevices />} />
               <Route path="activity" element={<SecurityActivity />} />
             </Route>
