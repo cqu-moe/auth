@@ -82,12 +82,16 @@ test(
       await verify(first);
       await start(second);
       // The second request's own mail is subject to the shared 60-second cooldown.
-      await second.getByText(/倒计时结束后可重新发送邮件/).waitFor();
+      const mailStatus = second.getByRole("status");
+      await mailStatus.filter({ hasText: "尚未发送" }).waitFor();
+      const countdown = second.getByRole("button", { name: /^[1-9]\d* 秒后/ });
+      expect(await countdown.isDisabled()).toBe(true);
       const resentButton = second.getByRole("button", { name: "重新发送邮件", exact: true });
       await resentButton.waitFor({ timeout: 75000 });
       const resent = second.waitForResponse((r) => r.url().endsWith("/resend"));
       await resentButton.click();
       expect((await resent).status()).toBe(200);
+      await mailStatus.filter({ hasText: email }).waitFor();
       await verify(second);
       const password = crypto.randomUUID();
       await protectArtifacts([password]);
