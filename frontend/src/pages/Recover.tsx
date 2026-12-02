@@ -99,16 +99,17 @@ function PasswordRecovery() {
     let verificationToken: string | null = null;
     try {
       const entry = sent ? null : await getAuthEntry(email);
+      if (!handoff.canRetry()) return;
       const passkeyOnly = entry?.methods?.includes("passkey") && !entry.methods.includes("password");
       if (passkeyOnly && !browserSupportsWebAuthn()) {
-        navigate(withRedirectParam("/recover?method=passkey", postLoginRedirect), { replace: true });
+        handoff.go(withRedirectParam("/recover?method=passkey", postLoginRedirect));
         return;
       }
       verificationToken = await verification.getToken();
-      if (!verificationToken) return;
+      if (!verificationToken || !handoff.canRetry()) return;
       if (passkeyOnly) {
         const result = await requestPasskeyRecovery(email, verificationToken);
-        navigate(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(result.data.flowId), postLoginRedirect), { replace: true });
+        handoff.go(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(result.data.flowId), postLoginRedirect));
         return;
       }
       const { error } = await authClient.requestPasswordReset({
@@ -150,6 +151,7 @@ function PasswordRecovery() {
         body: JSON.stringify({ token }),
       });
       const body = await response.json().catch(() => null) as { requestId?: string; expiresAt?: string; message?: string } | null;
+      if (!handoff.canRetry()) return;
       if (!response.ok || !body?.requestId) {
         setError(body?.message ?? "重置链接无效或已过期，请重新申请");
       } else {

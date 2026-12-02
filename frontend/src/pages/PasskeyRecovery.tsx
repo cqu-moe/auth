@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button, Input, Label } from "@cqu-moe/ui";
 import { browserSupportsWebAuthn, startRegistration } from "@simplewebauthn/browser";
 import EntryFormPending from "../components/EntryFormPending";
@@ -9,6 +9,7 @@ import TurnstileVerification from "../components/TurnstileVerification";
 import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { requestPasskeyRecovery, securityRequest, SecurityRequestError } from "../lib/security-request";
 import { useAccountFlowStatus } from "../lib/use-account-flow-status";
+import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { useTurnstile } from "../lib/use-turnstile";
 
 type Flow = { purpose: string; stage: string; resendAt?: string };
@@ -36,7 +37,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
   const id = search.get("flow");
   const redirect = sanitizePostLoginRedirect(search.get("redirect"));
   const login = withRedirectParam("/login", redirect);
-  const navigate = useNavigate();
+  const handoff = useAuthHandoff();
   const [email, setEmail] = useState(initialEmail ?? "");
   const [flow, setFlow] = useState<Flow | null>(null);
   const [code, setCode] = useState("");
@@ -65,9 +66,9 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
     try {
       if (stage === "request") {
         const token = await verification.getToken();
-        if (!token) return;
+        if (!token || !handoff.canRetry()) return;
         const { data } = await requestPasskeyRecovery(email.trim(), token).finally(verification.reset);
-        navigate(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(data.flowId), redirect), { replace: true });
+        handoff.go(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(data.flowId), redirect));
       } else if (id && stage === "email_verified") {
         const { data } = await securityRequest<{ data: Flow }>("passkey-recovery/authorize", { flowId: id, recoveryCode: code.trim() });
         setCode("");
@@ -76,9 +77,11 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
         const optionsJSON = await securityRequest<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
           "passkey/generate-register-options?flowId=" + encodeURIComponent(id),
         );
+        if (!handoff.canRetry()) return;
         const response = await startRegistration({ optionsJSON });
+        if (!handoff.canRetry()) return;
         await securityRequest("passkey/verify-registration", { response, flowId: id });
-        navigate(login, { replace: true });
+        handoff.go(login);
       }
     } catch (cause) {
       if (cause instanceof SecurityRequestError && cause.code === "FLOW_EXPIRED") {

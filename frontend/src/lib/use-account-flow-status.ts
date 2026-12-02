@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { securityRequest, SecurityRequestError } from "./security-request";
 
-type ReadProblem = { message: string; terminal: boolean };
+type ReadProblem = { id: string; message: string; terminal: boolean; code?: string };
 
 export function useAccountFlowStatus<T extends { stage: string }>(
   id: string | null,
@@ -12,7 +12,8 @@ export function useAccountFlowStatus<T extends { stage: string }>(
   useEffect(() => {
     setProblem(null);
     if (!id) return;
-    const path = "flows/" + encodeURIComponent(id);
+    const flowId = id;
+    const path = "flows/" + encodeURIComponent(flowId);
     const lifecycle = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let delay = 3000;
@@ -25,6 +26,8 @@ export function useAccountFlowStatus<T extends { stage: string }>(
         const status = error instanceof SecurityRequestError ? error.status : undefined;
         const retry = error instanceof TypeError || status === 408 || status === 429 || (status !== undefined && status >= 500);
         setProblem({
+          id: flowId,
+          code: error instanceof SecurityRequestError ? error.code : undefined,
           message: retry ? "暂时无法读取申请，正在自动重试…" : error instanceof Error ? error.message : "无法读取申请",
           terminal: !retry,
         });
@@ -46,5 +49,5 @@ export function useAccountFlowStatus<T extends { stage: string }>(
       clearTimeout(timer);
     };
   }, [id]);
-  return problem;
+  return problem?.id === id ? problem : null;
 }

@@ -125,17 +125,18 @@ describe("authentication form interactions", () => {
     } finally { network.mockRestore(); }
   });
 
-  it("keeps the failed resend challenge visible and sends the email on the next successful attempt", async () => {
+  it.each(["resend", "registration"] as const)("keeps a failed %s challenge visible until a successful retry", async action => {
     let widget!: TurnstileOptions;
     vi.stubGlobal("turnstile", {
       render: (_: HTMLElement, options: TurnstileOptions) => { widget = options; return "widget"; },
       remove: vi.fn(),
     });
-    const network = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ data: { resendAt: new Date(Date.now() + 60_000).toISOString() } }),
-    );
+    const network = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+      data: { flowId: "demo", purpose: "registration", stage: "awaiting_email", email: "new@example.test", resendAt: new Date(Date.now() + 60_000).toISOString() },
+    }));
     try {
-      const ui = await renderPage(<ResendFlowEmail flowId="demo" />);
+      const ui = await renderPage(action === "resend" ? <ResendFlowEmail flowId="demo" /> :
+        <Register initialEmail="new@example.test" invitationRequired={false} />);
       const resend = ui.querySelector("button")!;
       await click(resend);
       await act(async () => { widget["error-callback"](); });
@@ -143,11 +144,12 @@ describe("authentication form interactions", () => {
       expect(network).not.toHaveBeenCalled();
       await click(resend);
       await act(async () => widget.callback("retry-token"));
-      expect(network).toHaveBeenCalledExactlyOnceWith("/api/v1/auth/flows/demo/resend", expect.objectContaining({
+      const endpoint = action === "resend" ? "flows/demo/resend" : "registration/requests";
+      expect(network.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([[`/api/v1/auth/${endpoint}`, expect.objectContaining({
         method: "POST", headers: expect.objectContaining({ "x-turnstile-token": "retry-token" }),
-      }));
+      })]]);
       expect(ui.textContent).not.toContain("安全验证加载失败");
-      expect(resend.disabled).toBe(true);
+      if (action === "resend") expect(resend.disabled).toBe(true);
     } finally { network.mockRestore(); }
   });
 

@@ -7,8 +7,8 @@ import { authClient } from "../lib/auth-client";
 import { SecurityPage } from "./AccountSecurity";
 import ResendFlowEmail from "../components/ResendFlowEmail";
 
-type Flow = { flowId: string; stage: string; expiresAt: string; resendAt?: string; targetEmail?: string };
-const stageMessage: Record<string, string> = {
+type Flow = { flowId: string; stage: keyof typeof stageMessage; expiresAt: string; resendAt?: string; targetEmail?: string; emailSent?: boolean };
+const stageMessage = {
   awaiting_old_email: "请打开旧邮箱中的邮件，确认新地址。",
   awaiting_new_email: "请打开新邮箱中的邮件并确认。",
   ready_to_commit: "新旧邮箱都已确认，可以提交换绑。",
@@ -22,7 +22,7 @@ export default function ChangeEmail() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const readProblem = useAccountFlowStatus<Flow>(id, next => setFlow(next));
+  const readProblem = useAccountFlowStatus<Flow>(id, setFlow);
   const current = !readProblem?.terminal && flow?.flowId === id ? flow : null;
   const pending = current?.stage !== "ready_to_commit";
   async function submit(event: FormEvent) {
@@ -75,8 +75,11 @@ export default function ChangeEmail() {
     <SecurityPage title="登录邮箱" description={currentEmail ? "当前邮箱 · " + currentEmail : undefined}>
       {error && <Alert variant="destructive"><AlertDescription role="alert">{error}</AlertDescription></Alert>}
       {readProblem && <Alert variant={readProblem.terminal ? "destructive" : "default"}><AlertDescription role="alert">{readProblem.message}</AlertDescription></Alert>}
+      {id && !current && !readProblem && <p className="field-hint" role="status">正在读取换绑申请…</p>}
       {current && <section className="content-panel grid gap-3">
-        <p className="field-hint" role="status">{stageMessage[current.stage]}</p>
+        <p className="field-hint" role="status">{pending && current.emailSent === false
+          ? "本次申请的确认邮件尚未发送。请在倒计时结束后重新发送。"
+          : stageMessage[current.stage]}</p>
         <p className="field-hint">
           {current.targetEmail && <><span className="font-medium">拟换入 </span>{current.targetEmail}{" · "}</>}
           申请有效至 {new Date(current.expiresAt).toLocaleTimeString()}
@@ -105,10 +108,11 @@ export default function ChangeEmail() {
           </div>
         )}
       </section>}
-      {current ? <details className="max-w-lg">
+      {current && <details className="max-w-lg">
         <summary className="cursor-pointer py-2 text-sm text-link">改用其他新邮箱</summary>
         {form}
-      </details> : form}
+      </details>}
+      {(!id || readProblem?.code === "FLOW_EXPIRED") && form}
       <p className="field-hint">
         无法使用旧邮箱？联系 <a className="text-link underline" href="mailto:support@cqu.moe">support@cqu.moe</a> 申诉。
       </p>

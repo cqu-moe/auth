@@ -112,11 +112,14 @@ it("replacing a change-email application invalidates its proofs and shares the o
   const start = async (local: string) => {
     const res = await current.call("security/email-changes", { newEmail: local + "@example.test" });
     expect(res.status).toBe(200);
-    return (await res.json<{ data: { flowId: string; resendAt: string } }>()).data;
+    return (await res.json<{ data: { flowId: string; resendAt: string; emailSent: boolean } }>()).data;
   };
   const first = await start("first");
   const stale = emailToken(user.email);
   const second = await start("second");
+  expect(first.emailSent).toBe(true);
+  expect(second.emailSent).toBe(false);
+  expect(await (await current.call("flows/" + second.flowId)).json()).toMatchObject({ data: { emailSent: false } });
   expect(second.resendAt).toBe(first.resendAt);
   expect((await current.call("email-proofs/preview", { token: stale })).ok).toBe(false);
   expect((await current.call("flows/" + first.flowId)).ok).toBe(false);
@@ -128,7 +131,9 @@ it("replacing a change-email application invalidates its proofs and shares the o
   )
     .bind(user.email)
     .run();
-  expect((await current.call("flows/" + second.flowId + "/resend", {})).status).toBe(200);
+  const resent = await current.call("flows/" + second.flowId + "/resend", {});
+  expect(resent.status).toBe(200);
+  expect(await resent.json()).toMatchObject({ data: { emailSent: true } });
   expect(messageCount()).toBe(2);
   expect(
     await (await current.call("email-proofs/preview", { token: emailToken(user.email) })).json(),

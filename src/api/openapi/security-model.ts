@@ -111,8 +111,8 @@ const flowState = object({
   expiresAt: isoDateTime,
   // Registration only: lets the original browser restore its registration page.
   email: { type: "string", format: "email" },
-  // Registration awaiting_email only: another application may own the shared
-  // mailbox cooldown, in which case this application has no live mail yet.
+  // Registration and email changes: whether this waiting stage has its own
+  // live message, even if another application holds the mailbox cooldown.
   emailSent: { type: "boolean" },
   // change_email only: the target whose ownership still has to be proven.
   targetEmail: { type: "string", format: "email" },

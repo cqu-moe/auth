@@ -344,3 +344,30 @@ it.each([200, 410])("ignores a late registration response (%s) after switching e
     expect(container.querySelector("#password")).not.toBeNull();
   } finally { request.mockRestore(); }
 });
+
+it.each(["entry", "request", "direct"] as const)("stays on login after leaving a pending Passkey recovery %s", async step => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  if (step === "entry") vi.stubGlobal("PublicKeyCredential", undefined);
+  if (step !== "direct") vi.mocked(getAuthEntry).mockImplementationOnce(async () => {
+    if (step === "entry") await held;
+    return { next: "login", methods: ["passkey"] };
+  });
+  const network = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    await held;
+    return Response.json({ data: { flowId: "abandoned", purpose: "passkey_recovery", stage: "awaiting_email" } });
+  });
+  try {
+    await renderPage(<Routes>
+      <Route path="/recover" element={<Recover />} /><Route path="/login" element={<p>登录页</p>} />
+    </Routes>, step === "direct" ? "/recover?method=passkey" : "/recover");
+    setInput(step === "direct" ? "#recover-key-email" : "#email", "recovery@example.test");
+    await act(async () => container.querySelector("form")!.requestSubmit());
+    expect(network).toHaveBeenCalledTimes(step === "entry" ? 0 : 1);
+    await act(async () => anchor(step === "direct" ? "登录" : "返回登录")!.click());
+    expect(container.textContent).toContain("登录页");
+    await act(async () => release());
+    expect(container.querySelector("[data-location]")?.textContent).toBe("/login");
+    expect(network).toHaveBeenCalledTimes(step === "entry" ? 0 : 1);
+  } finally { network.mockRestore(); }
+});

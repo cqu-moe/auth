@@ -59,6 +59,33 @@ it("stops polling an expired Passkey recovery and offers a new request", async (
   expect(container.querySelector('button[type="submit"]')).toBeNull();
 });
 
+it("keeps the replacement email form out of a pending or retrying lookup", async () => {
+  let fail!: (error: Error) => void;
+  vi.spyOn(globalThis, "fetch")
+    .mockImplementationOnce(() => new Promise<Response>((_, reject) => { fail = reject; }))
+    .mockResolvedValueOnce(Response.json({ code: "FLOW_EXPIRED", message: "申请已失效" }, { status: 410 }));
+  await render(<ChangeEmail />);
+  expect(container.querySelector("form")).toBeNull();
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("正在读取");
+  await act(async () => fail(new TypeError("offline")));
+  expect(container.textContent).toContain("正在自动重试");
+  expect(container.querySelector("form")).toBeNull();
+  await tick(3000);
+  expect(container.querySelector("#new-email")).not.toBeNull();
+});
+
+it.each(["awaiting_old_email", "awaiting_new_email"])("only asks users to open mail actually sent for %s", async stage => {
+  const flow = { flowId: "example", stage, expiresAt: new Date(Date.now() + 3600000).toISOString() };
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ data: { ...flow, emailSent: false } }))
+    .mockResolvedValueOnce(Response.json({ data: { ...flow, emailSent: true } }));
+  await render(<ChangeEmail />);
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("尚未发送");
+  expect(container.querySelector("details")?.open).toBe(false);
+  await tick(3000);
+  expect(container.querySelector('[role="status"]')?.textContent).toContain(stage === "awaiting_old_email" ? "请打开旧邮箱" : "请打开新邮箱");
+});
+
 it.each([null, "email_verified", "bind_passkey"])("protects recovery codes without WebAuthn at stage %s", async stage => {
   vi.stubGlobal("PublicKeyCredential", undefined);
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(

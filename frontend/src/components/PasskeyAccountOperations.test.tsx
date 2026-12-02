@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "@cqu-moe/ui";
 import { click, cleanupUi, renderUi, setInputValue, submit } from "../lib/api/quicklogin.testbots";
 import SecurityPassword from "../pages/SecurityPassword";
 import TwoFactorSettings from "../pages/TwoFactorSettings";
 import { PersonalSudoGate } from "../pages/AccountSecurity";
+import RecoveryCodeSettings from "./RecoveryCodeSettings";
+import { saveIssuedCodes } from "../lib/save-issued-codes";
 import RecoveryCodeDelivery from "./RecoveryCodeDelivery";
 
 const state = vi.hoisted(() => ({ enabled: true, refetch: vi.fn(async () => undefined) }));
+vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 vi.mock("../lib/auth-client", () => ({ authClient: {
-  useSession: () => ({ data: { session: { id: "session" }, user: { twoFactorEnabled: state.enabled, role: "user" } }, refetch: state.refetch }),
+  useSession: () => ({ data: { session: { id: "session" }, user: { id: "account", twoFactorEnabled: state.enabled, role: "user" } }, refetch: state.refetch }),
   getSession: async () => ({}),
   passkey: { listUserPasskeys: async () => ({ data: [], error: null }) },
 } }));
@@ -117,4 +120,65 @@ it("keeps regenerated codes available to save when the sudo grant expires", asyn
   await click(dialog.querySelector('[role="checkbox"]')!);
   await click(done);
   expect(document.body.textContent).not.toContain("new-code");
+});
+
+it("resumes one regeneration across route changes until the user saves that batch", async () => {
+  let complete!: (value: Response) => void;
+  const generate = vi.fn(() => new Promise<Response>(resolve => { complete = resolve; }));
+  vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    if (String(input).endsWith("/generate-backup-codes")) return generate();
+    return Response.json({ data: { allowedActions: ["manage_recovery_codes"], recoveryCodesRemaining: 4 } });
+  });
+  const container = await render(<>
+    <RecoveryCodeDelivery />
+    <Routes>
+      <Route index element={<><Link to="/away">离开</Link><RecoveryCodeSettings /></>} />
+      <Route path="away" element={<Link to="/">返回</Link>} />
+    </Routes>
+  </>);
+  await click(await button(container, "重新生成恢复码"));
+  await click(container.querySelector("a")!);
+  await click(container.querySelector("a")!);
+  const action = container.querySelector<HTMLButtonElement>("button")!;
+  expect(action.disabled).toBe(true);
+  action.click();
+  expect(generate).toHaveBeenCalledOnce();
+  await act(async () => complete(Response.json({ backupCodes: ["fresh-one", "fresh-two"] })));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("fresh-one");
+  const done = await button(dialog, "完成设置");
+  expect(done.disabled).toBe(true);
+  await click(dialog.querySelector('[role="checkbox"]')!);
+  await click(done);
+  expect((await button(container, "重新生成恢复码")).disabled).toBe(false);
+  expect(container.querySelector(".security-recovery-count strong")?.textContent).toBe("2");
+  expect(generate).toHaveBeenCalledOnce();
+});
+
+it("only acknowledges the latest issued batch when a regeneration response arrives out of order", async () => {
+  let complete!: (response: Response) => void;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    if (String(input).endsWith("/generate-backup-codes")) return new Promise<Response>(resolve => { complete = resolve; });
+    return Response.json({ data: { allowedActions: ["manage_recovery_codes"], recoveryCodesRemaining: 2 } });
+  });
+  const container = await render(<><RecoveryCodeDelivery /><RecoveryCodeSettings /></>);
+  await click(await button(container, "重新生成恢复码"));
+  const firstSaved = vi.fn();
+  await act(async () => { void saveIssuedCodes(["first-batch"]).then(firstSaved); });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  await click(dialog.querySelector('[role="checkbox"]')!);
+  const latestSaved = vi.fn();
+  await act(async () => { void saveIssuedCodes(["replacement-batch"]).then(latestSaved); });
+  await act(async () => complete(Response.json({ backupCodes: ["late-batch"] })));
+  expect(dialog.textContent).toContain("replacement-batch");
+  expect(dialog.textContent).not.toContain("late-batch");
+  const done = await button(dialog, "完成设置");
+  expect(done.disabled).toBe(true);
+  expect(firstSaved).not.toHaveBeenCalled();
+  expect(latestSaved).not.toHaveBeenCalled();
+  await click(dialog.querySelector('[role="checkbox"]')!);
+  await click(done);
+  expect(firstSaved).toHaveBeenCalledOnce();
+  expect(latestSaved).toHaveBeenCalledOnce();
+  expect((await button(container, "重新生成恢复码")).disabled).toBe(false);
 });

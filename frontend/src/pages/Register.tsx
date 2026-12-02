@@ -100,7 +100,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
         if (!token) return;
         const { data } = await securityRequest<FlowResponse>("registration/requests", {
           email: email.trim(), ...(invitation ? { invitationCode: invitation } : {}),
-        }, "POST", { [TURNSTILE_TOKEN_HEADER]: token });
+        }, "POST", { [TURNSTILE_TOKEN_HEADER]: token }).finally(turnstile.reset);
         if (!handoff.canRetry()) return;
         setFlow(data);
         const query = new URLSearchParams(params);
@@ -125,7 +125,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
           const token = await turnstile.getToken();
           if (!token) return;
           result = await securityRequest("sign-up/email", { flowId: flow.flowId, email, name: name.trim(), password },
-            "POST", { [TURNSTILE_TOKEN_HEADER]: token });
+            "POST", { [TURNSTILE_TOKEN_HEADER]: token }).finally(turnstile.reset);
         }
         setPassword("");
         setConfirmation("");
@@ -142,10 +142,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
       }
     } finally {
       submitting.current = false;
-      if (handoff.canRetry()) {
-        setBusy(false);
-        if (stage === "request" || (stage === "email_verified" && !passkey)) turnstile.reset();
-      }
+      if (handoff.canRetry()) setBusy(false);
     }
   }
 
