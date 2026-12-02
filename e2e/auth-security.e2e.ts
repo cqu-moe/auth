@@ -248,6 +248,11 @@ test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected a
   expect(await browser.evaluate(() => performance.timeOrigin)).toBe(entryDocument);
   await app.open('/two-factor');
   await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
+  const page = surface().page();
+  const otp = page.locator('#twoFactorCode');
+  await otp.focus();
+  await page.keyboard.insertText('012 345');
+  expect(await otp.inputValue()).toBe('012345');
   await browser.locator('#twoFactorCode').fill(secrets.get('wrongMfaTotp'));
   await screen.getByRole('button', '完成验证').click();
   await expect(screen.getByText('验证码不正确')).toBeVisible();

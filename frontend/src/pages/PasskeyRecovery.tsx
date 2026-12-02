@@ -50,8 +50,12 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
       : <EntryFormPending message="正在读取找回申请…" />;
   }
   const stage = !id ? "request" : readProblem?.terminal || !flow ? "expired" : recoveryStep(flow);
+  if (stage !== "expired" && stage !== "completed" && !browserSupportsWebAuthn()) {
+    return <PassportStep title="找回 Passkey" description="当前浏览器无法创建 Passkey，请在支持 Passkey 的浏览器中发起找回申请。">
+      <Link className="text-sm text-link" to={login}>返回登录</Link>
+    </PassportStep>;
+  }
   const { title, description, action } = steps[stage];
-  const unsupported = stage === "bind_passkey" && !browserSupportsWebAuthn();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,11 +108,10 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
       </div>}
       {error && <p role="alert" id="recover-key-error" className="field-error">{error}</p>}
       {readProblem && <p role="status" className="text-sm text-muted-foreground">{readProblem.message}</p>}
-      {unsupported && <p role="status" className="text-sm">当前浏览器无法创建 Passkey，请在支持 Passkey 的浏览器重新发起找回申请。</p>}
-      {action && !unsupported && <Button className="w-full" disabled={busy} type="submit">{busy ? "正在处理…" : action}</Button>}
+      {action && <Button className="w-full" disabled={busy} type="submit">{busy ? "正在处理…" : action}</Button>}
     </form>
     {id && stage === "awaiting_email" && <ResendFlowEmail flowId={id} resendAt={flow?.resendAt} />}
-    {id && (stage === "expired" || unsupported || error) && <Link className="mt-3 text-sm text-link" to={withRedirectParam("/recover?method=passkey", redirect)}>重新开始找回</Link>}
+    {id && (stage === "expired" || error) && <Link className="mt-3 text-sm text-link" to={withRedirectParam("/recover?method=passkey", redirect)}>重新开始找回</Link>}
     {stage === "completed" && <Button asChild className="w-full"><Link to={login}>返回登录</Link></Button>}
     {(stage === "request" || stage === "email_verified") && <p className="mt-4 text-sm text-muted-foreground">没有恢复码？请联系 <a className="text-link" href="mailto:support@cqu.moe">support@cqu.moe</a>。</p>}
   </PassportStep>;

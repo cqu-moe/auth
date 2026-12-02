@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { createElement } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { act, createElement } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ThemeProvider } from "@cqu-moe/ui";
 import { click, cleanupUi, renderUi, setInputValue, submit } from "../lib/api/quicklogin.testbots";
 import SecurityPassword from "../pages/SecurityPassword";
 import TwoFactorSettings from "../pages/TwoFactorSettings";
+import { PersonalSudoGate } from "../pages/AccountSecurity";
+import RecoveryCodeDelivery from "./RecoveryCodeDelivery";
 
 const state = vi.hoisted(() => ({ enabled: true, refetch: vi.fn(async () => undefined) }));
 vi.mock("../lib/auth-client", () => ({ authClient: {
-  useSession: () => ({ data: { user: { twoFactorEnabled: state.enabled, role: "user" } }, refetch: state.refetch }),
+  useSession: () => ({ data: { session: { id: "session" }, user: { twoFactorEnabled: state.enabled, role: "user" } }, refetch: state.refetch }),
   getSession: async () => ({}),
   passkey: { listUserPasskeys: async () => ({ data: [], error: null }) },
 } }));
@@ -19,7 +21,7 @@ vi.stubGlobal("matchMedia", (query: string) => ({
   addListener: () => undefined, removeListener: () => undefined,
   addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => false,
 }));
-afterEach(async () => { await cleanupUi(); vi.restoreAllMocks(); });
+afterEach(async () => { await cleanupUi(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 function render(element: React.ReactElement) {
   return renderUi(createElement(ThemeProvider, null, createElement(MemoryRouter, null, element)));
@@ -87,17 +89,32 @@ it.each(["enable", "disable"] as const)("keeps the %s operation on the server-ve
   expect(submitted.every(({ body }) => !("password" in body) && !("currentPassword" in body))).toBe(true);
 });
 
-it("regenerates recovery codes through the sudo-protected endpoint and reveals them once", async () => {
+it("keeps regenerated codes available to save when the sudo grant expires", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const expires = Date.now() + 15 * 60_000;
   const submitted: Array<{ path: string; body: Record<string, unknown> }> = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const path = recordRequest(submitted, input, init);
+    if (path === "security/status") return Response.json({ verified: true, expiresAt: new Date(expires).toISOString() });
     if (path === "security/overview") return Response.json({ data: { allowedActions: ["manage_recovery_codes"], recoveryCodesRemaining: 4 } });
     if (path === "two-factor/generate-backup-codes") return Response.json({ backupCodes: ["new-code"] });
     return Response.json({});
   });
-  const container = await render(createElement(TwoFactorSettings));
+  const container = await render(<>
+    <RecoveryCodeDelivery />
+    <Routes><Route element={<PersonalSudoGate />}><Route index element={<TwoFactorSettings />} /></Route></Routes>
+  </>);
   await click(await button(container, "重新生成恢复码"));
-  await vi.waitFor(() => expect(container.textContent).toContain("new-code"));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("new-code");
   expect(submitted[submitted.length - 1]?.path).toBe("two-factor/generate-backup-codes");
   expect(submitted[submitted.length - 1]?.body).toEqual({});
+  await act(() => vi.advanceTimersByTimeAsync(15 * 60_000));
+  expect(container.textContent).toContain("验证身份后继续");
+  expect(document.body.contains(dialog)).toBe(true);
+  const done = await button(dialog, "完成设置");
+  expect(done.disabled).toBe(true);
+  await click(dialog.querySelector('[role="checkbox"]')!);
+  await click(done);
+  expect(document.body.textContent).not.toContain("new-code");
 });

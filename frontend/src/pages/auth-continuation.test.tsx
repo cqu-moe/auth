@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider } from "@cqu-moe/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withRedirectParam } from "../lib/post-login-redirect";
+import { getAuthEntry } from "../lib/api/auth-entry";
 import EntryLayout from "../components/EntryLayout";
 import Login from "./Login";
 import Register from "./Register";
@@ -61,7 +62,7 @@ vi.mock("../lib/auth-client", () => ({
 }));
 
 vi.mock("../lib/api/auth-entry", () => ({
-  getAuthEntry: async () => ({ next: "login", methods: ["password", "passkey"] }),
+  getAuthEntry: vi.fn(async () => ({ next: "login", methods: ["password", "passkey"] })),
 }));
 vi.mock("../lib/api/passkey-login", () => ({ signInWithEmailPasskey: authMocks.passkey }));
 
@@ -321,5 +322,25 @@ it("keeps the selected email and return target while a registration waits for pr
     expect(container.textContent).toContain("验证注册邮箱");
     expect(container.querySelector("[data-location]")?.textContent).toContain("registration=pending");
     expect(anchor("更换邮箱")?.getAttribute("href")).toBe(withRedirectParam("/login",binding));
+  } finally { request.mockRestore(); }
+});
+
+it.each([200, 410])("ignores a late registration response (%s) after switching emails", async status => {
+  vi.mocked(getAuthEntry).mockResolvedValueOnce({ next: "register", invitationRequired: false });
+  let finish!: (response: Response) => void;
+  const request = vi.spyOn(globalThis, "fetch").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  try {
+    await renderPage(<Login />, "/login");
+    await selectEmail();
+    await act(async () => container.querySelector("form")!.requestSubmit());
+    expect(request).toHaveBeenCalledOnce();
+    await act(async () => anchor("更换邮箱")!.click());
+    setInput("#email", "another@example.test");
+    await act(async () => container.querySelector("form")!.requestSubmit());
+    const body = status === 200 ? { data: { flowId: "old-registration" } } : { code: "FLOW_EXPIRED" };
+    await act(async () => finish(Response.json(body, { status })));
+    expect(container.querySelector("[data-location]")?.textContent).toBe("/login");
+    expect(container.querySelector<HTMLInputElement>("#email")?.value).toBe("another@example.test");
+    expect(container.querySelector("#password")).not.toBeNull();
   } finally { request.mockRestore(); }
 });

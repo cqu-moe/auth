@@ -4,6 +4,7 @@ import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { useEffect, useState, FormEvent, useRef } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { MailCheck } from "lucide-react";
 import { ActionButton, Alert, AlertDescription, AlertTitle, Button, Input, Label } from "@cqu-moe/ui";
 import PassportStep from "../components/PassportStep";
@@ -98,9 +99,14 @@ function PasswordRecovery() {
     let verificationToken: string | null = null;
     try {
       const entry = sent ? null : await getAuthEntry(email);
+      const passkeyOnly = entry?.methods?.includes("passkey") && !entry.methods.includes("password");
+      if (passkeyOnly && !browserSupportsWebAuthn()) {
+        navigate(withRedirectParam("/recover?method=passkey", postLoginRedirect), { replace: true });
+        return;
+      }
       verificationToken = await verification.getToken();
       if (!verificationToken) return;
-      if (entry?.methods?.includes("passkey") && !entry.methods.includes("password")) {
+      if (passkeyOnly) {
         const result = await requestPasskeyRecovery(email, verificationToken);
         navigate(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(result.data.flowId), postLoginRedirect), { replace: true });
         return;

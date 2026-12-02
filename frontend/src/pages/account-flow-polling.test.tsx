@@ -15,6 +15,7 @@ let container: HTMLElement;
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("PublicKeyCredential", class {});
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -24,8 +25,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-const render = (element: ReactNode) => act(async () => {
-  root.render(<MemoryRouter initialEntries={["/?flow=example"]}>{element}</MemoryRouter>);
+const render = (element: ReactNode, entry = "/?flow=example") => act(async () => {
+  root.render(<MemoryRouter initialEntries={[entry]}>{element}</MemoryRouter>);
 });
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
@@ -56,6 +57,17 @@ it("stops polling an expired Passkey recovery and offers a new request", async (
   expect(fetcher).toHaveBeenCalledOnce();
   expect(container.textContent).toContain("重新开始找回");
   expect(container.querySelector('button[type="submit"]')).toBeNull();
+});
+
+it.each([null, "email_verified", "bind_passkey"])("protects recovery codes without WebAuthn at stage %s", async stage => {
+  vi.stubGlobal("PublicKeyCredential", undefined);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({ data: { purpose: "passkey_recovery", stage } }),
+  );
+  await render(<PasskeyRecovery />, stage ? "/?flow=example" : "/");
+  expect(container.textContent).toContain("当前浏览器无法创建 Passkey");
+  expect(container.querySelector("form")).toBeNull();
+  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(stage ? ["GET"] : []);
 });
 
 it("recovers legacy email polling but submits the login completion only once", async () => {

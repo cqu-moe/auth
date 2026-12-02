@@ -139,7 +139,6 @@ export function VerificationCodeInput({
         inputMode="numeric"
         autoComplete="one-time-code"
         pattern="[0-9]{6}"
-        maxLength={6}
         required
         readOnly={readOnly}
         disabled={disabled}

@@ -101,6 +101,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
         const { data } = await securityRequest<FlowResponse>("registration/requests", {
           email: email.trim(), ...(invitation ? { invitationCode: invitation } : {}),
         }, "POST", { [TURNSTILE_TOKEN_HEADER]: token });
+        if (!handoff.canRetry()) return;
         setFlow(data);
         const query = new URLSearchParams(params);
         query.delete("code");
@@ -131,6 +132,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
         await completion.finish(result);
       }
     } catch (cause) {
+      if (!handoff.canRetry()) return;
       if (cause instanceof SecurityRequestError && ["EMAIL_UNAVAILABLE", "EMAIL_ALREADY_REGISTERED", "FLOW_EXPIRED"].includes(cause.code ?? "")) {
         restart();
       } else if (cause instanceof Error && cause.name === "NotAllowedError") {

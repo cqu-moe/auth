@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, AlertDescription, Button } from "@cqu-moe/ui";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
+import { securityRequest } from "../lib/security-request";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "./TurnstileVerification";
 
@@ -23,22 +24,14 @@ export default function ResendFlowEmail({ flowId, resendAt }: { flowId: string; 
     try {
       const token = await verification.getToken();
       if (!token) return;
-      const response = await fetch(`/api/v1/auth/flows/${encodeURIComponent(flowId)}/resend`, {
-        method: "POST",
-        headers: { "content-type": "application/json", [TURNSTILE_TOKEN_HEADER]: token },
-        body: "{}",
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        if (result.code === "SUDO_REQUIRED") window.dispatchEvent(new Event("auth:sudo-ended"));
-        throw new Error(result.message ?? "重新发送失败，请稍后重试");
-      }
+      const { data } = await securityRequest<{ data: { resendAt: string } }>(
+        `flows/${encodeURIComponent(flowId)}/resend`, {}, "POST", { [TURNSTILE_TOKEN_HEADER]: token },
+      ).finally(verification.reset);
       setNow(Date.now());
-      setNext(Date.parse(result.data.resendAt));
+      setNext(Date.parse(data.resendAt));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "重新发送失败，请检查网络后重试");
     } finally {
-      verification.reset();
       setBusy(false);
     }
   }
