@@ -1,23 +1,24 @@
 import { useLayoutEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { isExternalHttpTarget } from "./post-login-redirect";
 
 /** Keep the submitting step locked until it leaves, and ignore late replies after Back. */
 export function useAuthHandoff() {
   const navigate = useNavigate();
-  const active = useRef(true);
+  const { key } = useLocation();
+  const active = useRef<string | null>(key);
   useLayoutEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
+    active.current = key;
+    return () => { active.current = null; };
+  }, [key]);
 
   return {
-    canRetry: () => active.current,
+    canRetry: () => active.current === key,
     go(destination: string) {
-      if (!active.current) return;
+      if (active.current !== key) return;
+      active.current = null;
       if (isExternalHttpTarget(destination)) window.location.replace(destination);
       else navigate(destination, { replace: true });
-      active.current = false;
     },
   };
 }

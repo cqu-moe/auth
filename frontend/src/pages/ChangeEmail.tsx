@@ -4,6 +4,7 @@ import { Button, Alert, AlertDescription, Input, Label } from "@cqu-moe/ui";
 import { useLocation, useNavigate } from "react-router-dom";
 import { securityRequest } from "../lib/security-request";
 import { authClient } from "../lib/auth-client";
+import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { SecurityPage } from "./AccountSecurity";
 import ResendFlowEmail from "../components/ResendFlowEmail";
 
@@ -16,6 +17,7 @@ const stageMessage = {
 export default function ChangeEmail() {
   const location = useLocation();
   const navigate = useNavigate();
+  const handoff = useAuthHandoff();
   const currentEmail = authClient.useSession().data?.user.email;
   const id = new URLSearchParams(location.search).get("flow");
   const [flow, setFlow] = useState<Flow | null>(null);
@@ -32,10 +34,11 @@ export default function ChangeEmail() {
     setError("");
     try {
       const { data } = await securityRequest<{ data: Flow }>("security/email-changes", { newEmail: email });
+      if (!handoff.canRetry()) return;
       setFlow(data);
       navigate("?flow=" + encodeURIComponent(data.flowId), { replace: true });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "无法提交");
+      if (handoff.canRetry()) setError(e instanceof Error ? e.message : "无法提交");
     } finally {
       setBusy(false);
     }
@@ -96,10 +99,11 @@ export default function ChangeEmail() {
                 setBusy(true);
                 try {
                   await securityRequest("security/email-changes/" + current.flowId + "/commit", {});
-                  navigate("/settings/security/email", { replace: true });
+                  if (handoff.canRetry()) navigate("/settings/security/email", { replace: true });
+                  authClient.$store.notify("$sessionSignal");
                   window.dispatchEvent(new Event("auth:sudo-ended"));
                 } catch (e) {
-                  setError(e instanceof Error ? e.message : "提交失败");
+                  if (handoff.canRetry()) setError(e instanceof Error ? e.message : "提交失败");
                 } finally {
                   setBusy(false);
                 }

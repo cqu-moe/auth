@@ -13613,6 +13613,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     }
@@ -22797,7 +22801,8 @@
                       "required": [
                         "session",
                         "user",
-                        "backupCodes"
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
                       ],
                       "properties": {
                         "session": {
@@ -22813,6 +22818,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     }
@@ -23113,6 +23122,10 @@
                             "minLength": 1
                           }
                         },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
                         "sessionRotated": {
                           "type": "boolean"
                         }
@@ -23124,7 +23137,8 @@
                       "required": [
                         "verified",
                         "user",
-                        "backupCodes"
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
                       ],
                       "properties": {
                         "verified": {
@@ -23140,6 +23154,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     },
@@ -30479,6 +30497,46 @@
                       "type": "object",
                       "additionalProperties": false,
                       "required": [
+                        "redirect",
+                        "token",
+                        "user",
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
+                      ],
+                      "properties": {
+                        "redirect": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "token": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "user": {
+                          "$ref": "#/components/schemas/AuthUser"
+                        },
+                        "backupCodes": {
+                          "type": "array",
+                          "writeOnly": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
                         "flowId",
                         "purpose",
                         "stage",
@@ -32387,7 +32445,8 @@
                   "additionalProperties": false,
                   "required": [
                     "status",
-                    "backupCodes"
+                    "backupCodes",
+                    "recoveryCodeOwnerId"
                   ],
                   "properties": {
                     "status": {
@@ -32400,6 +32459,10 @@
                         "type": "string",
                         "minLength": 1
                       }
+                    },
+                    "recoveryCodeOwnerId": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   }
                 }
@@ -32926,6 +32989,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     }
@@ -33224,6 +33291,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     },
@@ -33245,6 +33316,7 @@
                       "required": [
                         "status",
                         "backupCodes",
+                        "recoveryCodeOwnerId",
                         "sessionRotated"
                       ],
                       "properties": {
@@ -33258,6 +33330,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         },
                         "sessionRotated": {
                           "type": "boolean"

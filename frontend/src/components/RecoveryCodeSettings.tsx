@@ -6,10 +6,10 @@ import { authClient } from "../lib/auth-client";
 import SettingsCard from "./SettingsCard";
 
 export default function RecoveryCodeSettings() {
-  const [remaining, setRemaining] = useState<number | null>(null);
-  const [enabled, setEnabled] = useState(false);
+  const [overview, setOverview] = useState<{ allowedActions: string[]; recoveryCodesRemaining: number } | null>(null);
   const userId = authClient.useSession().data?.user.id;
   const [generation, setGeneration] = useState(() => pendingCodeRegeneration(userId));
+  const [revision, setRevision] = useState(0);
   const busy = Boolean(generation);
   const [error, setError] = useState("");
   const { hash } = useLocation();
@@ -21,29 +21,34 @@ export default function RecoveryCodeSettings() {
     const abort = new AbortController();
     (async () => {
       const response = await fetch("/api/v1/auth/security/overview", { cache: "no-store", signal: abort.signal });
+      if (abort.signal.aborted) return;
       if (response.status === 403) { window.dispatchEvent(new Event("auth:sudo-ended")); return; }
       if (!response.ok) throw new Error();
       const { data } = await response.json();
-      setEnabled(data.allowedActions.includes("manage_recovery_codes"));
-      setRemaining(data.recoveryCodesRemaining);
-    })().catch(() => { if (!abort.signal.aborted) setError("无法读取恢复码余量"); });
+      if (abort.signal.aborted) return;
+      setOverview(data);
+    })().catch(() => {
+      if (abort.signal.aborted) return;
+      setOverview(null);
+      setError("无法读取恢复码余量");
+    });
     return () => abort.abort();
-  }, []);
+  }, [userId, revision]);
   useEffect(() => {
     if (!generation) return;
     let active = true;
     void generation.then(
-      count => { if (active) setRemaining(count); },
+      saved => { if (active && saved) setRevision(n => n + 1); },
       () => { if (active) setError("重新生成失败，请重试"); },
     ).then(() => { if (active) setGeneration(undefined); });
     return () => { active = false; };
   }, [generation]);
   return <SettingsCard title="恢复码" headingId="recovery-codes">
-    {remaining === null && !error && <p role="status" className="field-hint">正在读取恢复码…</p>}
+    {!overview && !error && <p role="status" className="field-hint">正在读取恢复码…</p>}
     {error && <Alert variant="destructive"><AlertDescription role="alert">{error}</AlertDescription></Alert>}
-    {remaining !== null && (enabled ? <div className="grid gap-3">
+    {overview && (overview.allowedActions.includes("manage_recovery_codes") ? <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="security-recovery-count" data-empty={remaining === 0}>剩余 <strong>{remaining}</strong> 枚恢复码</p>
+        <p className="security-recovery-count" data-empty={overview.recoveryCodesRemaining === 0}>剩余 <strong>{overview.recoveryCodesRemaining}</strong> 枚恢复码</p>
         <ActionButton
           variant="outline"
           onClick={() => {

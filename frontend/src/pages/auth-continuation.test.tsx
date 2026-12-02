@@ -7,6 +7,8 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider } from "@cqu-moe/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withRedirectParam } from "../lib/post-login-redirect";
+import { startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser";
+import type { Delivery } from "../lib/save-issued-codes";
 import { getAuthEntry } from "../lib/api/auth-entry";
 import EntryLayout from "../components/EntryLayout";
 import Login from "./Login";
@@ -42,7 +44,7 @@ const authMocks = vi.hoisted(() => ({
 vi.mock("../lib/refresh-login-session", () => ({
   refreshLoginSession: async () => {
     await authMocks.refetch();
-    return { user: { emailVerified: true } };
+    return { user: { id: "current-user", emailVerified: true } };
   },
 }));
 
@@ -65,6 +67,10 @@ vi.mock("../lib/api/auth-entry", () => ({
   getAuthEntry: vi.fn(async () => ({ next: "login", methods: ["password", "passkey"] })),
 }));
 vi.mock("../lib/api/passkey-login", () => ({ signInWithEmailPasskey: authMocks.passkey }));
+vi.mock("@simplewebauthn/browser", async importOriginal => ({
+  ...await importOriginal<typeof import("@simplewebauthn/browser")>(),
+  startRegistration: vi.fn(),
+}));
 
 async function selectEmail() {
   setInput("#email", "user@example.com");
@@ -125,6 +131,51 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+});
+
+it.each(["options", "credential"] as const)("leaving registration during %s ends the Passkey operation", async stage => {
+  const flow = { purpose: "registration", flowId: "signup", stage: "email_verified", email: "user@example.test" };
+  let finishOptions!: (response: Response) => void;
+  let finishCredential!: (credential: Awaited<ReturnType<typeof startRegistration>>) => void;
+  const request = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: flow }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishOptions = resolve; }));
+  const cancel = vi.spyOn(WebAuthnAbortService, "cancelCeremony");
+  vi.mocked(startRegistration).mockImplementation(() => new Promise(resolve => { finishCredential = resolve; }));
+  try {
+    await renderPage(<Login />, "/login?registration=signup");
+    const create = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "创建 Passkey")!;
+    await act(async () => create.click());
+    if (stage === "credential") await act(async () => finishOptions(Response.json({})));
+    await act(async () => anchor("更换邮箱")!.click());
+    if (stage === "options") await act(async () => finishOptions(Response.json({})));
+    else await act(async () => finishCredential({ id: "fixture", rawId: "fixture", type: "public-key",
+      clientExtensionResults: {}, response: { clientDataJSON: "", attestationObject: "" } }));
+    expect(startRegistration).toHaveBeenCalledTimes(stage === "credential" ? 1 : 0);
+    expect(cancel).toHaveBeenCalledTimes(stage === "credential" ? 1 : 0);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("[data-location]")?.textContent).toBe("/login");
+  } finally { request.mockRestore(); cancel.mockRestore(); }
+});
+
+it.each(["current-user", "previous-user"])("checks the issuing identity before continuing a login for %s", async owner => {
+  const batch = { user: { emailVerified: true }, backupCodes: ["fixture-marker"], recoveryCodeOwnerId: owner };
+  authMocks.passkey.mockResolvedValueOnce({ data: batch, error: null });
+  const deliveries: Delivery[] = [];
+  const receive = (event: Event) => { deliveries.push((event as CustomEvent<Delivery>).detail); };
+  window.addEventListener("auth:save-recovery-codes", receive);
+  try {
+    await renderPage(<Login />, "/login");
+    await selectEmail();
+    const passkey = Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("使用 Passkey 登录"))!;
+    await act(async () => passkey.click());
+    expect(container.querySelector("[data-location]")?.textContent).toBe("/login");
+    expect(deliveries).toHaveLength(owner === "current-user" ? 1 : 0);
+    if (owner === "current-user") {
+      expect(deliveries[0].recoveryCodeOwnerId).toBe(owner);
+      await act(async () => deliveries[0].done(true));
+      expect(container.querySelector("[data-location]")?.textContent).toBe("/settings");
+    }
+  } finally { window.removeEventListener("auth:save-recovery-codes", receive); }
 });
 
 describe("authentication continuation links", () => {

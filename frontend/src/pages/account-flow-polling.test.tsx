@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ChangeEmail from "./ChangeEmail";
 import PasskeyRecovery from "./PasskeyRecovery";
@@ -9,10 +9,15 @@ import LegacyEmailVerification from "../components/LegacyEmailVerification";
 
 vi.mock("./AccountSecurity", () => ({ SecurityPage: ({ children }: { children: ReactNode }) => children }));
 vi.mock("../components/ResendFlowEmail", () => ({ default: () => null }));
+const notify = vi.hoisted(() => vi.fn());
+vi.mock("../lib/auth-client", () => ({ authClient: {
+  useSession: () => ({ data: { user: { email: "current@example.test" } } }), $store: { notify },
+} }));
 
 let root: Root;
 let container: HTMLElement;
 beforeEach(() => {
+  notify.mockClear();
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PublicKeyCredential", class {});
@@ -29,6 +34,27 @@ const render = (element: ReactNode, entry = "/?flow=example") => act(async () =>
   root.render(<MemoryRouter initialEntries={[entry]}>{element}</MemoryRouter>);
 });
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+it.each(["request", "commit"])("keeps the selected page when a change-email %s finishes after navigation", async operation => {
+  const flow = { flowId: "example", stage: "ready_to_commit", expiresAt: new Date().toISOString() };
+  let finish!: (response: Response) => void;
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) =>
+    init?.method === "POST" ? new Promise(resolve => { finish = resolve; }) : Response.json({ data: flow }));
+  const path = "/settings/security/email";
+  await render(<Routes>
+    <Route path={path} element={<><Link to="/away">返回账号安全</Link><ChangeEmail /></>} />
+    <Route path="/away" element={<h1>账号安全</h1>} />
+  </Routes>, operation === "request" ? path : path + "?flow=example");
+  await act(async () => {
+    if (operation === "request") container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    else Array.from(container.querySelectorAll("button")).find(b => b.textContent === "提交换绑")!.click();
+  });
+  expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+  await act(async () => container.querySelector("a")!.click());
+  await act(async () => finish(Response.json({ data: flow })));
+  expect(container.querySelector("h1")?.textContent).toBe("账号安全");
+  expect(notify.mock.calls).toEqual(operation === "commit" ? [["$sessionSignal"]] : []);
+});
 
 it.each([
   { page: <ChangeEmail />, purpose: "change_email", stage: "ready_to_commit", label: "提交换绑" },

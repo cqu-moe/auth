@@ -28,7 +28,10 @@ export async function newRecoveryCodes(db: D1Database, userId: string, legacy?: 
         .bind(crypto.randomUUID(), userId, salt, await codeHash(salt, code));
     }),
   );
-  return { codes, statements: [...clearRecoveryCodes(db, userId), ...entries] };
+  return {
+    delivery: { recoveryCodeOwnerId: userId, backupCodes: codes },
+    statements: [...clearRecoveryCodes(db, userId), ...entries],
+  };
 }
 
 type LegacyFactor = { id: string; userId: string; backupCodes: string; verified: number };
@@ -144,7 +147,7 @@ export async function deliverPendingRecoveryCodes(env: Env, ctx: GenericEndpoint
     .bind(userId)
     .first<{ reason: string }>();
   if (!pending || (pending.reason === "new_passkey" && !passkey)) return;
-  const { codes, statements } = await newRecoveryCodes(env.DATABASE, userId);
+  const { delivery, statements } = await newRecoveryCodes(env.DATABASE, userId);
   try {
     await env.DATABASE.batch([
       env.DATABASE.prepare(
@@ -156,5 +159,5 @@ export async function deliverPendingRecoveryCodes(env: Env, ctx: GenericEndpoint
     if (error instanceof Error && error.message.includes("auth_model_revision.revision")) return;
     throw error;
   }
-  return codes;
+  return delivery;
 }

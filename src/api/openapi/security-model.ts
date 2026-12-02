@@ -34,8 +34,9 @@ const isoDateTime: Schema = { type: "string", format: "date-time" };
 const nonEmptyString: Schema = { type: "string", minLength: 1 };
 const writeOnlyPassword: Schema = { type: "string", writeOnly: true };
 const newPassword: Schema = { ...writeOnlyPassword, minLength: 15 };
-const writeOnlyCodes: Schema = {
-  type: "array", writeOnly: true, items: { type: "string", minLength: 1 },
+const issuedRecoveryCodes = {
+  backupCodes: { type: "array", writeOnly: true, items: { type: "string", minLength: 1 } },
+  recoveryCodeOwnerId: nonEmptyString,
 };
 
 /** Public mail-sending entry points keep the existing human verification header. */
@@ -163,7 +164,7 @@ const legacyMailboxStep = object({
 }, [...flowState.required, "emailVerificationRequired"]);
 const factorLogin = object({
   user: { $ref: "#/components/schemas/AuthUser" }, token: { type: "string" },
-  backupCodes: writeOnlyCodes,
+  ...issuedRecoveryCodes,
 }, ["user", "token"]);
 const sessionWithUser = object({
   session: { $ref: "#/components/schemas/AuthSession" },
@@ -242,7 +243,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       status: { type: "boolean" },
       next: { type: "string", enum: ["session", "password_reset_required", "replace_factor"] },
       reason: { type: "string", enum: ["short", "exposed"] }, retryAfter: { type: "integer" },
-      backupCodes: writeOnlyCodes,
+      ...issuedRecoveryCodes,
     }, ["status", "next"]),
     errors: browserFlowErrors,
   }),
@@ -418,6 +419,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     success: {
       anyOf: [
         sessionUser,
+        object({ ...sessionUser.properties, ...issuedRecoveryCodes }),
         legacyMailboxStep,
         object({
           twoFactorRedirect: { type: "boolean", const: true },
@@ -451,7 +453,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       anyOf: [
         sessionWithUser,
         legacyMailboxStep,
-        object({ ...sessionWithUser.properties, backupCodes: writeOnlyCodes }),
+        object({ ...sessionWithUser.properties, ...issuedRecoveryCodes }),
       ],
     },
     errors: {
@@ -486,9 +488,9 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
         object({
           id: nonEmptyString, name: { type: "string" }, userId: nonEmptyString,
           credentialID: { type: "string" },
-          backupCodes: writeOnlyCodes, sessionRotated: { type: "boolean" },
+          ...issuedRecoveryCodes, sessionRotated: { type: "boolean" },
         }, ["id", "name", "userId", "credentialID"]),
-        object({ verified: { type: "boolean" }, user: { $ref: "#/components/schemas/AuthUser" }, backupCodes: writeOnlyCodes }),
+        object({ verified: { type: "boolean" }, user: { $ref: "#/components/schemas/AuthUser" }, ...issuedRecoveryCodes }),
         object({ status: { type: "boolean" }, next: { type: "string", enum: ["sign_in_with_new_passkey"] } }),
       ],
     },
@@ -686,7 +688,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       anyOf: [
         legacyMailboxStep, factorLogin,
         object({ status: { type: "boolean" } }),
-        object({ status: { type: "boolean" }, backupCodes: writeOnlyCodes, sessionRotated: { type: "boolean" } }),
+        object({ status: { type: "boolean" }, ...issuedRecoveryCodes, sessionRotated: { type: "boolean" } }),
       ],
     },
     errors: {
@@ -717,7 +719,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
         object({
           user: { $ref: "#/components/schemas/AuthUser" },
           token: { type: "string", writeOnly: true },
-          next: { type: "string", enum: ["replace_factor"] }, backupCodes: writeOnlyCodes,
+          next: { type: "string", enum: ["replace_factor"] }, ...issuedRecoveryCodes,
         }, ["user", "token", "next"]),
       ],
     },
@@ -727,7 +729,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     method: "POST", path: "/api/v1/auth/two-factor/generate-backup-codes", auth: "session+sudo", native: true,
     summary: "Regenerate the whole recovery-code group; codes appear only in this response",
     request: object({ password: writeOnlyPassword }, []),
-    success: object({ status: { type: "boolean" }, backupCodes: writeOnlyCodes }),
+    success: object({ status: { type: "boolean" }, ...issuedRecoveryCodes }),
     errors: { ...sudoErrors, "409": ["STRONG_FACTOR_REQUIRED"] },
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
   },

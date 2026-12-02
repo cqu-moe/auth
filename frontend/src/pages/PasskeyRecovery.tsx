@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button, Input, Label } from "@cqu-moe/ui";
-import { browserSupportsWebAuthn, startRegistration } from "@simplewebauthn/browser";
+import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import EntryFormPending from "../components/EntryFormPending";
 import PassportStep from "../components/PassportStep";
 import ResendFlowEmail from "../components/ResendFlowEmail";
@@ -10,6 +10,7 @@ import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-
 import { requestPasskeyRecovery, securityRequest, SecurityRequestError } from "../lib/security-request";
 import { useAccountFlowStatus } from "../lib/use-account-flow-status";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
+import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey-registration";
 import { useTurnstile } from "../lib/use-turnstile";
 
 type Flow = { purpose: string; stage: string; resendAt?: string };
@@ -38,6 +39,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
   const redirect = sanitizePostLoginRedirect(search.get("redirect"));
   const login = withRedirectParam("/login", redirect);
   const handoff = useAuthHandoff();
+  const registerPasskey = useFlowPasskeyRegistration(handoff.canRetry);
   const [email, setEmail] = useState(initialEmail ?? "");
   const [flow, setFlow] = useState<Flow | null>(null);
   const [code, setCode] = useState("");
@@ -74,14 +76,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
         setCode("");
         setFlow(data);
       } else if (id && stage === "bind_passkey") {
-        const optionsJSON = await securityRequest<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
-          "passkey/generate-register-options?flowId=" + encodeURIComponent(id),
-        );
-        if (!handoff.canRetry()) return;
-        const response = await startRegistration({ optionsJSON });
-        if (!handoff.canRetry()) return;
-        await securityRequest("passkey/verify-registration", { response, flowId: id });
-        handoff.go(login);
+        if (await registerPasskey(id)) handoff.go(login);
       }
     } catch (cause) {
       if (cause instanceof SecurityRequestError && cause.code === "FLOW_EXPIRED") {

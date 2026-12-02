@@ -8,24 +8,29 @@ export default function RecoveryCodeDelivery() {
   const [delivery, setDelivery] = useState<Delivery | null>(null);
   const { data: session, isPending } = authClient.useSession();
   const userId = session?.user.id;
-  const latestId = useRef(0);
-  const waiting = useRef(new Set<() => void>());
-  const settle = useCallback(() => {
-    for (const done of waiting.current) done();
+  const latest = useRef<Pick<Delivery, "id" | "recoveryCodeOwnerId"> | null>(null);
+  const waiting = useRef(new Set<Delivery["done"]>());
+  const settle = useCallback((saved: boolean) => {
+    for (const done of waiting.current) done(saved);
     waiting.current.clear();
   }, []);
-  const finish = () => { settle(); setDelivery(null); };
+  const finish = () => { settle(true); setDelivery(null); };
   const receiveDelivery = useEffectEvent((next: Delivery) => {
-    if (next.ownerId && next.ownerId !== userId && (userId || !isPending)) {
-      next.done();
+    // A login refetch can publish to the store before React commits its render.
+    const current = authClient.$store.atoms.session.get();
+    const currentOwner = current.data?.user.id;
+    if (!next.recoveryCodeOwnerId || (next.recoveryCodeOwnerId !== currentOwner && (currentOwner || !current.isPending))) {
+      next.done(false);
       return;
     }
-    if (next.id < latestId.current) {
-      if (waiting.current.size) waiting.current.add(next.done);
-      else next.done();
+    const previous = latest.current;
+    if (previous && next.id < previous.id) {
+      if (previous.recoveryCodeOwnerId === next.recoveryCodeOwnerId && waiting.current.size) waiting.current.add(next.done);
+      else next.done(false);
       return;
     }
-    latestId.current = next.id;
+    if (previous && previous.recoveryCodeOwnerId !== next.recoveryCodeOwnerId) settle(false);
+    latest.current = { id: next.id, recoveryCodeOwnerId: next.recoveryCodeOwnerId };
     waiting.current.add(next.done);
     setDelivery(next);
   });
@@ -34,13 +39,13 @@ export default function RecoveryCodeDelivery() {
     window.addEventListener("auth:save-recovery-codes", receive);
     return () => {
       window.removeEventListener("auth:save-recovery-codes", receive);
-      settle();
+      settle(false);
     };
   }, [settle]);
-  const otherAccount = Boolean(delivery?.ownerId && delivery.ownerId !== userId);
+  const otherAccount = delivery !== null && delivery.recoveryCodeOwnerId !== userId;
   useEffect(() => {
-    if (otherAccount && !isPending && latestId.current === delivery?.id) {
-      settle();
+    if (otherAccount && !isPending && latest.current?.id === delivery?.id) {
+      settle(false);
       setDelivery(null);
     }
   }, [otherAccount, isPending, delivery, settle]);
@@ -57,7 +62,7 @@ export default function RecoveryCodeDelivery() {
         <DialogDescription>请先保存恢复码，再继续当前操作。</DialogDescription>
         <BackupCodes
           key={delivery.id}
-          codes={delivery.codes}
+          codes={delivery.backupCodes}
           onComplete={finish}
         />
       </DialogContent>

@@ -406,7 +406,7 @@ export function legacyLogin(env: Env): BetterAuthPlugin {
             ip: sessionRow.ipAddress,
             userAgent: sessionRow.userAgent,
           });
-          const backupCodes = await deliverPendingRecoveryCodes(
+          const delivery = await deliverPendingRecoveryCodes(
             env,
             ctx,
             user.id,
@@ -414,7 +414,7 @@ export function legacyLogin(env: Env): BetterAuthPlugin {
           );
           await setSessionCookie(ctx, login);
           return ctx.json({
-            data: { status: true, next: recovery ? "replace_factor" : "session", backupCodes },
+            data: { status: true, next: recovery ? "replace_factor" : "session", ...delivery },
           });
         },
       ),

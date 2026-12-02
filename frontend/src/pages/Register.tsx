@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
 import { Fingerprint } from "lucide-react";
-import { startRegistration } from "@simplewebauthn/browser";
+import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey-registration";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import PassportStep from "../components/PassportStep";
 import EntryFormPending from "../components/EntryFormPending";
@@ -33,7 +33,8 @@ export default function Register({ initialEmail = "", invitationRequired = true 
   const flowId = params.get("registration");
   const redirect = sanitizePostLoginRedirect(params.get("redirect"));
   const handoff = useAuthHandoff();
-  const completion = useLoginCompletion(handoff.go, redirect);
+  const registerPasskey = useFlowPasskeyRegistration(handoff.canRetry);
+  const completion = useLoginCompletion(handoff, redirect);
   const [email, setEmail] = useState(initialEmail);
   const [invitation, setInvitation] = useState(() => (params.get("code") ?? "").toUpperCase());
   const [flow, setFlow] = useState<RegistrationFlow | null>(null);
@@ -114,10 +115,8 @@ export default function Register({ initialEmail = "", invitationRequired = true 
       } else if (flow && stage === "email_verified") {
         let result;
         if (passkey) {
-          const options = await securityRequest<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
-            "passkey/generate-register-options?flowId=" + encodeURIComponent(flow.flowId));
-          const response = await startRegistration({ optionsJSON: options });
-          result = await securityRequest("passkey/verify-registration", { flowId: flow.flowId, response, name: name.trim() || "Passkey" });
+          result = await registerPasskey(flow.flowId, name.trim() || "Passkey");
+          if (!result) return;
         } else {
           if (!name.trim()) throw new Error("请输入昵称");
           if (Array.from(password).length < 15) throw new Error("密码至少需要 15 个字符");

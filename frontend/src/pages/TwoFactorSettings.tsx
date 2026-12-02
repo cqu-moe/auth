@@ -6,7 +6,7 @@ import { SecurityPage } from "./AccountSecurity";
 import { VerificationCodeInput } from "../components/VerificationCodeInput";
 import PasskeySettings from "../components/PasskeySettings";
 import RecoveryCodeSettings from "../components/RecoveryCodeSettings";
-import { saveIssuedCodes } from "../lib/save-issued-codes";
+import { beginCodeDelivery, type MayIssueCodes } from "../lib/save-issued-codes";
 import { securityRequest } from "../lib/security-request";
 import { normalizeOtp } from "../lib/two-factor";
 import { authClient } from "../lib/auth-client";
@@ -62,10 +62,11 @@ export default function TwoFactorSettings({ initialEnrollment }: { initialEnroll
       return;
     }
     await run(async () => {
-      const result = await securityRequest<{ backupCodes?: string[]; sessionRotated?: boolean }>("two-factor/verify-totp", { code, enrollmentId: secret?.enrollmentId });
+      const deliver = beginCodeDelivery();
+      const result = await securityRequest<MayIssueCodes & { sessionRotated?: boolean }>("two-factor/verify-totp", { code, enrollmentId: secret?.enrollmentId });
       setSecret(null);
       setTotpCode("");
-      if (result.backupCodes) await saveIssuedCodes(result.backupCodes);
+      if (result.backupCodes && !await deliver(result)) return;
       if (result.sessionRotated) window.dispatchEvent(new Event("auth:sudo-ended"));
       await session.refetch();
     });

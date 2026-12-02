@@ -11516,6 +11516,7 @@ export interface operations {
                             reason?: "short" | "exposed";
                             retryAfter?: number;
                             backupCodes?: string[];
+                            recoveryCodeOwnerId?: string;
                         };
                     };
                 };
@@ -16259,6 +16260,7 @@ export interface operations {
                         session: components["schemas"]["AuthSession"];
                         user: components["schemas"]["AuthUser"];
                         backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     };
                 };
             };
@@ -16391,11 +16393,13 @@ export interface operations {
                         userId: string;
                         credentialID: string;
                         backupCodes?: string[];
+                        recoveryCodeOwnerId?: string;
                         sessionRotated?: boolean;
                     } | {
                         verified: boolean;
                         user: components["schemas"]["AuthUser"];
                         backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     } | {
                         status: boolean;
                         /** @enum {string} */
@@ -19749,6 +19753,13 @@ export interface operations {
                         token: string | null;
                         user: components["schemas"]["AuthUser"];
                     } | {
+                        /** @enum {boolean} */
+                        redirect: false;
+                        token: string | null;
+                        user: components["schemas"]["AuthUser"];
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
+                    } | {
                         flowId: string;
                         /** @enum {string} */
                         purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
@@ -20619,6 +20630,7 @@ export interface operations {
                     "application/json": {
                         status: boolean;
                         backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     };
                 };
             };
@@ -20871,6 +20883,7 @@ export interface operations {
                         /** @enum {string} */
                         next: "replace_factor";
                         backupCodes?: string[];
+                        recoveryCodeOwnerId?: string;
                     };
                 };
             };
@@ -21005,11 +21018,13 @@ export interface operations {
                         user: components["schemas"]["AuthUser"];
                         token: string;
                         backupCodes?: string[];
+                        recoveryCodeOwnerId?: string;
                     } | {
                         status: boolean;
                     } | {
                         status: boolean;
                         backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                         sessionRotated: boolean;
                     };
                 };

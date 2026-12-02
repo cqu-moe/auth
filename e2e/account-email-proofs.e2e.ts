@@ -136,6 +136,8 @@ test("email changes confirm both mailboxes on a phone and finish in the requesti
     await page.getByRole("button", { name: "验证身份", exact: true }).waitFor();
     const session = await (await page.request.get(origin() + "/api/v1/auth/get-session")).json();
     expect(session.user.email).toBe("replacement@example.test");
+    await unlockPersonalSudo(fixture, account, path);
+    await page.getByText("当前邮箱 · replacement@example.test", { exact: true }).waitFor();
   } finally {
     await phoneContext.close();
   }

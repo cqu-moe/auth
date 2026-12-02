@@ -45,6 +45,10 @@ return `{data, nextCursor}` at the top level. Registration flows may include
 Replacing an application can invalidate its links while the mailbox stays on its
 60-second cooldown.
 
+Any response that issues `backupCodes` also carries `recoveryCodeOwnerId`, the
+account that owns that batch. The browser compares it with the authenticated
+user before showing the one-time codes, including after a session rotation.
+
 `listHttpOperations` is the only source of published paths, for the served
 document, generated artifacts, runtime 404/405 fallback, and `allowedMethods`.
 Contract entries whose runtime route is not mounted do not create OpenAPI paths.

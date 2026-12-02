@@ -5,7 +5,7 @@ import {
 } from "@cqu-moe/ui";
 import { KeyRound, Plus } from "lucide-react";
 import { authClient } from "../lib/auth-client";
-import { saveIssuedCodes } from "../lib/save-issued-codes";
+import { beginCodeDelivery, type MayIssueCodes } from "../lib/save-issued-codes";
 import { securityRequest } from "../lib/security-request";
 import { PasskeySkeleton } from "./SettingsSkeletons";
 import SettingsCard from "./SettingsCard";
@@ -60,6 +60,7 @@ export default function PasskeySettings() {
     busyRef.current = true;
     setBusy(true);
     setError("");
+    const deliver = beginCodeDelivery();
     try {
       const result = editor.kind === "add"
         ? await authClient.passkey.addPasskey({ name: trimmedName })
@@ -71,9 +72,9 @@ export default function PasskeySettings() {
         return;
       }
       // Once the write succeeds, a failed refresh must not invite a duplicate write.
-      const data = result.data as {backupCodes?:string[];sessionRotated?:boolean} | null;
+      const data = result.data as (MayIssueCodes & { sessionRotated?: boolean }) | null;
       setEditor(null);
-      if (data?.backupCodes) await saveIssuedCodes(data.backupCodes);
+      if (data?.backupCodes && !await deliver(data)) return;
       if (data?.sessionRotated) window.dispatchEvent(new Event("auth:sudo-ended"));
       else await load();
       toast.success(editor.kind === "add" ? "Passkey 已添加" : editor.kind === "rename" ? "名称已更新" : "Passkey 已删除");

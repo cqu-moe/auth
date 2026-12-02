@@ -49,7 +49,7 @@ export function recoveryCodes(env: Env, request: Request, revoke: RevokeGrants):
       { userId: user.id, email: user.email, type: "recovery_codes_generated" },
       false,
     );
-    return ctx.json({ status: true, backupCodes: group.codes });
+    return ctx.json({ status: true, ...group.delivery });
   };
   const options = {
     method: "POST" as const,

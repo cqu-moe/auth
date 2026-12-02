@@ -1,35 +1,33 @@
 import { securityRequest } from "./security-request";
 
-export type Delivery = { id: number; codes: string[]; ownerId?: string; done: () => void };
+import type { paths } from "../../../shared/api-types.generated";
+
+type GenerateResponse = paths["/api/v1/auth/two-factor/generate-backup-codes"]["post"]["responses"][200]["content"]["application/json"];
+type IssuedCodes = Pick<GenerateResponse, "backupCodes" | "recoveryCodeOwnerId">;
+export type MayIssueCodes = IssuedCodes | { backupCodes?: undefined };
+export type Delivery = IssuedCodes & { id: number; done: (saved: boolean) => void };
 let deliveryId = 0;
 
-function deliverCodes(id: number, codes: string[], ownerId?: string): Promise<void> {
-  return new Promise(done => window.dispatchEvent(new CustomEvent<Delivery>(
-    "auth:save-recovery-codes", { detail: { id, codes, ownerId, done } },
+// Reserve the order before waiting for a write or session refresh.
+export function beginCodeDelivery() {
+  const id = ++deliveryId;
+  return (batch: IssuedCodes) => new Promise<boolean>(done => window.dispatchEvent(new CustomEvent<Delivery>(
+    "auth:save-recovery-codes", { detail: { ...batch, id, done } },
   )));
 }
 
-export function saveIssuedCodes(codes: string[]): Promise<void> {
-  return deliverCodes(++deliveryId, codes);
-}
-
 // A settings card can unmount while the server is issuing codes or the user is saving them.
-const regenerations = new Map<string, Promise<number>>();
+const regenerations = new Map<string, Promise<boolean>>();
 
 export function pendingCodeRegeneration(userId: string | undefined) {
   return userId ? regenerations.get(userId) : undefined;
 }
 
-export function regenerateRecoveryCodes(userId: string): Promise<number> {
+export function regenerateRecoveryCodes(userId: string): Promise<boolean> {
   const pending = regenerations.get(userId);
   if (pending) return pending;
-  // Factor replacement can issue a newer batch while the regeneration response is in transit.
-  const id = ++deliveryId;
-  const task = securityRequest<{ backupCodes: string[] }>("two-factor/generate-backup-codes", {})
-    .then(async ({ backupCodes }) => {
-      await deliverCodes(id, backupCodes, userId);
-      return backupCodes.length;
-    });
+  const deliver = beginCodeDelivery();
+  const task = securityRequest<GenerateResponse>("two-factor/generate-backup-codes", {}).then(deliver);
   regenerations.set(userId, task);
   const clear = () => { regenerations.delete(userId); };
   void task.then(clear, clear);

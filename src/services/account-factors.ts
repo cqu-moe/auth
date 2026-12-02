@@ -61,7 +61,7 @@ async function bindFactor(
     },
     !!group,
   );
-  return group ? { backupCodes: group.codes, sessionRotated: true } : {};
+  return group ? { ...group.delivery, sessionRotated: true } : {};
 }
 
 function factorRemovalReason(state: Awaited<ReturnType<typeof factorState>>, kind: "passkey" | "totp") {

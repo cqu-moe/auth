@@ -27,7 +27,7 @@ it("commits the first TOTP and one-time recovery codes only after proving the pe
   expect(wrong.ok).toBe(false);
   const complete = await post("two-factor/verify-totp", { enrollmentId: pending.enrollmentId, code });
   expect(complete.status, await complete.clone().text()).toBe(200);
-  const { backupCodes } = await complete.json<{ backupCodes: string[] }>();
+  const { backupCodes, recoveryCodeOwnerId } = await complete.json<{ backupCodes: string[]; recoveryCodeOwnerId: string }>();
   expect(backupCodes).toHaveLength(10);
   const old = await api.request("/api/v1/auth/security/overview", { headers });
   expect(old.status).toBe(401);
@@ -37,6 +37,7 @@ it("commits the first TOTP and one-time recovery codes only after proving the pe
     await api.request("/api/v1/auth/get-session", { headers })
   ).json<{ user: { id: string; email: string; twoFactorEnabled: boolean } }>();
   expect(user.user.twoFactorEnabled).toBe(true);
+  expect(recoveryCodeOwnerId).toBe(user.user.id);
   expect(
     await env.DATABASE.prepare("SELECT backupCodes FROM twoFactor WHERE userId=?")
       .bind(user.user.id)

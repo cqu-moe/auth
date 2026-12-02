@@ -53,7 +53,7 @@ export default function Login() {
   const [loading, setLoading] = useState<"entry" | "password" | "passkey" | null>(null);
   const submitting = useRef(false);
 
-  const completion = useLoginCompletion(handoff.go, postLoginRedirect);
+  const completion = useLoginCompletion(handoff, postLoginRedirect);
 
   async function finishLogin(data: unknown) {
     // A challenge has no authenticated session to refresh yet.

@@ -225,10 +225,6 @@ function registrationUser(user: {
   };
 }
 
-function backupCodes(result: { backupCodes?: string[] }) {
-  return result.backupCodes?.length ? { backupCodes: result.backupCodes } : {};
-}
-
 /** Creates the account and its first session in one guarded batch. */
 async function commitRegistration(
   env: Env,
@@ -372,7 +368,7 @@ async function commitRegistration(
     userAgent: headers?.get("user-agent"),
   });
   await event.notify();
-  return { user: registrationUser(user), backupCodes: recovery?.codes };
+  return { user: registrationUser(user), ...recovery?.delivery };
 }
 
 /** Stores one server-side challenge bound to the application and its browser. */
@@ -529,5 +525,5 @@ export async function registerPasskeyCeremony(env: Env, ctx: GenericEndpointCont
       name: requestedName ? requestedName.slice(0, 100) : "Passkey",
     },
   });
-  return ctx.json({ verified: true, user: result.user, ...backupCodes(result) });
+  return ctx.json({ verified: true, ...result });
 }
