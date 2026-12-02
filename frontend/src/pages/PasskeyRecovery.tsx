@@ -13,7 +13,7 @@ import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey-registration";
 import { useTurnstile } from "../lib/use-turnstile";
 
-type Flow = { purpose: string; stage: string; resendAt?: string; emailSent?: boolean };
+type Flow = { flowId: string; purpose: string; stage: string; resendAt?: string; emailSent?: boolean };
 
 const steps = {
   request: { title: "找回 Passkey", description: "先确认登录邮箱，再用一条恢复码绑定新 Passkey。", action: "发送确认邮件" },
@@ -41,12 +41,11 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
   const handoff = useAuthHandoff();
   const registerPasskey = useFlowPasskeyRegistration(handoff.canRetry);
   const [email, setEmail] = useState(initialEmail ?? "");
-  const [flow, setFlow] = useState<Flow | null>(null);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const verification = useTurnstile(id ? null : "password-reset");
-  const readProblem = useAccountFlowStatus<Flow>(id, next => setFlow(next));
+  const { flow, setFlow, onResent, readProblem } = useAccountFlowStatus<Flow>(id);
   if (id && !flow && !readProblem?.terminal) {
     return readProblem
       ? <PassportStep title="读取找回申请"><p role="status">{readProblem.message}</p></PassportStep>
@@ -79,8 +78,8 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
         if (await registerPasskey(id)) handoff.go(login);
       }
     } catch (cause) {
-      if (cause instanceof SecurityRequestError && cause.code === "FLOW_EXPIRED") {
-        setFlow({ purpose: "passkey_recovery", stage: "expired" });
+      if (id && cause instanceof SecurityRequestError && cause.code === "FLOW_EXPIRED") {
+        setFlow({ flowId: id, purpose: "passkey_recovery", stage: "expired" });
       } else {
         setError(cause instanceof Error && cause.name === "NotAllowedError" ? "Passkey 创建未完成，请重试。" :
           cause instanceof Error ? cause.message : "操作未完成，请重试。");
@@ -109,7 +108,7 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
       {readProblem && <p role="status" className="text-sm text-muted-foreground">{readProblem.message}</p>}
       {action && <Button className="w-full" disabled={busy} type="submit">{busy ? "正在处理…" : action}</Button>}
     </form>
-    {id && stage === "awaiting_email" && <ResendFlowEmail flowId={id} resendAt={flow?.resendAt} />}
+    {id && stage === "awaiting_email" && <ResendFlowEmail key={id} flowId={id} resendAt={flow?.resendAt} onResent={onResent} />}
     {id && (stage === "expired" || error) && <Link className="mt-3 text-sm text-link" to={withRedirectParam("/recover?method=passkey", redirect)}>重新开始找回</Link>}
     {stage === "completed" && <Button asChild className="w-full"><Link to={login}>返回登录</Link></Button>}
     {(stage === "request" || stage === "email_verified") && <p className="mt-4 text-sm text-muted-foreground">没有恢复码？请联系 <a className="text-link" href="mailto:support@cqu.moe">support@cqu.moe</a>。</p>}

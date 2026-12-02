@@ -132,6 +132,7 @@ describe("central account security contract", () => {
       ["POST", "/two-factor/enable", "password"],
       ["POST", "/two-factor/disable", "password"],
       ["POST", "/two-factor/generate-backup-codes", "password"],
+      ["POST", "/security/passkey/two-factor/generate-backup-codes", "password"],
     ] as const;
     for (const [method, suffix, field] of passwordInputs) {
       const schema = operation(document, method, AUTH + suffix)
@@ -155,6 +156,7 @@ describe("central account security contract", () => {
       ["POST", "/passkey/verify-registration"],
       ["POST", "/two-factor/verify-totp"],
       ["POST", "/two-factor/generate-backup-codes"],
+      ["POST", "/security/passkey/two-factor/generate-backup-codes"],
       ["POST", "/passkey/verify-authentication"],
       ["POST", "/flows/{flowId}/complete-login"],
     ] as const;
@@ -176,6 +178,19 @@ describe("central account security contract", () => {
     expect(JSON.stringify(operation(document, "GET", AUTH + "/security/overview")
       .responses["200"])).not.toMatch(/totpURI|secret|backupCodes|token/);
   });
+
+  it.each([["published", publishedApi], ["Cloudflare", cloudflareApi]] as const)(
+    "publishes the regeneration response for both routes in the %s contract", (_name, document) => {
+      const suffix = "/two-factor/generate-backup-codes";
+      const primary = operation(document, "POST", AUTH + suffix);
+      const alias = operation(document, "POST", AUTH + "/security/passkey" + suffix);
+      expect(primary.responses["200"].content["application/json"].schema.required)
+        .toEqual(expect.arrayContaining(["status", "backupCodes", "recoveryCodeOwnerId"]));
+      expect(alias.responses["200"]).toEqual(primary.responses["200"]);
+      expect(alias["x-auth-gate"]).toBe("session+sudo");
+      expect(alias.security).toEqual(primary.security);
+    },
+  );
 
   it("exposes management references consistently in the device list and revoke contract", () => {
     const doc = builtDocument();

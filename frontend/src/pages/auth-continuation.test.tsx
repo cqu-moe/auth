@@ -3,12 +3,14 @@ import { installPassingTurnstile } from "../lib/turnstile.testbots";
 
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider } from "@cqu-moe/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withRedirectParam } from "../lib/post-login-redirect";
 import { startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser";
 import RecoveryCodeDelivery from "../components/RecoveryCodeDelivery";
+import RecoveryCodeSettings from "../components/RecoveryCodeSettings";
+import PassportAuthLayout from "../components/PassportAuthLayout";
 import { getAuthEntry } from "../lib/api/auth-entry";
 import EntryLayout from "../components/EntryLayout";
 import Login from "./Login";
@@ -32,7 +34,9 @@ const matchMedia = (query: string) => ({
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const authMocks = vi.hoisted(() => ({
-  signIn: vi.fn(async () => ({ data: { token: "session", user: { emailVerified: true } }, error: null })),
+  signIn: vi.fn(async (): Promise<{ data: unknown; error: { code: string; message: string } | null }> =>
+    ({ data: { token: "session", user: { emailVerified: true } }, error: null })),
+  notify: vi.fn(),
   passkey: vi.fn(async () => ({ data: { user: { emailVerified: true } }, error: null })),
   signUp: vi.fn(async () => ({ error: { message: "Test signup stopped" } })),
   refetch: vi.fn(async (): Promise<void> => undefined),
@@ -50,7 +54,7 @@ vi.mock("../lib/refresh-login-session", () => ({
 
 vi.mock("../lib/auth-client", () => ({
   authClient: {
-    $store: { atoms: { session: { get: () => ({ data: { user: { id: "current-user", emailVerified: true } }, isPending: false }) } } },
+    $store: { notify: authMocks.notify, atoms: { session: { get: () => ({ data: { user: { id: "current-user", emailVerified: true } }, isPending: false }) } } },
     useSession: () => ({
       data: { user: { id: "current-user", email: "user@example.com", emailVerified: false } },
       refetch: authMocks.refetch,
@@ -187,6 +191,55 @@ it.each(["current-user", "previous-user"])("retries only the session read before
 });
 
 describe("authentication continuation links", () => {
+  it.each(["challenge", "reset"])("stays on the chosen page after a late password %s response", async result => {
+    let release!: () => void;
+    authMocks.signIn.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve; });
+      return result === "challenge" ? { data: { twoFactorRedirect: true }, error: null }
+        : { data: null, error: { code: "PASSWORD_RESET_REQUIRED", message: "请重置密码" } };
+    });
+    await renderPage(<Routes><Route element={<PassportAuthLayout />}>
+      <Route path="/login" element={<Login />} />
+    </Route><Route path="*" element={<p>首页</p>} /></Routes>, "/login");
+    await selectEmail();
+    setInput("#password", "fixture-password");
+    await act(async () => container.querySelector("form")!.requestSubmit());
+    expect(authMocks.signIn).toHaveBeenCalledOnce();
+    await act(async () => anchor("返回首页")!.click());
+    await act(async () => release());
+    expect(container.querySelector("[data-location]")?.textContent).toBe("/");
+    expect(authMocks.notify.mock.calls).toEqual(result === "challenge" ? [["$sessionSignal"]] : []);
+  });
+
+  it("keeps the saved replacement codes when an earlier login response arrives last", async () => {
+    let release!: () => void;
+    authMocks.passkey.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve; });
+      return { data: { user: { emailVerified: true }, backupCodes: ["older-login"], recoveryCodeOwnerId: "current-user" }, error: null };
+    });
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async url => String(url).endsWith("/generate-backup-codes")
+      ? Response.json({ status: true, backupCodes: ["replacement"], recoveryCodeOwnerId: "current-user" })
+      : Response.json({ data: { allowedActions: ["manage_recovery_codes"], recoveryCodesRemaining: 10 } }));
+    try {
+      await renderPage(<><RecoveryCodeDelivery /><Routes><Route element={<PassportAuthLayout />}>
+        <Route path="/login" element={<Login />} />
+      </Route><Route path="/" element={<Link to="/settings/security/two-factor">二次验证</Link>} />
+        <Route path="/settings/security/two-factor" element={<RecoveryCodeSettings />} /></Routes></>, "/login");
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="使用 Passkey 登录"]')!.click());
+      expect(authMocks.passkey).toHaveBeenCalledOnce();
+      await act(async () => anchor("返回首页")!.click());
+      await act(async () => anchor("二次验证")!.click());
+      await act(async () => Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes("重新生成恢复码"))!.click());
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.textContent).toContain("replacement");
+      await act(async () => dialog.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+      await act(async () => Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "完成设置")!.click());
+      await act(async () => release());
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(container.querySelector("[data-location]")?.textContent).toBe("/settings/security/two-factor");
+    } finally { request.mockRestore(); }
+  });
+
   it("lets the issuing user save a late login receipt after leaving the form", async () => {
     let finish!: () => void;
     authMocks.refetch.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));

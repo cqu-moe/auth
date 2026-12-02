@@ -131,11 +131,12 @@ describe("authentication form interactions", () => {
       render: (_: HTMLElement, options: TurnstileOptions) => { widget = options; return "widget"; },
       remove: vi.fn(),
     });
-    const network = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
-      data: { flowId: "demo", purpose: "registration", stage: "awaiting_email", email: "new@example.test", resendAt: new Date(Date.now() + 60_000).toISOString() },
-    }));
+    const data = { flowId: "demo", purpose: "registration", stage: "awaiting_email", email: "new@example.test",
+      emailSent: true, expiresAt: new Date(Date.now() + 3600000).toISOString(), resendAt: new Date(Date.now() + 60_000).toISOString() };
+    const network = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ data }));
+    const onResent = vi.fn();
     try {
-      const ui = await renderPage(action === "resend" ? <ResendFlowEmail flowId="demo" /> :
+      const ui = await renderPage(action === "resend" ? <ResendFlowEmail flowId="demo" onResent={onResent} /> :
         <Register initialEmail="new@example.test" invitationRequired={false} />);
       const resend = ui.querySelector("button")!;
       await click(resend);
@@ -149,7 +150,7 @@ describe("authentication form interactions", () => {
         method: "POST", headers: expect.objectContaining({ "x-turnstile-token": "retry-token" }),
       })]]);
       expect(ui.textContent).not.toContain("安全验证加载失败");
-      if (action === "resend") expect(resend.disabled).toBe(true);
+      if (action === "resend") expect(onResent).toHaveBeenCalledWith(data);
     } finally { network.mockRestore(); }
   });
 

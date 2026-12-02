@@ -1,28 +1,30 @@
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { legacyLoginFlow } from "./legacy-login-flow";
 import { withRedirectParam } from "./post-login-redirect";
 import { beginCodeDelivery, type MayIssueCodes } from "./save-issued-codes";
 import type { useAuthHandoff } from "./use-auth-handoff";
 import { refreshLoginSession } from "./refresh-login-session";
 import { authClient } from "./auth-client";
-import { getPostAuthNavigationDestination } from "./login-routing";
+import { getPostAuthNavigationDestination, requiresLoginChallenge } from "./login-routing";
 
-export function useLoginCompletion(handoff: ReturnType<typeof useAuthHandoff>, redirect: string | null) {
-  const navigate = useNavigate();
+export function useLoginCompletion(handoff: ReturnType<typeof useAuthHandoff>, redirect: string | null, onChallenge?: () => void) {
   const location = useLocation();
-  async function finish(result: unknown) {
+  async function finish(result: unknown, deliver: ReturnType<typeof beginCodeDelivery>) {
+    if (onChallenge && requiresLoginChallenge(result)) {
+      onChallenge();
+      return;
+    }
     const flow = legacyLoginFlow(result);
     if (flow) {
-      if (!handoff.canRetry()) return;
-      navigate(withRedirectParam("/login", redirect), { replace: true, state: {
+      handoff.go(withRedirectParam("/login", redirect), {
         legacyVerification: flow, email: location.state?.loginStep?.email,
-      } });
+      });
       return;
     }
     const data = result as (MayIssueCodes & { next?: string }) | null;
     let session;
     if (data?.backupCodes?.length) {
-      if (!await beginCodeDelivery("login")(data)) return;
+      if (!await deliver(data)) return;
       session = authClient.$store.atoms.session.get().data;
       if (!session || session.user.id !== data.recoveryCodeOwnerId) return;
     } else {
@@ -34,5 +36,8 @@ export function useLoginCompletion(handoff: ReturnType<typeof useAuthHandoff>, r
       : getPostAuthNavigationDestination(session.user.emailVerified, redirect);
     handoff.go(destination);
   }
-  return { finish };
+  return function beginLogin() {
+    const deliver = beginCodeDelivery("login");
+    return (result: unknown) => finish(result, deliver);
+  };
 }

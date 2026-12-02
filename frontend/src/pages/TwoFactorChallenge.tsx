@@ -26,6 +26,7 @@ import {
   type LoginChallengeActions,
   type LoginChallengeError,
   type LoginChallengeMethod,
+  type LoginChallengeResult,
 } from "../lib/two-factor-challenge";
 
 const nativeTwoFactorActions: LoginChallengeActions = {
@@ -37,7 +38,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
   const handoff = useAuthHandoff();
   const [searchParams] = useSearchParams();
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
-  const completion = useLoginCompletion(handoff, postLoginRedirect);
+  const beginLogin = useLoginCompletion(handoff, postLoginRedirect);
   const [method, setMethod] = useState<LoginChallengeMethod>(methods.includes("totp") ? "totp" : "backup-code");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -59,41 +60,36 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
     setChallengeExpired(false);
   };
 
-  const handleVerify = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (loadingRef.current || challengeExpired) return;
-    setError("");
-    setChallengeExpired(false);
-
-    const value = method === "backup-code" ? code.trim() : normalizeOtp(code);
-    if (!value || (method === "totp" && value.length !== 6)) {
-      setError(method === "backup-code" ? "请输入备用恢复码" : "请输入六位验证码");
-      return;
-    }
-
-    setLoading(true);
+  async function verify(request: () => Promise<LoginChallengeResult>, fallback: string, networkError: string) {
+    if (loadingRef.current) return;
     loadingRef.current = true;
+    setLoading(true);
+    setError("");
+    const finish = beginLogin();
     try {
-      const result = await verifyLoginChallenge(
-        nativeTwoFactorActions,
-        method,
-        value,
-        false
-      );
-
-      if (result.error) {
-        showError(result.error, "验证失败，请重试");
-        return;
-      }
-      await completion.finish(result.data);
+      const result = await request();
+      if (result.error) showError(result.error, fallback);
+      else await finish(result.data);
     } catch {
-      setError("网络错误，请检查连接后重试");
+      setError(networkError);
     } finally {
       if (handoff.canRetry()) {
         loadingRef.current = false;
         setLoading(false);
       }
     }
+  }
+
+  const handleVerify = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (loadingRef.current || challengeExpired) return;
+    const value = method === "backup-code" ? code.trim() : normalizeOtp(code);
+    if (!value || (method === "totp" && value.length !== 6)) {
+      setError(method === "backup-code" ? "请输入备用恢复码" : "请输入六位验证码");
+      return;
+    }
+    return verify(() => verifyLoginChallenge(nativeTwoFactorActions, method, value, false),
+      "验证失败，请重试", "网络错误，请检查连接后重试");
   };
 
   const isBackupCode = method === "backup-code";
@@ -107,20 +103,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
       {methods.includes("passkey") && <ActionButton
         type="button" variant="outline" className="mb-6 w-full" disabled={loading} state={loading ? "loading" : "idle"}
         labels={{ idle: "使用 Passkey 验证", loading: "验证中…", success: "已验证", error: "重试验证" }}
-        onClick={async () => {
-          if (loadingRef.current) return;
-          loadingRef.current = true;
-          setLoading(true);
-          setError("");
-          try {
-            const result = await authClient.signIn.passkey();
-            if (result.error) { showError(result.error, "Passkey 验证未完成"); return; }
-            await completion.finish(result.data);
-          } catch { setError("Passkey 验证未完成，请重试"); }
-          finally {
-            if (handoff.canRetry()) { loadingRef.current = false; setLoading(false); }
-          }
-        }}
+        onClick={() => verify(() => authClient.signIn.passkey(), "Passkey 验证未完成", "Passkey 验证未完成，请重试")}
       />}
       <Tabs value={method} onValueChange={selectMethod}>
         <TabsList aria-label="验证方式" className="w-full">

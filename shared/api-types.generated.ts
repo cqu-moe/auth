@@ -2727,7 +2727,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST auth /security/passkey/two-factor/generate-backup-codes */
+        /**
+         * Regenerate the whole recovery-code group; codes appear only in this response
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
+         */
         post: operations["post_api_v1_auth_security_passkey_two_factor_generate_backup_codes"];
         delete?: never;
         options?: never;
@@ -19251,6 +19254,20 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: boolean;
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
+                    };
+                };
+            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -19262,24 +19279,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -19293,6 +19322,29 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Policy error: STRONG_FACTOR_REQUIRED */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "STRONG_FACTOR_REQUIRED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */

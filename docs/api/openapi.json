@@ -29488,6 +29488,7 @@
         "tags": [
           "Account-recovery-codes"
         ],
+        "description": "Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.",
         "operationId": "post_api_v1_auth_security_passkey_two_factor_generate_backup_codes",
         "security": [
           {
@@ -29501,9 +29502,12 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "additionalProperties": false,
+                "required": [],
                 "properties": {
                   "password": {
-                    "type": "string"
+                    "type": "string",
+                    "writeOnly": true
                   }
                 }
               }
@@ -29511,6 +29515,47 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Successful response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "status",
+                    "backupCodes",
+                    "recoveryCodeOwnerId"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "boolean"
+                    },
+                    "backupCodes": {
+                      "type": "array",
+                      "writeOnly": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "recoveryCodeOwnerId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
           "400": {
             "content": {
               "application/json": {
@@ -29530,37 +29575,98 @@
             "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
           },
           "401": {
+            "description": "Policy error: UNAUTHORIZED, SESSION_REQUIRED",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "SESSION_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
                     }
-                  },
-                  "required": [
-                    "message"
                   ]
                 }
               }
-            },
-            "description": "Unauthorized. Due to missing or invalid authentication."
+            }
           },
           "403": {
-            "content": {
-              "application/json": {
+            "description": "Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action.",
+            "headers": {
+              "Cache-Control": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    }
-                  }
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             },
-            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "SUDO_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -29576,6 +29682,51 @@
               }
             },
             "description": "Not Found. The requested resource was not found."
+          },
+          "409": {
+            "description": "Policy error: STRONG_FACTOR_REQUIRED",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "STRONG_FACTOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported request media type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -29608,7 +29759,8 @@
             "description": "Internal Server Error. This is a problem with the server that you cannot fix."
           }
         },
-        "summary": "POST auth /security/passkey/two-factor/generate-backup-codes"
+        "summary": "Regenerate the whole recovery-code group; codes appear only in this response",
+        "x-auth-gate": "session+sudo"
       }
     },
     "/api/v1/auth/security/password": {

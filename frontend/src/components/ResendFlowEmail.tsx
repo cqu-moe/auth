@@ -3,6 +3,8 @@ import { Alert, AlertDescription, Button } from "@cqu-moe/ui";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { securityRequest } from "../lib/security-request";
 import { useTurnstile } from "../lib/use-turnstile";
+import { useAuthHandoff } from "../lib/use-auth-handoff";
+import type { ResendResponse } from "../lib/use-account-flow-status";
 import TurnstileVerification from "./TurnstileVerification";
 
 export function FlowEmailStatus({ sent, children }: { sent?: boolean; children: ReactNode }) {
@@ -12,13 +14,15 @@ export function FlowEmailStatus({ sent, children }: { sent?: boolean; children: 
   </p>;
 }
 
-export default function ResendFlowEmail({ flowId, resendAt }: { flowId: string; resendAt?: string }) {
+export default function ResendFlowEmail({ flowId, resendAt, onResent }: {
+  flowId: string; resendAt?: string; onResent: (flow: ResendResponse["data"]) => void;
+}) {
   const verification = useTurnstile("email-verification");
-  const [next, setNext] = useState(0);
+  const { canRetry } = useAuthHandoff();
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const seconds = Math.max(0, Math.ceil((Math.max(Date.parse(resendAt ?? "") || 0, next) - now) / 1000));
+  const seconds = Math.max(0, Math.ceil(((Date.parse(resendAt ?? "") || 0) - now) / 1000));
   useEffect(() => {
     if (!seconds) return;
     const timer = window.setTimeout(() => setNow(Date.now()), 1000);
@@ -30,12 +34,13 @@ export default function ResendFlowEmail({ flowId, resendAt }: { flowId: string; 
     setMessage("");
     try {
       const token = await verification.getToken();
-      if (!token) return;
-      const { data } = await securityRequest<{ data: { resendAt: string } }>(
+      if (!token || !canRetry()) return;
+      const { data } = await securityRequest<ResendResponse>(
         `flows/${encodeURIComponent(flowId)}/resend`, {}, "POST", { [TURNSTILE_TOKEN_HEADER]: token },
       ).finally(verification.reset);
+      if (!canRetry()) return;
       setNow(Date.now());
-      setNext(Date.parse(data.resendAt));
+      onResent(data);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "重新发送失败，请检查网络后重试");
     } finally {

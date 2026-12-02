@@ -724,14 +724,17 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     },
     errors: { "401": ["INVALID_BACKUP_CODE", "INVALID_TWO_FACTOR_COOKIE"] },
   },
-  {
-    method: "POST", path: "/api/v1/auth/two-factor/generate-backup-codes", auth: "session+sudo", native: true,
+  ...[
+    "/api/v1/auth/two-factor/generate-backup-codes",
+    "/api/v1/auth/security/passkey/two-factor/generate-backup-codes",
+  ].map<SecurityModelOperation>(path => ({
+    method: "POST", path, auth: "session+sudo", native: true,
     summary: "Regenerate the whole recovery-code group; codes appear only in this response",
     request: object({ password: writeOnlyPassword }, []),
     success: object({ status: { type: "boolean" }, ...issuedRecoveryCodes }),
     errors: { ...sudoErrors, "409": ["STRONG_FACTOR_REQUIRED"] },
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
-  },
+  })),
   {
     method: "GET", path: "/api/v1/auth/list-sessions", auth: "session+sudo", native: true,
     summary: "List the caller's devices for management",

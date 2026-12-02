@@ -20,12 +20,11 @@ export default function ChangeEmail() {
   const handoff = useAuthHandoff();
   const currentEmail = authClient.useSession().data?.user.email;
   const id = new URLSearchParams(location.search).get("flow");
-  const [flow, setFlow] = useState<Flow | null>(null);
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const readProblem = useAccountFlowStatus<Flow>(id, setFlow);
-  const current = !readProblem?.terminal && flow?.flowId === id ? flow : null;
+  const { flow, setFlow, onResent, readProblem } = useAccountFlowStatus<Flow>(id);
+  const current = readProblem?.terminal ? null : flow;
   const pending = current?.stage !== "ready_to_commit";
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -87,7 +86,7 @@ export default function ChangeEmail() {
           申请有效至 {new Date(current.expiresAt).toLocaleTimeString()}
         </p>
         {pending && (
-          <ResendFlowEmail key={current.flowId + current.stage} flowId={current.flowId} resendAt={current.resendAt} />
+          <ResendFlowEmail key={current.flowId + current.stage} flowId={current.flowId} resendAt={current.resendAt} onResent={onResent} />
         )}
         {!pending && (
           <div className="flex flex-wrap items-center gap-2">

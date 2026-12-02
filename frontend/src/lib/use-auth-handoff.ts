@@ -14,11 +14,11 @@ export function useAuthHandoff() {
 
   return {
     canRetry: () => active.current === key,
-    go(destination: string) {
+    go(destination: string, state?: unknown) {
       if (active.current !== key) return;
       active.current = null;
       if (isExternalHttpTarget(destination)) window.location.replace(destination);
-      else navigate(destination, { replace: true });
+      else navigate(destination, { replace: true, state });
     },
   };
 }

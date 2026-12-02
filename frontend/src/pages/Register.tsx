@@ -11,6 +11,7 @@ import TurnstileVerification from "../components/TurnstileVerification";
 import { useTurnstile } from "../lib/use-turnstile";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { useLoginCompletion } from "../lib/use-login-completion";
+import { useAccountFlowState } from "../lib/use-account-flow-status";
 import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
 import { securityRequest, SecurityRequestError } from "../lib/security-request";
@@ -34,10 +35,10 @@ export default function Register({ initialEmail = "", invitationRequired = true 
   const redirect = sanitizePostLoginRedirect(params.get("redirect"));
   const handoff = useAuthHandoff();
   const registerPasskey = useFlowPasskeyRegistration(handoff.canRetry);
-  const completion = useLoginCompletion(handoff, redirect);
+  const beginLogin = useLoginCompletion(handoff, redirect);
   const [email, setEmail] = useState(initialEmail);
   const [invitation, setInvitation] = useState(() => (params.get("code") ?? "").toUpperCase());
-  const [flow, setFlow] = useState<RegistrationFlow | null>(null);
+  const { flow, setFlow, readFlow, onResent } = useAccountFlowState<RegistrationFlow>();
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -58,9 +59,9 @@ export default function Register({ initialEmail = "", invitationRequired = true 
         return;
       }
       try {
-        const { data } = await securityRequest<FlowResponse>("flows/" + encodeURIComponent(flowId!));
+        const data = await readFlow(flowId!);
         if (!active) return;
-        if (submitting.current) {
+        if (!data || submitting.current) {
           timer = setTimeout(refresh, 2500);
           return;
         }
@@ -83,7 +84,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
     }
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [flowId, navigate, redirect]);
+  }, [flowId, navigate, redirect, readFlow, setFlow]);
 
   function restart() {
     navigate(withRedirectParam("/login", redirect), { replace: true, state: null });
@@ -113,6 +114,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
         setCode("");
         setFlow({ ...flow, stage: "email_verified" });
       } else if (flow && stage === "email_verified") {
+        const finish = beginLogin();
         let result;
         if (passkey) {
           result = await registerPasskey(flow.flowId, name.trim() || "Passkey");
@@ -122,13 +124,13 @@ export default function Register({ initialEmail = "", invitationRequired = true 
           if (Array.from(password).length < 15) throw new Error("密码至少需要 15 个字符");
           if (password !== confirmation) throw new Error("两次输入的密码不一致");
           const token = await turnstile.getToken();
-          if (!token) return;
+          if (!token || !handoff.canRetry()) return;
           result = await securityRequest("sign-up/email", { flowId: flow.flowId, email, name: name.trim(), password },
             "POST", { [TURNSTILE_TOKEN_HEADER]: token }).finally(turnstile.reset);
         }
         setPassword("");
         setConfirmation("");
-        await completion.finish(result);
+        await finish(result);
       }
     } catch (cause) {
       if (!handoff.canRetry()) return;
@@ -188,7 +190,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
         labels={{ idle: stage === "request" ? "发送验证邮件" : stage === "awaiting_email" ? "验证并继续" : "设置密码并注册",
           loading: turnstile.waiting ? "正在完成安全验证…" : "正在提交…", success: "完成", error: "重试" }} />}
     </form>
-    {stage === "awaiting_email" && flow && <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />}
+    {stage === "awaiting_email" && flow && <ResendFlowEmail key={flow.flowId} flowId={flow.flowId} resendAt={flow.resendAt} onResent={onResent} />}
     <Link className="mt-3 text-sm text-link" to={withRedirectParam("/login", redirect)} replace>
       {initialEmail || flowId ? "更换邮箱" : "立即登录"}
     </Link>

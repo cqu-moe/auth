@@ -2,7 +2,7 @@ import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { useState, useRef, FormEvent } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
 import { Fingerprint } from "lucide-react";
 import PassportStep from "../components/PassportStep";
@@ -33,7 +33,6 @@ export default function Login() {
   const requiresFreshSession = searchParams.get("reason") === "session-not-fresh";
   const scheduleSource = isScheduleBindingContinuation(postLoginRedirect, window.location.origin);
   const location = useLocation();
-  const navigate = useNavigate();
   // History carries presentation state across refresh. The server owns every credential and challenge.
   const step = location.state?.loginStep as LoginStep | undefined;
   const [email, setEmail] = useState(step?.email ?? "");
@@ -41,7 +40,7 @@ export default function Login() {
   const hasPassword = methods.includes("password");
   const supportsPasskey = browserSupportsWebAuthn();
   function setStep(next?: LoginStep) {
-    navigate({ pathname: "/login", search: location.search }, { replace: true, state: next ? { loginStep: next } : null });
+    handoff.go("/login" + location.search, next ? { loginStep: next } : null);
   }
   function restart() {
     setPassword("");
@@ -53,16 +52,9 @@ export default function Login() {
   const [loading, setLoading] = useState<"entry" | "password" | "passkey" | null>(null);
   const submitting = useRef(false);
 
-  const completion = useLoginCompletion(handoff, postLoginRedirect);
-
-  async function finishLogin(data: unknown) {
-    // A challenge has no authenticated session to refresh yet.
-    if (requiresLoginChallenge(data)) {
-      if (step) setStep({ ...step, challenge: true });
-      return;
-    }
-    await completion.finish(data);
-  }
+  const beginLogin = useLoginCompletion(handoff, postLoginRedirect, () => {
+    if (step) setStep({ ...step, challenge: true });
+  });
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -74,7 +66,7 @@ export default function Login() {
       try {
         const selected = email.trim();
         const entry = await getAuthEntry(selected);
-        if (handoff.canRetry()) setStep({ entry, email: selected });
+        setStep({ entry, email: selected });
       } catch {
         setError("暂时无法继续，请重试");
       } finally {
@@ -91,10 +83,11 @@ export default function Login() {
     setError("");
     setLoading("password");
     let verificationToken: string | null = null;
+    const finish = beginLogin();
     try {
       verificationToken = await verification.getToken();
-      if (!verificationToken) return;
-      // finishLogin awaits the session used by the route guard. Do not
+      if (!verificationToken || !handoff.canRetry()) return;
+      // Login completion awaits the session used by the route guard. Do not
       // schedule a second session read that would cancel that request.
       const { data, error } = await authClient.signIn.email({ email: email.trim(), password }, {
         headers: { [TURNSTILE_TOKEN_HEADER]: verificationToken },
@@ -103,9 +96,9 @@ export default function Login() {
       if (error) {
         if (String(error.code) === "PASSWORD_RESET_REQUIRED") {
           const retryAfter = (error as { retryAfter?: number }).retryAfter ?? 60;
-          navigate(withRedirectParam("/recover", postLoginRedirect), { replace: true, state: {
+          handoff.go(withRedirectParam("/recover", postLoginRedirect), {
             email, resetReason: error.message, resetResendAt: Date.now() + retryAfter * 1000,
-          } });
+          });
           return;
         }
         setError(error.message ?? "登录失败，请检查邮箱和密码");
@@ -116,7 +109,7 @@ export default function Login() {
       if (requiresLoginChallenge(data) && authClient.$store.atoms.session.get().data) {
         authClient.$store.notify("$sessionSignal");
       }
-      await finishLogin(data);
+      await finish(data);
     } catch {
       setError("网络连接失败，请检查网络后重试");
     } finally {
@@ -133,12 +126,13 @@ export default function Login() {
     submitting.current = true;
     setLoading("passkey");
     setError("");
+    const finish = beginLogin();
     try {
       const { data, error } = email.trim()
         ? await signInWithEmailPasskey(email.trim())
         : await authClient.signIn.passkey();
       if (error) { setError("Passkey 登录未完成，请重试"); return; }
-      await finishLogin(data);
+      await finish(data);
     } catch { setError("Passkey 登录未完成，请重试"); }
     finally {
       if (handoff.canRetry()) { submitting.current = false; setLoading(null); }
@@ -147,16 +141,7 @@ export default function Login() {
 
   if (location.state?.legacyVerification) {
     return <LegacyEmailVerification key={location.state.legacyVerification.flowId}
-      flow={location.state.legacyVerification} email={location.state.email} onRestart={restart}
-      onComplete={async result => {
-        if (result.next === "password_reset_required") {
-          if (!handoff.canRetry()) return;
-          navigate(withRedirectParam("/recover", postLoginRedirect), { replace: true, state: {
-            email: location.state?.email, resetResendAt: Date.now() + (result.retryAfter ?? 60) * 1000,
-            resetReason: result.reason === "short" ? "当前密码少于 15 个字符" : "当前密码已出现在泄露库中",
-          } });
-        } else await completion.finish(result);
-      }} />;
+      flow={location.state.legacyVerification} email={location.state.email} onRestart={restart} redirect={postLoginRedirect} />;
   }
   if (location.state?.challengeMethods) return <TwoFactorChallenge methods={location.state.challengeMethods} onRestart={restart} />;
   if (step?.challenge) return <TwoFactorChallenge methods={methods} onRestart={restart} />;

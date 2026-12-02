@@ -6,11 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ChangeEmail from "./ChangeEmail";
 import PasskeyRecovery from "./PasskeyRecovery";
 import LegacyEmailVerification from "../components/LegacyEmailVerification";
+import Register from "./Register";
+import { installPassingTurnstile } from "../lib/turnstile.testbots";
 
 vi.mock("./AccountSecurity", () => ({ SecurityPage: ({ children }: { children: ReactNode }) => children }));
-vi.mock("../components/ResendFlowEmail", async importOriginal => ({
-  ...await importOriginal<typeof import("../components/ResendFlowEmail")>(), default: () => null,
-}));
 const notify = vi.hoisted(() => vi.fn());
 vi.mock("../lib/auth-client", () => ({ authClient: {
   useSession: () => ({ data: { user: { email: "current@example.test" } } }), $store: { notify },
@@ -23,6 +22,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PublicKeyCredential", class {});
+  installPassingTurnstile();
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -36,6 +36,66 @@ const render = (element: ReactNode, entry = "/?flow=example") => act(async () =>
   root.render(<MemoryRouter initialEntries={[entry]}>{element}</MemoryRouter>);
 });
 const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+it.each(["registration", "change_email", "passkey_recovery", "legacy_login"] as const)(
+  "uses the resend receipt for %s through an older poll and a temporary read failure", async purpose => {
+    const flow = { flowId: "example", purpose, stage: purpose === "change_email" ? "awaiting_new_email" : "awaiting_email",
+      email: "new@example.test", expiresAt: new Date(Date.now() + 3600000).toISOString(), emailSent: false };
+    const sent = { ...flow, emailSent: true, resendAt: new Date(Date.now() + 60000).toISOString() };
+    let finishRead!: (response: Response) => void;
+    const fetcher = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ data: flow }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }))
+      .mockResolvedValueOnce(Response.json({ data: sent }))
+      .mockImplementation(async () => new Response(null, { status: 503 }));
+    const pages = {
+      registration: <Register />, change_email: <ChangeEmail />, passkey_recovery: <PasskeyRecovery />,
+      legacy_login: <LegacyEmailVerification flow={{ ...flow, emailVerificationRequired: true }} redirect={null} onRestart={() => {}} />,
+    };
+    await render(pages[purpose], "/?flow=example&registration=example");
+    expect(container.textContent).toContain("尚未发送");
+    await tick(3000);
+    const resend = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "重新发送邮件")!;
+    await act(async () => resend.click());
+    expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET", "POST"]);
+    const status = () => container.querySelector('[role="status"]')?.textContent;
+    expect(status()).toMatch(/请打开|请点击/);
+    expect(resend.disabled).toBe(true);
+    await act(async () => finishRead(Response.json({ data: flow })));
+    expect(status()).toMatch(/请打开|请点击/);
+    await tick(3200);
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(status()).toMatch(/请打开|请点击/);
+  },
+);
+
+it.each(["stage", "application"])("discards a late resend after switching the email %s", async change => {
+  const flow = { flowId: "example", purpose: "change_email", stage: "awaiting_old_email", expiresAt: "", emailSent: false };
+  let finishSend!: (response: Response) => void;
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: flow }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishSend = resolve; }))
+    .mockResolvedValueOnce(Response.json({ data: change === "stage" ? { ...flow, stage: "awaiting_new_email" } : { ...flow, flowId: "replacement" } }));
+  await render(<><Link to="?flow=replacement">另一份申请</Link><ChangeEmail /></>);
+  const resend = () => Array.from(container.querySelectorAll("button")).find(b => b.textContent === "重新发送邮件");
+  await act(async () => resend()!.click());
+  if (change === "stage") await tick(3000);
+  else await act(async () => container.querySelector("a")!.click());
+  await act(async () => finishSend(Response.json({ data: { ...flow, emailSent: true, resendAt: new Date(Date.now() + 60000).toISOString() } })));
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("尚未发送");
+  expect(resend()?.disabled).toBe(false);
+});
+
+it("keeps the unsent status when a resend only returns the mailbox cooldown", async () => {
+  const flow = { flowId: "example", purpose: "passkey_recovery", stage: "awaiting_email", emailSent: false };
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ data: flow }))
+    .mockResolvedValueOnce(Response.json({ data: { ...flow, resendAt: new Date(Date.now() + 60_000).toISOString() } }));
+  await render(<PasskeyRecovery />);
+  const button = Array.from(container.querySelectorAll("button")).find(b => b.textContent === "重新发送邮件")!;
+  await act(async () => button.click());
+  expect(container.querySelector('[role="status"]')?.textContent).toContain("尚未发送");
+  expect(button.disabled).toBe(true);
+  expect(button.textContent).toContain("秒后可重新发送");
+});
 
 it.each(["request", "commit"])("keeps the selected page when a change-email %s finishes after navigation", async operation => {
   const flow = { flowId: "example", stage: "ready_to_commit", expiresAt: new Date().toISOString() };
@@ -120,7 +180,7 @@ it.each(["legacy_login", "passkey_recovery"])("tracks mail for the current %s ap
     .mockResolvedValueOnce(Response.json({ data: flow }))
     .mockResolvedValueOnce(Response.json({ data: { ...flow, emailSent: true } }));
   await render(purpose === "legacy_login"
-    ? <LegacyEmailVerification flow={{ ...flow, emailVerificationRequired: true }} onComplete={async () => {}} onRestart={() => {}} />
+    ? <LegacyEmailVerification flow={{ ...flow, emailVerificationRequired: true }} redirect={null} onRestart={() => {}} />
     : <PasskeyRecovery />);
   expect(container.querySelector('[role="status"]')?.textContent).toContain("尚未发送");
   await tick(3000);
@@ -130,7 +190,7 @@ it.each(["legacy_login", "passkey_recovery"])("tracks mail for the current %s ap
 it.each([null, "email_verified", "bind_passkey"])("protects recovery codes without WebAuthn at stage %s", async stage => {
   vi.stubGlobal("PublicKeyCredential", undefined);
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-    Response.json({ data: { purpose: "passkey_recovery", stage } }),
+    Response.json({ data: { flowId: "example", purpose: "passkey_recovery", stage } }),
   );
   await render(<PasskeyRecovery />, stage ? "/?flow=example" : "/");
   expect(container.textContent).toContain("当前浏览器无法创建 Passkey");
@@ -140,14 +200,13 @@ it.each([null, "email_verified", "bind_passkey"])("protects recovery codes witho
 
 it("recovers legacy email polling but submits the login completion only once", async () => {
   let online = false;
-  const finish = vi.fn();
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
     if (!online || init?.method === "POST") throw new TypeError("offline");
-    return Response.json({ data: { stage: "email_verified" } });
+    return Response.json({ data: { flowId: "example", stage: "email_verified" } });
   });
   await render(<StrictMode><LegacyEmailVerification
     flow={{ emailVerificationRequired: true, flowId: "example", stage: "awaiting_email", expiresAt: "" }}
-    onComplete={finish} onRestart={() => {}}
+    redirect={null} onRestart={() => {}}
   /></StrictMode>);
   expect(container.textContent).toContain("正在自动重试");
   online = true;
@@ -155,5 +214,4 @@ it("recovers legacy email polling but submits the login completion only once", a
   await tick(60000);
   expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("请返回登录");
-  expect(finish).not.toHaveBeenCalled();
 });
