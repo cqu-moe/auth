@@ -4,6 +4,7 @@ import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { useEffect, useState, FormEvent, useRef } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { MailCheck } from "lucide-react";
 import { ActionButton, Alert, AlertDescription, AlertTitle, Button, Input, Label } from "@cqu-moe/ui";
 import PassportStep from "../components/PassportStep";
@@ -63,6 +64,7 @@ function PasswordRecovery() {
   const expiresAt = location.state?.expiresAt as string | undefined;
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const confirmPasswordRef = useRef<HTMLInputElement>(null);
@@ -97,11 +99,17 @@ function PasswordRecovery() {
     let verificationToken: string | null = null;
     try {
       const entry = sent ? null : await getAuthEntry(email);
+      if (!handoff.canRetry()) return;
+      const passkeyOnly = entry?.methods?.includes("passkey") && !entry.methods.includes("password");
+      if (passkeyOnly && !browserSupportsWebAuthn()) {
+        handoff.go(withRedirectParam("/recover?method=passkey", postLoginRedirect));
+        return;
+      }
       verificationToken = await verification.getToken();
-      if (!verificationToken) return;
-      if (entry?.methods?.includes("passkey") && !entry.methods.includes("password")) {
+      if (!verificationToken || !handoff.canRetry()) return;
+      if (passkeyOnly) {
         const result = await requestPasskeyRecovery(email, verificationToken);
-        navigate(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(result.data.flowId), postLoginRedirect), { replace: true });
+        handoff.go(withRedirectParam("/recover?method=passkey&flow=" + encodeURIComponent(result.data.flowId), postLoginRedirect));
         return;
       }
       const { error } = await authClient.requestPasswordReset({
@@ -143,6 +151,7 @@ function PasswordRecovery() {
         body: JSON.stringify({ token }),
       });
       const body = await response.json().catch(() => null) as { requestId?: string; expiresAt?: string; message?: string } | null;
+      if (!handoff.canRetry()) return;
       if (!response.ok || !body?.requestId) {
         setError(body?.message ?? "重置链接无效或已过期，请重新申请");
       } else {
@@ -206,19 +215,24 @@ function PasswordRecovery() {
 
   if (stage === "waiting") {
     return (
-      <PassportStep title="邮件已发送" description={location.state?.resetReason ?? "请在打开邮件的浏览器中设置新密码。"}>
-        <div className="text-center">
-          <MailCheck aria-hidden="true" className="mx-auto mb-4 text-muted-foreground" size={32} />
-          <p className="text-sm text-muted-foreground">
-            重置链接已发送到 <span className="font-medium text-foreground">{email}</span>
-            。请在收到邮件的设备上打开链接并继续，此页面不会获得改密权。
-          </p>
+      <PassportStep title="邮件已发送" description={location.state?.resetReason ?? "打开邮件中的重置链接，在打开链接的浏览器里设置新密码。"}>
+        <div className="space-y-4">
+          <div className="flex items-start gap-3">
+            <MailCheck aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" size={20} />
+            <p className="text-sm text-muted-foreground">
+              重置链接已发送到 <span className="font-medium text-foreground">{email}</span>
+              。链接 30 分钟内有效。
+            </p>
+          </div>
           {error && (
             <Alert variant="destructive" className="mt-4 text-left">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <Button variant="outline" className="mt-4 w-full" disabled={retryAfter > 0 || loading} onClick={() => void sendRequest()}>
+          <p className="text-sm text-muted-foreground">
+            没收到邮件？也可以检查垃圾邮件文件夹。
+          </p>
+          <Button variant="outline" className="w-full" type="button" disabled={retryAfter > 0 || loading} onClick={() => void sendRequest()}>
             {retryAfter > 0 ? `${retryAfter} 秒后可重新发送` : "重新发送邮件"}
           </Button>
           <TurnstileVerification verification={verification} />
@@ -230,7 +244,7 @@ function PasswordRecovery() {
 
   if (stage === "opening") {
     return (
-      <PassportStep title="继续重置密码" description="你已打开重置邮件。确认后，此浏览器才能设置新密码。">
+      <PassportStep title="继续重置密码" description="点击继续后，请在这个浏览器中设置新密码。">
         <div className="space-y-4">
           {error && (
             <Alert variant="destructive">
@@ -238,23 +252,21 @@ function PasswordRecovery() {
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          <p className="text-sm text-muted-foreground">
-            链接自签发起 30 分钟内有效。点击继续后，改密授权只属于当前浏览器。
-          </p>
           <ActionButton type="button" className="w-full" state={loading ? "loading" : "idle"} onClick={() => void handleOpen()} labels={{ idle: "继续", loading: "正在确认…", success: "已确认", error: "重试" }} />
         </div>
-        <p className="mt-6 text-center text-sm text-muted-foreground">
-          <Link to={withRedirectParam("/recover", postLoginRedirect)} onClick={() => { setSent(false); setError(""); }} className="font-medium text-link hover:underline">
+        <Button asChild variant="ghost" className="mt-4 w-full">
+          <Link to={withRedirectParam("/recover", postLoginRedirect)} onClick={() => { setSent(false); setError(""); }}>
             重新申请重置链接
           </Link>
-        </p>
+        </Button>
       </PassportStep>
     );
   }
 
   if (stage === "reset") {
+    const passwordHint = `至少 ${MIN_PASSWORD_LENGTH} 个字符，建议使用多个词语组合。`;
     return (
-      <PassportStep title="设置新密码" description="为你的账户设置新的登录密码。重置后所有设备都需要重新登录。">
+      <PassportStep title="设置新密码" description="重置后，已登录的设备需要重新登录。">
         <form onSubmit={handleReset} className="space-y-4" noValidate>
           {error && (
             <Alert variant="destructive">
@@ -263,11 +275,21 @@ function PasswordRecovery() {
           )}
 
           <div className="field">
-            <Label htmlFor="password">新密码</Label>
+            <div className="field-heading">
+              <Label htmlFor="password">新密码</Label>
+              <button
+                type="button"
+                className="text-sm text-link"
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((visible) => !visible)}
+              >
+                {showPassword ? "隐藏密码" : "显示密码"}
+              </button>
+            </div>
             <Input
               id="password"
               ref={passwordRef}
-              type="password"
+              type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);
@@ -286,15 +308,20 @@ function PasswordRecovery() {
               required
               minLength={MIN_PASSWORD_LENGTH}
               autoComplete="new-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="next"
               placeholder={`至少 ${MIN_PASSWORD_LENGTH} 个字符`}
               aria-invalid={fieldErrors.password ? true : undefined}
-              aria-describedby={fieldErrors.password ? "password-error" : undefined}
+              aria-describedby={fieldErrors.password ? "password-error password-help" : "password-help"}
             />
             {fieldErrors.password && (
               <p id="password-error" className="field-error" role="alert">
                 {fieldErrors.password}
               </p>
             )}
+            <p id="password-help" className="field-hint">{passwordHint}</p>
           </div>
 
           <div className="field">
@@ -302,7 +329,7 @@ function PasswordRecovery() {
             <Input
               id="confirmPassword"
               ref={confirmPasswordRef}
-              type="password"
+              type={showPassword ? "text" : "password"}
               value={confirmPassword}
               onChange={(e) => {
                 setConfirmPassword(e.target.value);
@@ -317,6 +344,10 @@ function PasswordRecovery() {
               }}
               required
               autoComplete="new-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="done"
               placeholder="再次输入新密码"
               aria-invalid={fieldErrors.confirm ? true : undefined}
               aria-describedby={fieldErrors.confirm ? "confirm-password-error" : undefined}
@@ -329,7 +360,7 @@ function PasswordRecovery() {
           </div>
 
           {expiresAt && (
-            <p className="text-xs text-muted-foreground">本次重置授权将于 {new Date(expiresAt).toLocaleString("zh-CN")} 失效。</p>
+            <p className="field-hint">本次重置授权将于 {new Date(expiresAt).toLocaleString("zh-CN")} 失效。</p>
           )}
 
           <ActionButton
@@ -345,10 +376,10 @@ function PasswordRecovery() {
   }
 
   return (
-    <PassportStep title="找回账号" description="输入登录邮箱，找回你的账号。">
+    <PassportStep title="找回账号">
       {searchParams.get("error") === "INVALID_TOKEN" && <Alert variant="destructive" className="mb-4">
         <AlertTitle>链接无效</AlertTitle>
-        <AlertDescription>重置链接已失效，请重新申请。</AlertDescription>
+        <AlertDescription>重置链接已失效或已被使用，请在下方重新申请。</AlertDescription>
       </Alert>}
       <form onSubmit={handleRequest} className="space-y-4" aria-busy={loading} noValidate>
         {error && (
@@ -375,17 +406,20 @@ function PasswordRecovery() {
             required
             autoComplete="email"
             autoCapitalize="none"
+            autoCorrect="off"
             spellCheck={false}
             inputMode="email"
-            placeholder="your@email.com"
+            enterKeyHint="send"
+            placeholder="you@example.com"
             aria-invalid={emailError ? true : undefined}
-            aria-describedby={emailError ? "email-error" : undefined}
+            aria-describedby={emailError ? "email-error email-help" : "email-help"}
           />
           {emailError && (
             <p id="email-error" className="field-error" role="alert">
               {emailError}
             </p>
           )}
+          <p id="email-help" className="field-hint">如果账号只绑定了 Passkey，下一步会引导你找回 Passkey。</p>
         </div>
 
         <TurnstileVerification verification={verification} />

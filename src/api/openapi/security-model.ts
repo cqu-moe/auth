@@ -34,8 +34,9 @@ const isoDateTime: Schema = { type: "string", format: "date-time" };
 const nonEmptyString: Schema = { type: "string", minLength: 1 };
 const writeOnlyPassword: Schema = { type: "string", writeOnly: true };
 const newPassword: Schema = { ...writeOnlyPassword, minLength: 15 };
-const writeOnlyCodes: Schema = {
-  type: "array", writeOnly: true, items: { type: "string", minLength: 1 },
+const issuedRecoveryCodes = {
+  backupCodes: { type: "array", writeOnly: true, items: { type: "string", minLength: 1 } },
+  recoveryCodeOwnerId: nonEmptyString,
 };
 
 /** Public mail-sending entry points keep the existing human verification header. */
@@ -56,6 +57,10 @@ function object(
   required: string[] = Object.keys(properties)
 ) {
   return { type: "object", additionalProperties: false, required, properties };
+}
+
+function withOptionalRecoveryCodes(base: ReturnType<typeof object>) {
+  return [base, object({ ...base.properties, ...issuedRecoveryCodes }, [...base.required, ...Object.keys(issuedRecoveryCodes)])];
 }
 
 function envelope(data: Schema) {
@@ -111,8 +116,7 @@ const flowState = object({
   expiresAt: isoDateTime,
   // Registration only: lets the original browser restore its registration page.
   email: { type: "string", format: "email" },
-  // Registration awaiting_email only: another application may own the shared
-  // mailbox cooldown, in which case this application has no live mail yet.
+  // Whether this waiting stage has a live message of its own.
   emailSent: { type: "boolean" },
   // change_email only: the target whose ownership still has to be proven.
   targetEmail: { type: "string", format: "email" },
@@ -163,8 +167,7 @@ const legacyMailboxStep = object({
 }, [...flowState.required, "emailVerificationRequired"]);
 const factorLogin = object({
   user: { $ref: "#/components/schemas/AuthUser" }, token: { type: "string" },
-  backupCodes: writeOnlyCodes,
-}, ["user", "token"]);
+});
 const sessionWithUser = object({
   session: { $ref: "#/components/schemas/AuthSession" },
   user: { $ref: "#/components/schemas/AuthUser" },
@@ -238,12 +241,11 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
   dataOperation({
     method: "POST", path: "/api/v1/auth/flows/{flowId}/complete-login", auth: "browser-flow-proof",
     summary: "Complete a legacy login after the registered mailbox has been verified",
-    data: object({
+    data: { anyOf: withOptionalRecoveryCodes(object({
       status: { type: "boolean" },
       next: { type: "string", enum: ["session", "password_reset_required", "replace_factor"] },
       reason: { type: "string", enum: ["short", "exposed"] }, retryAfter: { type: "integer" },
-      backupCodes: writeOnlyCodes,
-    }, ["status", "next"]),
+    }, ["status", "next"])) },
     errors: browserFlowErrors,
   }),
   dataOperation({
@@ -417,7 +419,7 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["email", "password"]),
     success: {
       anyOf: [
-        sessionUser,
+        ...withOptionalRecoveryCodes(sessionUser),
         legacyMailboxStep,
         object({
           twoFactorRedirect: { type: "boolean", const: true },
@@ -449,9 +451,8 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     request: object({ response: webAuthnAssertion }),
     success: {
       anyOf: [
-        sessionWithUser,
+        ...withOptionalRecoveryCodes(sessionWithUser),
         legacyMailboxStep,
-        object({ ...sessionWithUser.properties, backupCodes: writeOnlyCodes }),
       ],
     },
     errors: {
@@ -483,12 +484,12 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["response"]),
     success: {
       anyOf: [
-        object({
+        ...withOptionalRecoveryCodes(object({
           id: nonEmptyString, name: { type: "string" }, userId: nonEmptyString,
           credentialID: { type: "string" },
-          backupCodes: writeOnlyCodes, sessionRotated: { type: "boolean" },
-        }, ["id", "name", "userId", "credentialID"]),
-        object({ verified: { type: "boolean" }, user: { $ref: "#/components/schemas/AuthUser" }, backupCodes: writeOnlyCodes }),
+          sessionRotated: { type: "boolean" },
+        }, ["id", "name", "userId", "credentialID"])),
+        object({ verified: { type: "boolean" }, user: { $ref: "#/components/schemas/AuthUser" }, ...issuedRecoveryCodes }),
         object({ status: { type: "boolean" }, next: { type: "string", enum: ["sign_in_with_new_passkey"] } }),
       ],
     },
@@ -684,9 +685,9 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
     }, ["code"]),
     success: {
       anyOf: [
-        legacyMailboxStep, factorLogin,
+        legacyMailboxStep, ...withOptionalRecoveryCodes(factorLogin),
         object({ status: { type: "boolean" } }),
-        object({ status: { type: "boolean" }, backupCodes: writeOnlyCodes, sessionRotated: { type: "boolean" } }),
+        object({ status: { type: "boolean" }, ...issuedRecoveryCodes, sessionRotated: { type: "boolean" } }),
       ],
     },
     errors: {
@@ -714,23 +715,26 @@ export const SECURITY_MODEL_OPERATIONS: readonly SecurityModelOperation[] = [
       anyOf: [
         legacyMailboxStep,
         object({ user: { $ref: "#/components/schemas/AuthUser" } }),
-        object({
+        ...withOptionalRecoveryCodes(object({
           user: { $ref: "#/components/schemas/AuthUser" },
           token: { type: "string", writeOnly: true },
-          next: { type: "string", enum: ["replace_factor"] }, backupCodes: writeOnlyCodes,
-        }, ["user", "token", "next"]),
+          next: { type: "string", enum: ["replace_factor"] },
+        })),
       ],
     },
     errors: { "401": ["INVALID_BACKUP_CODE", "INVALID_TWO_FACTOR_COOKIE"] },
   },
-  {
-    method: "POST", path: "/api/v1/auth/two-factor/generate-backup-codes", auth: "session+sudo", native: true,
+  ...[
+    "/api/v1/auth/two-factor/generate-backup-codes",
+    "/api/v1/auth/security/passkey/two-factor/generate-backup-codes",
+  ].map<SecurityModelOperation>(path => ({
+    method: "POST", path, auth: "session+sudo", native: true,
     summary: "Regenerate the whole recovery-code group; codes appear only in this response",
     request: object({ password: writeOnlyPassword }, []),
-    success: object({ status: { type: "boolean" }, backupCodes: writeOnlyCodes }),
+    success: object({ status: { type: "boolean" }, ...issuedRecoveryCodes }),
     errors: { ...sudoErrors, "409": ["STRONG_FACTOR_REQUIRED"] },
     headers: { "Cache-Control": { schema: { type: "string", const: "no-store" } } },
-  },
+  })),
   {
     method: "GET", path: "/api/v1/auth/list-sessions", auth: "session+sudo", native: true,
     summary: "List the caller's devices for management",

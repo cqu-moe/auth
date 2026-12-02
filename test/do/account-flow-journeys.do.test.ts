@@ -4,7 +4,7 @@ import { createApiFixture } from "./api-fixture";
 import { authenticator } from "./passkey-authenticator";
 
 async function setup() {
-  const mail: Array<{ to: string | string[]; subject: string; text?: string }> = [];
+const mail: Array<{ to: string | string[]; subject: string; text?: string; html?: string }> = [];
   const api = await createApiFixture((message) => mail.push(message));
   const original = await api.signIn("user");
   const emailToken = (address: string) => {
@@ -81,6 +81,19 @@ it("confirms both email addresses on another device and commits only in the orig
   expect([notices[0].to].flat()).toEqual([user.email]);
   expect(notices[0].text).toContain("support@cqu.moe");
   expect(notices[0].text).not.toContain(newEmail);
+  expect(notices[0].html).toContain("账号安全提醒");
+  expect(notices[0].html).toContain(">新邮箱为 n***@example.test。<");
+  expect(notices[0].html).not.toContain(`>${newEmail}<`);
+  expect(notices[0].html).not.toContain("/settings/security/");
+  const proof = mail.find((m) => m.subject === "确认更换登录邮箱" && [m.to].flat().includes(newEmail));
+  expect(proof?.html).toContain("确认更换登录邮箱");
+  expect(proof?.html).toContain("这是新邮箱的确认步骤");
+  expect(proof?.html).not.toContain("拟换入的新邮箱");
+  expect(proof?.html).toContain('class="email-button"');
+  const oldMailboxProof = mail.find((m) => m.subject === "确认更换登录邮箱" && [m.to].flat().includes(user.email));
+  expect(oldMailboxProof?.html).toContain("拟换入的新邮箱");
+  expect(oldMailboxProof?.html).toContain(`>${newEmail}<`);
+  expect(oldMailboxProof?.html).toContain("新邮箱还会收到一封确认邮件");
 
   await env.DATABASE.prepare("INSERT OR REPLACE INTO entitlement_config(key,value) VALUES('invitation_required','0')").run();
   const newOwner = browser();
@@ -99,11 +112,14 @@ it("replacing a change-email application invalidates its proofs and shares the o
   const start = async (local: string) => {
     const res = await current.call("security/email-changes", { newEmail: local + "@example.test" });
     expect(res.status).toBe(200);
-    return (await res.json<{ data: { flowId: string; resendAt: string } }>()).data;
+    return (await res.json<{ data: { flowId: string; resendAt: string; emailSent: boolean } }>()).data;
   };
   const first = await start("first");
   const stale = emailToken(user.email);
   const second = await start("second");
+  expect(first.emailSent).toBe(true);
+  expect(second.emailSent).toBe(false);
+  expect(await (await current.call("flows/" + second.flowId)).json()).toMatchObject({ data: { emailSent: false } });
   expect(second.resendAt).toBe(first.resendAt);
   expect((await current.call("email-proofs/preview", { token: stale })).ok).toBe(false);
   expect((await current.call("flows/" + first.flowId)).ok).toBe(false);
@@ -115,7 +131,9 @@ it("replacing a change-email application invalidates its proofs and shares the o
   )
     .bind(user.email)
     .run();
-  expect((await current.call("flows/" + second.flowId + "/resend", {})).status).toBe(200);
+  const resent = await current.call("flows/" + second.flowId + "/resend", {});
+  expect(resent.status).toBe(200);
+  expect(await resent.json()).toMatchObject({ data: { emailSent: true } });
   expect(messageCount()).toBe(2);
   expect(
     await (await current.call("email-proofs/preview", { token: emailToken(user.email) })).json(),
@@ -150,9 +168,12 @@ it("email and one code grant only registration of a replacement key on the reque
   owner.headers.set("x-auth-return-to", encodeURIComponent("/settings/cqu"));
   const requested = await owner.call("passkey-recovery/requests", { email: user.email });
   expect(requested.status).toBe(200);
-  const {
-    data: { flowId },
-  } = await requested.json<{ data: { flowId: string } }>();
+  const { data: { flowId, emailSent } } = await requested.json<{ data: { flowId: string; emailSent: boolean } }>();
+  expect(emailSent).toBe(true);
+  const repeat = await owner.call("passkey-recovery/requests", { email: user.email });
+  const { data: second } = await repeat.json<{ data: { flowId: string; emailSent: boolean } }>();
+  expect(second.emailSent).toBe(false);
+  expect(await (await owner.call("flows/" + second.flowId)).json()).toMatchObject({ data: { emailSent: false } });
   const confirmation = await phone.call("email-proofs/confirm", { token: emailToken(user.email) });
   expect(confirmation.status).toBe(200);
   expect(await confirmation.json()).toEqual({ data: { stage: "email_verified", continueAt: "original_browser" } });

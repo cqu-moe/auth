@@ -1,5 +1,5 @@
 import { securityRequest } from "./lib/security-request";
-import { securityTasks } from "./lib/security-tasks";
+import { securityPageTitles } from "./lib/security-tasks";
 import RecoveryCodeDelivery from "./components/RecoveryCodeDelivery";
 import { PersonalSudoGate, SecurityOverview, SecurityDevices } from "./pages/AccountSecurity";
 import RecentAuthentication from "./components/RecentAuthentication";
@@ -10,6 +10,7 @@ import { UsersRouteSkeleton } from "./components/RouteSkeleton";
 import SessionPending from "./components/SessionPending";
 import { authClient } from "./lib/auth-client";
 import EntryLayout from "./components/EntryLayout";
+import EntryFormPending from "./components/EntryFormPending";
 import PassportAuthLayout from "./components/PassportAuthLayout";
 import Login from "./pages/Login";
 import Home from "./pages/Home";
@@ -26,7 +27,6 @@ import {
 import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-redirect";
 
 const Settings = lazy(() => import("./pages/Settings"));
-const RecoveryCodes = lazy(() => import("./pages/RecoveryCodes"));
 const SecurityPassword = lazy(() => import("./pages/SecurityPassword"));
 const SecurityActivity = lazy(() => import("./pages/SecurityActivity"));
 const Recover = lazy(() => import("./pages/Recover"));
@@ -51,11 +51,11 @@ const pageTitles = {
   "/two-factor": "二次验证",
   "/auth/error": "认证未完成",
   "/settings": "账户",
-  "/settings/security": "账号安全",
-  ...Object.fromEntries(Object.entries(securityTasks).map(([path, title]) => ["/settings/security/" + path, title])),
+  ...securityPageTitles,
   "/settings/cqu": "CQU 集成",
   "/settings/email": "修改登录邮箱",
   "/settings/two-factor": "设置二次验证",
+  "/settings/security/recovery-codes": "恢复码",
   "/admin": "管理控制台",
   "/admin/users": "用户管理",
   "/admin/presets": "权益预设",
@@ -83,7 +83,7 @@ function LoginAlias() {
     else securityRequest<{ data: Resume }>("entry/resume?from=" + from).then(({ data }) => finish(data), () => finish());
     return () => { active = false; };
   }, [location, navigate]);
-  return <p role="status">正在读取登录进度…</p>;
+  return <EntryFormPending message="正在读取登录进度…" />;
 }
 
 function DocumentTitle() {
@@ -176,7 +176,7 @@ export default function App() {
               <Route path="email" element={<ChangeEmail />} />
               <Route path="password" element={<SecurityPassword />} />
               <Route path="two-factor" element={<TwoFactorSettings />} />
-              <Route path="recovery-codes" element={<RecoveryCodes />} />
+              <Route path="recovery-codes" element={<Navigate replace to="/settings/security/two-factor#recovery-codes" />} />
               <Route path="devices" element={<SecurityDevices />} />
               <Route path="activity" element={<SecurityActivity />} />
             </Route>

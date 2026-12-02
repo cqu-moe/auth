@@ -1,4 +1,3 @@
-import EntryTransition from "../components/EntryTransition";
 import { Link } from "react-router-dom";
 import { Button } from "@cqu-moe/ui";
 import {
@@ -20,47 +19,43 @@ export default function Home() {
     <>
       <main id="main-content" tabIndex={-1}>
         <section className="passport-hero">
-          <EntryTransition default="none" exit="auth-depart">
-            <div className="passport-copy route-arrival">
-              <span className="eyebrow">
-                <span className="tiny-line" />
-                CQU MOE · 校园连接计划
-              </span>
-              <h1>
-                校园很大，
-                <br />
-                一个账号<span className="blue-word">就够。</span>
-              </h1>
-              <p className="hero-description">
-                从每天的课表，到熟悉的校园网站。
-                <br />
-                用一个账号，连接你的 CQU Moe 校园服务。
-              </p>
-              <div className="hero-actions">
-                <Button asChild size="lg" className="brand-action">
-                  <Link to={destination}>
-                    {session ? "进入账号设置" : "开启校园日常"}
-                    <ArrowRight aria-hidden="true" size={18} />
-                  </Link>
-                </Button>
-                <Link className="text-link" to="/register">
-                  初次见面？创建账号
+          <div className="passport-copy">
+            <span className="eyebrow">
+              <span className="tiny-line" />
+              CQU MOE · 校园连接计划
+            </span>
+            <h1>
+              校园很大，
+              <br />
+              一个账号<span className="blue-word">就够。</span>
+            </h1>
+            <p className="hero-description">
+              从每天的课表，到熟悉的校园网站。
+              <br />
+              用一个账号，连接你的 CQU Moe 校园服务。
+            </p>
+            <div className="hero-actions">
+              <Button asChild size="lg" className="brand-action">
+                <Link to={destination}>
+                  {session ? "进入账号设置" : "开启校园日常"}
+                  <ArrowRight aria-hidden="true" size={18} />
                 </Link>
-              </div>
-              <p className="hero-condition">
-                CQU Moe 社区服务 · 部分功能需绑定校园身份
-              </p>
-              <a className="down-link" href="#how">
-                <ArrowDown size={16} aria-hidden="true" />
-                向下看看，如何开始
-              </a>
+              </Button>
+              <Link className="text-link" to="/register">
+                初次见面？创建账号
+              </Link>
             </div>
-          </EntryTransition>
-          <EntryTransition name="passport-cover" default="none" share="cover-flight" exit="cover-leave">
-            <div className="passport-art">
-              <CampusPass />
-            </div>
-          </EntryTransition>
+            <p className="hero-condition">
+              CQU Moe 社区服务 · 部分功能需绑定校园身份
+            </p>
+            <a className="down-link" href="#how">
+              <ArrowDown size={16} aria-hidden="true" />
+              向下看看，如何开始
+            </a>
+          </div>
+          <div className="passport-art">
+            <CampusPass />
+          </div>
         </section>
         <section className="feature-strip" aria-label="账号能力">
           <div>

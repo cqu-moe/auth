@@ -62,7 +62,7 @@ async function nativePost(
 
 function sentEmails(recipient?: string) {
   return sendEmail.mock.calls
-    .map(call => call[0] as { to: string; subject: string; text: string })
+    .map(call => call[0] as { to: string; subject: string; text: string; html: string })
     .filter(email => !recipient || email.to === recipient);
 }
 
@@ -106,6 +106,9 @@ describe("account profile auth configuration", () => {
     const oldMail = sentEmails("old@example.com");
     expect(oldMail).toHaveLength(1);
     expect(oldMail[0].text).toContain("new@example.com");
+    expect(oldMail[0].html).toContain("确认更换登录邮箱");
+    expect(oldMail[0].html).toContain("new@example.com");
+    expect(oldMail[0].html).not.toContain("<script>");
     expect(sentEmails("new@example.com")).toHaveLength(0);
     expect(readUser()).toEqual({ id: originalUser.id, email: "old@example.com" });
 
@@ -138,6 +141,9 @@ describe("account profile auth configuration", () => {
     expect(completedMail[1].subject).toContain("更换了登录邮箱");
     expect(completedMail[1].text).not.toContain("new@example.com");
     expect(completedMail[1].text).toContain("n***@example.com");
+    expect(completedMail[1].html).toContain("更换了登录邮箱");
+    expect(completedMail[1].html).not.toContain("new@example.com");
+    expect(completedMail[1].html).not.toContain("/settings/security/");
     expect(await auth.api.getSession({ headers: new Headers({ cookie: originalCookie }) })).toBeNull();
     expect(await auth.api.getSession({ headers })).toMatchObject({ user: { id: originalUser.id, email: "new@example.com" } });
     database.close();

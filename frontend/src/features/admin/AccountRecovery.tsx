@@ -27,11 +27,14 @@ export function AccountRecovery({ user, onClose }: { user: { id: string; name: s
     {!password && <ActionButton variant="destructive" onClick={reset} disabled={busy} state={busy ? "loading" : "idle"} labels={{ idle: "确认重置", loading: "正在重置…", success: "已重置", error: "重试重置" }} />}
   </>}>
     {password ? <div className="space-y-3">
-      <p className="text-sm">旧认证已作废。请将新密码交付给用户；关闭后无法再次查看。</p>
+      <p className="text-sm">请保存新密码并交给用户。关闭后无法再次查看。</p>
       <Label htmlFor="recovery-password">新密码</Label>
       <Input id="recovery-password" value={password} readOnly autoComplete="off" />
       <Button variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(password); setCopied(true); } catch { setError("复制失败，请手动保存新密码"); } }}>{copied ? "已复制" : "复制密码"}</Button>
-    </div> : <p className="text-sm">将作废该用户的旧密码、所有 Passkey、身份验证器、恢复码、信任设备、登录会话和设备访问凭据，生成随机新密码。学校绑定、业务权益和后台同步保留。</p>}
+    </div> : <div className="space-y-3 text-sm">
+      <p>重置后将生成新密码，所有设备都需要重新登录。</p>
+      <p className="text-muted-foreground">旧密码、Passkey、身份验证器、恢复码、信任设备及设备访问凭据将作废。学校绑定、业务权益和后台同步保留。</p>
+    </div>}
     {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
   </Modal>;
 }

@@ -13578,43 +13578,84 @@
                   ],
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "status",
-                        "next"
-                      ],
-                      "properties": {
-                        "status": {
-                          "type": "boolean"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "status",
+                            "next"
+                          ],
+                          "properties": {
+                            "status": {
+                              "type": "boolean"
+                            },
+                            "next": {
+                              "type": "string",
+                              "enum": [
+                                "session",
+                                "password_reset_required",
+                                "replace_factor"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "short",
+                                "exposed"
+                              ]
+                            },
+                            "retryAfter": {
+                              "type": "integer"
+                            }
+                          }
                         },
-                        "next": {
-                          "type": "string",
-                          "enum": [
-                            "session",
-                            "password_reset_required",
-                            "replace_factor"
-                          ]
-                        },
-                        "reason": {
-                          "type": "string",
-                          "enum": [
-                            "short",
-                            "exposed"
-                          ]
-                        },
-                        "retryAfter": {
-                          "type": "integer"
-                        },
-                        "backupCodes": {
-                          "type": "array",
-                          "writeOnly": true,
-                          "items": {
-                            "type": "string",
-                            "minLength": 1
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "status",
+                            "next",
+                            "backupCodes",
+                            "recoveryCodeOwnerId"
+                          ],
+                          "properties": {
+                            "status": {
+                              "type": "boolean"
+                            },
+                            "next": {
+                              "type": "string",
+                              "enum": [
+                                "session",
+                                "password_reset_required",
+                                "replace_factor"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "short",
+                                "exposed"
+                              ]
+                            },
+                            "retryAfter": {
+                              "type": "integer"
+                            },
+                            "backupCodes": {
+                              "type": "array",
+                              "writeOnly": true,
+                              "items": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            },
+                            "recoveryCodeOwnerId": {
+                              "type": "string",
+                              "minLength": 1
+                            }
                           }
                         }
-                      }
+                      ]
                     }
                   }
                 }
@@ -22734,6 +22775,36 @@
                       "type": "object",
                       "additionalProperties": false,
                       "required": [
+                        "session",
+                        "user",
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
+                      ],
+                      "properties": {
+                        "session": {
+                          "$ref": "#/components/schemas/AuthSession"
+                        },
+                        "user": {
+                          "$ref": "#/components/schemas/AuthUser"
+                        },
+                        "backupCodes": {
+                          "type": "array",
+                          "writeOnly": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
                         "flowId",
                         "purpose",
                         "stage",
@@ -22788,31 +22859,6 @@
                         "emailVerificationRequired": {
                           "type": "boolean",
                           "const": true
-                        }
-                      }
-                    },
-                    {
-                      "type": "object",
-                      "additionalProperties": false,
-                      "required": [
-                        "session",
-                        "user",
-                        "backupCodes"
-                      ],
-                      "properties": {
-                        "session": {
-                          "$ref": "#/components/schemas/AuthSession"
-                        },
-                        "user": {
-                          "$ref": "#/components/schemas/AuthUser"
-                        },
-                        "backupCodes": {
-                          "type": "array",
-                          "writeOnly": true,
-                          "items": {
-                            "type": "string",
-                            "minLength": 1
-                          }
                         }
                       }
                     }
@@ -23105,14 +23151,6 @@
                         "credentialID": {
                           "type": "string"
                         },
-                        "backupCodes": {
-                          "type": "array",
-                          "writeOnly": true,
-                          "items": {
-                            "type": "string",
-                            "minLength": 1
-                          }
-                        },
                         "sessionRotated": {
                           "type": "boolean"
                         }
@@ -23122,9 +23160,53 @@
                       "type": "object",
                       "additionalProperties": false,
                       "required": [
+                        "id",
+                        "name",
+                        "userId",
+                        "credentialID",
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "userId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "credentialID": {
+                          "type": "string"
+                        },
+                        "sessionRotated": {
+                          "type": "boolean"
+                        },
+                        "backupCodes": {
+                          "type": "array",
+                          "writeOnly": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
                         "verified",
                         "user",
-                        "backupCodes"
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
                       ],
                       "properties": {
                         "verified": {
@@ -23140,6 +23222,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     },
@@ -29402,6 +29488,7 @@
         "tags": [
           "Account-recovery-codes"
         ],
+        "description": "Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.",
         "operationId": "post_api_v1_auth_security_passkey_two_factor_generate_backup_codes",
         "security": [
           {
@@ -29415,9 +29502,12 @@
             "application/json": {
               "schema": {
                 "type": "object",
+                "additionalProperties": false,
+                "required": [],
                 "properties": {
                   "password": {
-                    "type": "string"
+                    "type": "string",
+                    "writeOnly": true
                   }
                 }
               }
@@ -29425,6 +29515,47 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Successful response",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "status",
+                    "backupCodes",
+                    "recoveryCodeOwnerId"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "boolean"
+                    },
+                    "backupCodes": {
+                      "type": "array",
+                      "writeOnly": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "recoveryCodeOwnerId": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
           "400": {
             "content": {
               "application/json": {
@@ -29444,37 +29575,98 @@
             "description": "Bad Request. Usually due to missing parameters, or invalid parameters."
           },
           "401": {
+            "description": "Policy error: UNAUTHORIZED, SESSION_REQUIRED",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "UNAUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "SESSION_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
                     }
-                  },
-                  "required": [
-                    "message"
                   ]
                 }
               }
-            },
-            "description": "Unauthorized. Due to missing or invalid authentication."
+            }
           },
           "403": {
-            "content": {
-              "application/json": {
+            "description": "Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action.",
+            "headers": {
+              "Cache-Control": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "string"
-                    }
-                  }
+                  "type": "string",
+                  "const": "no-store"
                 }
               }
             },
-            "description": "Forbidden. You do not have permission to access this resource or to perform this action."
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "SUDO_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
           },
           "404": {
             "content": {
@@ -29490,6 +29682,51 @@
               }
             },
             "description": "Not Found. The requested resource was not found."
+          },
+          "409": {
+            "description": "Policy error: STRONG_FACTOR_REQUIRED",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "const": "STRONG_FACTOR_REQUIRED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported request media type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
           },
           "429": {
             "content": {
@@ -29522,7 +29759,8 @@
             "description": "Internal Server Error. This is a problem with the server that you cannot fix."
           }
         },
-        "summary": "POST auth /security/passkey/two-factor/generate-backup-codes"
+        "summary": "Regenerate the whole recovery-code group; codes appear only in this response",
+        "x-auth-gate": "session+sudo"
       }
     },
     "/api/v1/auth/security/password": {
@@ -30472,6 +30710,46 @@
                         },
                         "user": {
                           "$ref": "#/components/schemas/AuthUser"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "redirect",
+                        "token",
+                        "user",
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
+                      ],
+                      "properties": {
+                        "redirect": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "token": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "user": {
+                          "$ref": "#/components/schemas/AuthUser"
+                        },
+                        "backupCodes": {
+                          "type": "array",
+                          "writeOnly": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     },
@@ -32387,7 +32665,8 @@
                   "additionalProperties": false,
                   "required": [
                     "status",
-                    "backupCodes"
+                    "backupCodes",
+                    "recoveryCodeOwnerId"
                   ],
                   "properties": {
                     "status": {
@@ -32400,6 +32679,10 @@
                         "type": "string",
                         "minLength": 1
                       }
+                    },
+                    "recoveryCodeOwnerId": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   }
                 }
@@ -32918,6 +33201,32 @@
                           "enum": [
                             "replace_factor"
                           ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "user",
+                        "token",
+                        "next",
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
+                      ],
+                      "properties": {
+                        "user": {
+                          "$ref": "#/components/schemas/AuthUser"
+                        },
+                        "token": {
+                          "type": "string",
+                          "writeOnly": true
+                        },
+                        "next": {
+                          "type": "string",
+                          "enum": [
+                            "replace_factor"
+                          ]
                         },
                         "backupCodes": {
                           "type": "array",
@@ -32926,6 +33235,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     }
@@ -33216,6 +33529,24 @@
                         },
                         "token": {
                           "type": "string"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "user",
+                        "token",
+                        "backupCodes",
+                        "recoveryCodeOwnerId"
+                      ],
+                      "properties": {
+                        "user": {
+                          "$ref": "#/components/schemas/AuthUser"
+                        },
+                        "token": {
+                          "type": "string"
                         },
                         "backupCodes": {
                           "type": "array",
@@ -33224,6 +33555,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         }
                       }
                     },
@@ -33245,6 +33580,7 @@
                       "required": [
                         "status",
                         "backupCodes",
+                        "recoveryCodeOwnerId",
                         "sessionRotated"
                       ],
                       "properties": {
@@ -33258,6 +33594,10 @@
                             "type": "string",
                             "minLength": 1
                           }
+                        },
+                        "recoveryCodeOwnerId": {
+                          "type": "string",
+                          "minLength": 1
                         },
                         "sessionRotated": {
                           "type": "boolean"

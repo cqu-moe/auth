@@ -2,7 +2,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { z } from "zod";
 import type { Env } from "../types";
-import { sendAuthEmail } from "./auth-emails";
+import { renderSecurityNoticeEmail, sendAuthEmail } from "./auth-emails";
 
 export const eventKinds = {
   admin_recovery: ["管理员重置了账号验证方式", "two-factor"],
@@ -74,26 +74,16 @@ async function deliverEvent(env: Env, id: string, now = Date.now()) {
       .first<StoredEvent>();
     if (!event?.recipient) return;
     const [label, page] = eventKinds[event.type];
-    const address = new URL("/settings/security/" + page, env.BETTER_AUTH_URL).href;
-    const text = [
+    const email = renderSecurityNoticeEmail({
+      type: event.type,
       label,
-      "时间 " + event.createdAt,
-      event.browserName && "浏览器 " + event.browserName,
-      event.detail,
-      event.type !== "email_changed" && "查看账号安全设置 " + address,
-      "如需申诉，请联系 support@cqu.moe。",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    await sendAuthEmail(
-      env,
-      {
-        to: event.recipient,
-        subject: "账号安全提醒 · " + label,
-        text,
-      },
-      "account-security/" + id,
-    );
+      page,
+      origin: env.BETTER_AUTH_URL,
+      createdAt: event.createdAt,
+      browserName: event.browserName,
+      detail: event.detail,
+    });
+    await sendAuthEmail(env, { to: event.recipient, ...email }, "account-security/" + id);
     await env.DATABASE.prepare("UPDATE account_security_event SET recipient=NULL WHERE id=?")
       .bind(id)
       .run();

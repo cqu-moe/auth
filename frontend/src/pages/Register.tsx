@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
-import { startRegistration } from "@simplewebauthn/browser";
+import { Fingerprint } from "lucide-react";
+import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import PassportStep from "../components/PassportStep";
-import ResendFlowEmail from "../components/ResendFlowEmail";
+import EntryFormPending from "../components/EntryFormPending";
+import ResendFlowEmail, { FlowEmailStatus } from "../components/ResendFlowEmail";
 import TurnstileVerification from "../components/TurnstileVerification";
 import { useTurnstile } from "../lib/use-turnstile";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
 import { useLoginCompletion } from "../lib/use-login-completion";
+import { useAccountFlowState } from "../lib/use-account-flow-status";
 import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-redirect";
 import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
 import { securityRequest, SecurityRequestError } from "../lib/security-request";
@@ -22,19 +25,20 @@ type RegistrationFlow = {
   resendAt?: string;
 };
 type FlowResponse = { data: RegistrationFlow };
-type Props = { initialEmail?: string; invitationRequired?: boolean; onRestart?: () => void };
+type Props = { initialEmail?: string; invitationRequired?: boolean };
 
-export default function Register({ initialEmail = "", invitationRequired = true, onRestart }: Props) {
+export default function Register({ initialEmail = "", invitationRequired = true }: Props) {
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
   const flowId = params.get("registration");
   const redirect = sanitizePostLoginRedirect(params.get("redirect"));
   const handoff = useAuthHandoff();
-  const completion = useLoginCompletion(handoff.go, redirect);
+  const registerPasskey = useFlowPasskeyRegistration(handoff.canRetry);
+  const beginLogin = useLoginCompletion(handoff, redirect);
   const [email, setEmail] = useState(initialEmail);
   const [invitation, setInvitation] = useState(() => (params.get("code") ?? "").toUpperCase());
-  const [flow, setFlow] = useState<RegistrationFlow | null>(null);
+  const { flow, setFlow, readFlow, onResent } = useAccountFlowState<RegistrationFlow>();
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -55,9 +59,9 @@ export default function Register({ initialEmail = "", invitationRequired = true,
         return;
       }
       try {
-        const { data } = await securityRequest<FlowResponse>("flows/" + encodeURIComponent(flowId!));
+        const data = await readFlow(flowId!);
         if (!active) return;
-        if (submitting.current) {
+        if (!data || submitting.current) {
           timer = setTimeout(refresh, 2500);
           return;
         }
@@ -80,11 +84,10 @@ export default function Register({ initialEmail = "", invitationRequired = true,
     }
     void refresh();
     return () => { active = false; clearTimeout(timer); };
-  }, [flowId, navigate, redirect]);
+  }, [flowId, navigate, redirect, readFlow, setFlow]);
 
   function restart() {
     navigate(withRedirectParam("/login", redirect), { replace: true, state: null });
-    if (!flowId) onRestart?.();
   }
 
   async function submit(event: FormEvent, passkey = false) {
@@ -99,7 +102,8 @@ export default function Register({ initialEmail = "", invitationRequired = true,
         if (!token) return;
         const { data } = await securityRequest<FlowResponse>("registration/requests", {
           email: email.trim(), ...(invitation ? { invitationCode: invitation } : {}),
-        }, "POST", { [TURNSTILE_TOKEN_HEADER]: token });
+        }, "POST", { [TURNSTILE_TOKEN_HEADER]: token }).finally(turnstile.reset);
+        if (!handoff.canRetry()) return;
         setFlow(data);
         const query = new URLSearchParams(params);
         query.delete("code");
@@ -107,29 +111,30 @@ export default function Register({ initialEmail = "", invitationRequired = true,
         navigate({ pathname: "/login", search: query.toString() }, { replace: true, state: location.state });
       } else if (flow && stage === "awaiting_email") {
         await securityRequest("email-proofs/confirm", { flowId: flow.flowId, code });
+        if (!handoff.canRetry()) return;
         setCode("");
         setFlow({ ...flow, stage: "email_verified" });
       } else if (flow && stage === "email_verified") {
+        const finish = beginLogin();
         let result;
         if (passkey) {
-          const options = await securityRequest<Parameters<typeof startRegistration>[0]["optionsJSON"]>(
-            "passkey/generate-register-options?flowId=" + encodeURIComponent(flow.flowId));
-          const response = await startRegistration({ optionsJSON: options });
-          result = await securityRequest("passkey/verify-registration", { flowId: flow.flowId, response, name: name.trim() || "Passkey" });
+          result = await registerPasskey(flow.flowId, name.trim() || "Passkey");
+          if (!result) return;
         } else {
           if (!name.trim()) throw new Error("请输入昵称");
           if (Array.from(password).length < 15) throw new Error("密码至少需要 15 个字符");
           if (password !== confirmation) throw new Error("两次输入的密码不一致");
           const token = await turnstile.getToken();
-          if (!token) return;
+          if (!token || !handoff.canRetry()) return;
           result = await securityRequest("sign-up/email", { flowId: flow.flowId, email, name: name.trim(), password },
-            "POST", { [TURNSTILE_TOKEN_HEADER]: token });
+            "POST", { [TURNSTILE_TOKEN_HEADER]: token }).finally(turnstile.reset);
         }
         setPassword("");
         setConfirmation("");
-        await completion.finish(result);
+        await finish(result);
       }
     } catch (cause) {
+      if (!handoff.canRetry()) return;
       if (cause instanceof SecurityRequestError && ["EMAIL_UNAVAILABLE", "EMAIL_ALREADY_REGISTERED", "FLOW_EXPIRED"].includes(cause.code ?? "")) {
         restart();
       } else if (cause instanceof Error && cause.name === "NotAllowedError") {
@@ -139,47 +144,46 @@ export default function Register({ initialEmail = "", invitationRequired = true,
       }
     } finally {
       submitting.current = false;
-      if (handoff.canRetry()) {
-        setBusy(false);
-        if (stage === "request" || (stage === "email_verified" && !passkey)) turnstile.reset();
-      }
+      if (handoff.canRetry()) setBusy(false);
     }
   }
 
-  return <PassportStep title={stage === "awaiting_email" ? "验证注册邮箱" : stage === "email_verified" ? "设置登录方式" : "创建账号"}
+  if (stage === "loading" && !error) return <EntryFormPending message="正在读取注册申请…" />;
+
+  return <PassportStep title={stage === "awaiting_email" ? "验证注册邮箱" : stage === "email_verified" ? "设置登录方式" : stage === "loading" ? "读取注册申请" : "创建账号"}
     description={isScheduleBindingContinuation(redirect, window.location.origin) ? "继续使用重庆大学课表" : undefined}>
     <form className="space-y-4" aria-busy={busy} onSubmit={submit}>
       {stage === "request" && <>
         <div className="field"><Label htmlFor="email">邮箱</Label>
-          <Input id="email" type="email" autoComplete="username" required readOnly={!!initialEmail || busy}
+          <Input id="email" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required readOnly={!!initialEmail || busy}
             value={email} onChange={e => setEmail(e.target.value)} /></div>
-        <div className="field"><Label htmlFor="invitationCode">邀请码</Label>
+        <div className="field"><Label htmlFor="invitationCode">邀请码{!invitationRequired && "（选填）"}</Label>
           <Input id="invitationCode" autoCapitalize="characters" spellCheck={false} required={invitationRequired}
-            pattern="[A-HJ-NP-Z2-9]{8}" maxLength={8} placeholder={invitationRequired ? "请输入邀请码" : "选填"}
+            pattern="[A-HJ-NP-Z2-9]{8}" maxLength={8} placeholder="8 位邀请码" readOnly={busy}
             value={invitation} onChange={e => setInvitation(e.target.value.toUpperCase())} /></div>
       </>}
-      {stage === "loading" && <p role="status">正在读取注册申请…</p>}
       {stage === "awaiting_email" && <>
-        {flow?.emailSent === false
-          ? <p>这个邮箱刚申请过验证。本次申请还未发信，请在倒计时结束后点击「重新发送邮件」。</p>
-          : <p>请打开寄往 {email} 的邮件并点击确认。若在其他设备收信，请在此输入邮件里的 8 位验证码。</p>}
+        <FlowEmailStatus sent={flow?.emailSent}>请打开 <strong className="font-medium text-foreground">{email}</strong> 收到的确认链接，或在这里输入邮件中的 8 位验证码。</FlowEmailStatus>
         <div className="field"><Label htmlFor="registration-code">验证码</Label>
           <Input id="registration-code" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
-            required maxLength={8} pattern="[A-Z0-9]{8}" value={code} onChange={e => setCode(e.target.value.toUpperCase())} /></div>
+            className="font-mono tracking-widest" required readOnly={busy} maxLength={8} pattern="[A-Z0-9]{8}" value={code} onChange={e => setCode(e.target.value.toUpperCase())} /></div>
       </>}
       {stage === "email_verified" && <>
         <div className="field">
           <Label htmlFor="registration-username">已验证邮箱</Label>
           <Input id="registration-username" name="username" type="email" autoComplete="username" value={email} readOnly />
         </div>
-        <p>创建 Passkey 即可登录，也可以设置密码。</p>
-        <Button className="w-full" variant="outline" type="button" disabled={busy} onClick={e => void submit(e, true)}>创建 Passkey</Button>
+        <Button className="w-full" variant="outline" type="button" disabled={busy} onClick={e => void submit(e, true)}>
+          <Fingerprint aria-hidden="true" />创建 Passkey
+        </Button>
+        <p className="auth-method-divider">或使用密码注册</p>
         <div className="field"><Label htmlFor="name">昵称</Label><Input id="name" autoComplete="nickname" required
-          maxLength={80} value={name} onChange={e => setName(e.target.value)} /></div>
+          readOnly={busy} maxLength={80} value={name} onChange={e => setName(e.target.value)} /></div>
         <div className="field"><Label htmlFor="password">密码</Label><Input id="password" type="password" autoComplete="new-password"
-          placeholder="至少 15 个字符" minLength={15} required value={password} onChange={e => setPassword(e.target.value)} /></div>
+          aria-describedby="registration-password-hint" minLength={15} required readOnly={busy} value={password} onChange={e => setPassword(e.target.value)} />
+          <span className="field-hint" id="registration-password-hint">至少 15 个字符</span></div>
         <div className="field"><Label htmlFor="confirmPassword">确认密码</Label><Input id="confirmPassword" type="password" autoComplete="new-password"
-          required value={confirmation} onChange={e => setConfirmation(e.target.value)} /></div>
+          required readOnly={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /></div>
       </>}
       {error && <p className="field-error" role="alert">{error}</p>}
       {(stage === "request" || stage === "email_verified") && <TurnstileVerification verification={turnstile} />}
@@ -187,10 +191,9 @@ export default function Register({ initialEmail = "", invitationRequired = true,
         labels={{ idle: stage === "request" ? "发送验证邮件" : stage === "awaiting_email" ? "验证并继续" : "设置密码并注册",
           loading: turnstile.waiting ? "正在完成安全验证…" : "正在提交…", success: "完成", error: "重试" }} />}
     </form>
-    {stage === "awaiting_email" && flow && <ResendFlowEmail flowId={flow.flowId} resendAt={flow.resendAt} />}
-    <div className="mt-5 flex justify-between">
-      <button type="button" disabled={busy} className="text-sm text-link" onClick={restart}>更换邮箱</button>
-      <Link className="text-sm text-link" to={withRedirectParam("/login", redirect)}>立即登录</Link>
-    </div>
+    {stage === "awaiting_email" && flow && <ResendFlowEmail key={flow.flowId} flowId={flow.flowId} resendAt={flow.resendAt} onResent={onResent} />}
+    <Link className="mt-3 text-sm text-link" to={withRedirectParam("/login", redirect)} replace>
+      {initialEmail || flowId ? "更换邮箱" : "立即登录"}
+    </Link>
   </PassportStep>;
 }

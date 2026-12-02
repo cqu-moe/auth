@@ -44,7 +44,7 @@ async function confirmMail(phone: Page, email: string, heading: string) {
   await phone.getByRole("link", { name: "跳到主要内容" }).press("Enter");
   expect(await phone.locator("main").evaluate(main => main === document.activeElement)).toBe(true);
   await phone.getByRole("button", { name: "确认", exact: true }).click();
-  await phone.getByText("邮箱已确认，请回到发起申请的页面继续。").waitFor();
+  await phone.getByText("邮箱已确认。请回到发起申请的页面继续", { exact: false }).waitFor();
   expect(await (await phone.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
 }
 
@@ -82,12 +82,16 @@ test(
       await verify(first);
       await start(second);
       // The second request's own mail is subject to the shared 60-second cooldown.
-      await second.getByText(/本次申请还未发信/).waitFor();
+      const mailStatus = second.getByRole("status");
+      await mailStatus.filter({ hasText: "尚未发送" }).waitFor();
+      const countdown = second.getByRole("button", { name: /^[1-9]\d* 秒后/ });
+      expect(await countdown.isDisabled()).toBe(true);
       const resentButton = second.getByRole("button", { name: "重新发送邮件", exact: true });
       await resentButton.waitFor({ timeout: 75000 });
       const resent = second.waitForResponse((r) => r.url().endsWith("/resend"));
       await resentButton.click();
       expect((await resent).status()).toBe(200);
+      await mailStatus.filter({ hasText: email }).waitFor();
       await verify(second);
       const password = crypto.randomUUID();
       await protectArtifacts([password]);
@@ -136,6 +140,8 @@ test("email changes confirm both mailboxes on a phone and finish in the requesti
     await page.getByRole("button", { name: "验证身份", exact: true }).waitFor();
     const session = await (await page.request.get(origin() + "/api/v1/auth/get-session")).json();
     expect(session.user.email).toBe("replacement@example.test");
+    await unlockPersonalSudo(fixture, account, path);
+    await page.getByText("当前邮箱 · replacement@example.test", { exact: true }).waitFor();
   } finally {
     await phoneContext.close();
   }
@@ -171,11 +177,11 @@ test("virtual WebAuthn replaces lost passkeys after a separate browser confirms 
     await isolate(phoneContext);
     await confirmMail(await phoneContext.newPage(), account.username, "确认找回 Passkey");
     await page.getByLabel("恢复码", { exact: true }).fill(recoveryCode);
-    await page.getByRole("button", { name: "使用恢复码" }).click();
-    await page.getByRole("button", { name: "绑定新 Passkey" }).waitFor();
+    await page.getByRole("button", { name: "验证恢复码" }).click();
+    await page.getByRole("button", { name: "创建新 Passkey" }).waitFor();
     expect(await (await page.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
     await virtualAuthenticator();
-    await page.getByRole("button", { name: "绑定新 Passkey" }).click();
+    await page.getByRole("button", { name: "创建新 Passkey" }).click();
     await page.waitForURL("**/login");
     await hideRevealedCodes();
     expect(await (await page.request.get(origin() + "/api/v1/auth/get-session")).json()).toBeNull();
@@ -210,7 +216,7 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
   const confirmation = await surface().context().newPage();
   try {
     await confirmMail(confirmation, account.username, "确认注册邮箱");
-    const back = confirmation.getByRole("link", { name: "返回原任务" });
+    const back = confirmation.getByRole("link", { name: "返回注册页面" });
     const original = new URL((await back.getAttribute("href"))!, origin());
     expect(original.searchParams.get("redirect")).toBe("/settings?from=registration");
     await back.click();
@@ -219,12 +225,21 @@ test("virtual WebAuthn creates a first passkey after confirming the registration
     await confirmation.close();
   }
   const registered = responseFor(/\/passkey\/verify-registration$/, "POST");
+  await page.route("**/api/v1/auth/get-session*", route => route.fulfill({
+    status: 503, contentType: "application/json", body: JSON.stringify({ message: "Temporary session read failure" }),
+  }), { times: 1 });
   await page.getByRole("button", { name: "创建 Passkey", exact: true }).click();
   const result = await registered;
   expect(result.status).toBe(200);
   const { backupCodes } = await result.json<{ backupCodes: string[] }>();
   expect(backupCodes.length).toBe(10);
   await protectArtifacts(backupCodes);
+  await page.getByRole("button", { name: "重新检查登录状态" }).waitFor();
+  expect(await page.getByRole("heading", { name: "保存备用恢复码" }).count()).toBe(0);
+  await page.getByRole("button", { name: "重新检查登录状态" }).click();
+  await page.getByRole("heading", { name: "保存备用恢复码" }).waitFor();
+  const displayed = await page.getByRole("dialog").locator("code").allTextContents();
+  expect(displayed.length === backupCodes.length && displayed.every((code, i) => code === backupCodes[i])).toBe(true);
   await page.getByText("我已保存这些恢复码，知道关闭此页面后将无法再次查看。").click();
   await page.getByRole("button", { name: "完成设置" }).click();
   await page.waitForURL("**/settings?from=registration");
@@ -285,6 +300,7 @@ test("a migrated account receives its new recovery codes only on the first compl
   expect("backupCodes" in (await (await second).json<Record<string, unknown>>())).toBe(false);
   await page.waitForURL("**/settings/security/two-factor");
   await page.goto(origin() + "/settings/security/recovery-codes");
+  await page.waitForURL("**/settings/security/two-factor#recovery-codes");
   await page.getByText(/剩余 9 枚恢复码/).waitFor();
 });
 
@@ -390,8 +406,9 @@ for (const kind of ["TOTP", "Passkey"] as const) {
       await screen.getByRole("button", "退出登录", { exact: true }).click();
       await signIn(fixture, account);
       await expect(browser).toHaveURL(/\/settings$/);
-      await unlockPersonalSudo(fixture, account, "/settings/security/recovery-codes");
-      await expect(screen.getByRole("link", "绑定 Passkey 或身份验证器后即可领取恢复码")).toBeVisible();
+      await unlockPersonalSudo(fixture, account, "/settings/security/two-factor");
+      await expect(screen.getByText("绑定 Passkey 或身份验证器后，即可领取恢复码。")).toBeVisible();
+      await expect(screen.getByRole("button", "重新生成恢复码")).toHaveCount(0);
     },
   );
 }

@@ -1,11 +1,9 @@
-import EntryTransition from "./EntryTransition";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useNavigationType } from "react-router-dom";
 
-export default function PassportStep({ title, description, progress, children }: {
+export default function PassportStep({ title, description, children }: {
   title: string;
   description?: ReactNode;
-  progress?: ReactNode;
   children: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -19,14 +17,13 @@ export default function PassportStep({ title, description, progress, children }:
     }
   }, [navigation, title]);
 
-  return <EntryTransition default="none" exit="auth-depart">
-    <section className="passport-step route-arrival">
-      {progress}
+  return (
+    <section className="passport-step">
       <div className="auth-intro">
         <h1 ref={heading} tabIndex={-1}>{title}</h1>
         {description && <div className="auth-description">{description}</div>}
       </div>
       <div className="auth-card">{children}</div>
     </section>
-  </EntryTransition>;
+  );
 }

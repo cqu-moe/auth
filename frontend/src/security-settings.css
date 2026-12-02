@@ -1,0 +1,52 @@
+.security-task {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 4rem;
+  padding: var(--space-4) var(--space-5);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+.security-task:hover { background: var(--muted); }
+.security-task:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.security-task-value { color: var(--muted-foreground); text-align: end; overflow-wrap: anywhere; }
+.security-task-chevron { grid-column: -2; color: var(--muted-foreground); }
+.security-task-value:empty { display: none; }
+
+.security-recovery-count {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}
+.security-recovery-count strong { color: var(--foreground); font-size: var(--text-title); font-variant-numeric: tabular-nums; }
+.security-recovery-count[data-empty="true"] strong { color: var(--destructive); }
+
+.security-qr {
+  width: 14.5rem;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: scale-down;
+  image-rendering: pixelated;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.security-revoke-dialog {
+  margin: auto;
+  width: min(26rem, calc(100% - 2rem));
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: var(--shadow-card);
+}
+.security-revoke-dialog::backdrop { background: var(--overlay); }
+
+@media (max-width: 639px) {
+  .security-task { padding: var(--space-4); }
+}

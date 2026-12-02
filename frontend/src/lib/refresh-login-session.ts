@@ -18,6 +18,6 @@ export async function refreshLoginSession() {
     const unsubscribe = session.listen(check);
     check();
   });
-  if (settled.error || !settled.data?.user) throw new Error("无法确认登录状态");
+  if (settled.error) throw new Error("无法确认登录状态");
   return settled.data;
 }

@@ -2727,7 +2727,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** POST auth /security/passkey/two-factor/generate-backup-codes */
+        /**
+         * Regenerate the whole recovery-code group; codes appear only in this response
+         * @description Requires an ordinary session cookie and a personal sudo proof bound to that session that is still valid (15 minutes after verification). Returns 403 SUDO_REQUIRED otherwise.
+         */
         post: operations["post_api_v1_auth_security_passkey_two_factor_generate_backup_codes"];
         delete?: never;
         options?: never;
@@ -11515,7 +11518,15 @@ export interface operations {
                             /** @enum {string} */
                             reason?: "short" | "exposed";
                             retryAfter?: number;
-                            backupCodes?: string[];
+                        } | {
+                            status: boolean;
+                            /** @enum {string} */
+                            next: "session" | "password_reset_required" | "replace_factor";
+                            /** @enum {string} */
+                            reason?: "short" | "exposed";
+                            retryAfter?: number;
+                            backupCodes: string[];
+                            recoveryCodeOwnerId: string;
                         };
                     };
                 };
@@ -16239,6 +16250,11 @@ export interface operations {
                         session: components["schemas"]["AuthSession"];
                         user: components["schemas"]["AuthUser"];
                     } | {
+                        session: components["schemas"]["AuthSession"];
+                        user: components["schemas"]["AuthUser"];
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
+                    } | {
                         flowId: string;
                         /** @enum {string} */
                         purpose: "registration" | "change_email" | "passkey_recovery" | "legacy_login";
@@ -16255,10 +16271,6 @@ export interface operations {
                         resendAt?: string;
                         /** @constant */
                         emailVerificationRequired: true;
-                    } | {
-                        session: components["schemas"]["AuthSession"];
-                        user: components["schemas"]["AuthUser"];
-                        backupCodes: string[];
                     };
                 };
             };
@@ -16390,12 +16402,20 @@ export interface operations {
                         name: string;
                         userId: string;
                         credentialID: string;
-                        backupCodes?: string[];
                         sessionRotated?: boolean;
+                    } | {
+                        id: string;
+                        name: string;
+                        userId: string;
+                        credentialID: string;
+                        sessionRotated?: boolean;
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     } | {
                         verified: boolean;
                         user: components["schemas"]["AuthUser"];
                         backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     } | {
                         status: boolean;
                         /** @enum {string} */
@@ -19234,6 +19254,20 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        status: boolean;
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
+                    };
+                };
+            };
             /** @description Bad Request. Usually due to missing parameters, or invalid parameters. */
             400: {
                 headers: {
@@ -19245,24 +19279,36 @@ export interface operations {
                     };
                 };
             };
-            /** @description Unauthorized. Due to missing or invalid authentication. */
+            /** @description Policy error: UNAUTHORIZED, SESSION_REQUIRED */
             401: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "UNAUTHORIZED";
+                        message: string;
+                    } | {
+                        /** @constant */
+                        code: "SESSION_REQUIRED";
                         message: string;
                     };
                 };
             };
-            /** @description Forbidden. You do not have permission to access this resource or to perform this action. */
+            /** @description Policy error: SUDO_REQUIRED; Forbidden. You do not have permission to access this resource or to perform this action. */
             403: {
                 headers: {
+                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
+                        /** @constant */
+                        code: "SUDO_REQUIRED";
+                        message: string;
+                    } | {
                         message?: string;
                     };
                 };
@@ -19276,6 +19322,29 @@ export interface operations {
                     "application/json": {
                         message?: string;
                     };
+                };
+            };
+            /** @description Policy error: STRONG_FACTOR_REQUIRED */
+            409: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @constant */
+                        code: "STRONG_FACTOR_REQUIRED";
+                        message: string;
+                    };
+                };
+            };
+            /** @description Unsupported request media type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthError"];
                 };
             };
             /** @description Too Many Requests. You have exceeded the rate limit. Try again later. */
@@ -19748,6 +19817,13 @@ export interface operations {
                         redirect: false;
                         token: string | null;
                         user: components["schemas"]["AuthUser"];
+                    } | {
+                        /** @enum {boolean} */
+                        redirect: false;
+                        token: string | null;
+                        user: components["schemas"]["AuthUser"];
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     } | {
                         flowId: string;
                         /** @enum {string} */
@@ -20619,6 +20695,7 @@ export interface operations {
                     "application/json": {
                         status: boolean;
                         backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     };
                 };
             };
@@ -20870,7 +20947,13 @@ export interface operations {
                         token: string;
                         /** @enum {string} */
                         next: "replace_factor";
-                        backupCodes?: string[];
+                    } | {
+                        user: components["schemas"]["AuthUser"];
+                        token: string;
+                        /** @enum {string} */
+                        next: "replace_factor";
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     };
                 };
             };
@@ -21004,12 +21087,17 @@ export interface operations {
                     } | {
                         user: components["schemas"]["AuthUser"];
                         token: string;
-                        backupCodes?: string[];
+                    } | {
+                        user: components["schemas"]["AuthUser"];
+                        token: string;
+                        backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                     } | {
                         status: boolean;
                     } | {
                         status: boolean;
                         backupCodes: string[];
+                        recoveryCodeOwnerId: string;
                         sessionRotated: boolean;
                     };
                 };

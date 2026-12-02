@@ -235,10 +235,10 @@ export function createAuth(env: Env, request: Request) {
               await renewBrowserNoticeMarker(env, ctx, ctx.context.session.user.id);
             }
             if (!(ctx.context.returned instanceof APIError)) {
-              const backupCodes = await loginRecoveryCodes(env, ctx);
-              if (backupCodes) {
+              const delivery = await loginRecoveryCodes(env, ctx);
+              if (delivery) {
                 ctx.setHeader("Cache-Control", "no-store");
-                return ctx.json({ ...(ctx.context.returned as object), backupCodes });
+                return ctx.json({ ...(ctx.context.returned as object), ...delivery });
               }
             }
             if (["/revoke-sessions", "/revoke-other-sessions"].includes(ctx.path) &&

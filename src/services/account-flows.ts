@@ -7,7 +7,7 @@ import { generateRandomString } from "better-auth/crypto";
 import { z } from "zod";
 import type { Env } from "../types";
 import { getSudo } from "./auth-strength";
-import { sendAuthEmail } from "./auth-emails";
+import { renderAccountProofEmail, sendAuthEmail } from "./auth-emails";
 
 export type FlowPurpose = "registration" | "change_email" | "passkey_recovery" | "legacy_login";
 export type AccountFlow = {
@@ -51,7 +51,7 @@ export async function ownedFlow(env: Env, ctx: GenericEndpointContext, id: strin
   return flow;
 }
 
-type MailStatus = { resendAt: number | null; emailSent?: boolean };
+type MailStatus = { resendAt: number | null; emailSent: boolean };
 
 export function flowState(flow: AccountFlow, mail?: MailStatus) {
   return {
@@ -62,7 +62,7 @@ export function flowState(flow: AccountFlow, mail?: MailStatus) {
     ...(flow.purpose === "registration" ? { email: flow.email } : {}),
     ...(flow.purpose === "change_email" ? { targetEmail: flow.targetEmail } : {}),
     ...(mail?.resendAt ? { resendAt: new Date(mail.resendAt).toISOString() } : {}),
-    ...(mail?.emailSent !== undefined && flow.purpose === "registration" ? { emailSent: mail.emailSent } : {}),
+    ...(mail && { emailSent: mail.emailSent }),
   };
 }
 
@@ -186,29 +186,16 @@ async function sendFlowEmail(env: Env, ctx: GenericEndpointContext, flow: Accoun
     throw missing();
   }
   flow.expiresAt = expires;
-  const url = new URL("/verify-email", env.BETTER_AUTH_URL);
-  url.hash = new URLSearchParams({ token }).toString();
-  const purpose = {
-    registration: "确认注册邮箱",
-    change_email: "确认更换登录邮箱",
-    legacy_login: "验证登录邮箱",
-    passkey_recovery: "确认找回 Passkey",
-  }[flow.purpose];
-  const detail = flow.stage === "awaiting_old_email" ? "拟换入的新邮箱为 " + flow.targetEmail + "。" : "";
-  const text = [
-    purpose,
-    detail,
-    url.href,
-    code && "如在其他设备上打开邮件，请在原注册页面输入验证码 " + code + "。",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
   try {
-    await sendAuthEmail(env, {
-      to: recipient,
-      subject: purpose,
-      text,
+    const url = new URL("/verify-email", env.BETTER_AUTH_URL);
+    url.hash = new URLSearchParams({ token }).toString();
+    const email = renderAccountProofEmail({
+      purpose: flow.purpose,
+      url: url.href,
+      targetEmail: flow.stage === "awaiting_old_email" ? flow.targetEmail : null,
+      code,
     });
+    await sendAuthEmail(env, { to: recipient, ...email });
   } catch {
     await db.batch([
       db.prepare("DELETE FROM account_email_proof WHERE tokenHash=?").bind(tokenHash),

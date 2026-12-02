@@ -39,10 +39,15 @@ only to custom business endpoints; Cloudflare does not validate responses.
 New business operations wrap success in `{data}`, except `password-reset/open`,
 which retains its existing flat `{status, requestId, expiresAt}` response. Security events
 return `{data, nextCursor}` at the top level. Registration flows may include
-`email` for restoration in the original browser. While awaiting the first email,
-`emailSent` reports whether this application has its own live message when another
-application may hold the shared 60-second mailbox cooldown. Change-email flows may
-include `targetEmail`. These fields are optional and exclusive to their purpose.
+`email` for restoration in the original browser. Change-email flows may include
+`targetEmail`. While a browser-owned flow awaits email confirmation,
+`emailSent` reports whether the current application and stage have a live message.
+Replacing an application can invalidate its links while the mailbox stays on its
+60-second cooldown.
+
+Any response that issues `backupCodes` also carries `recoveryCodeOwnerId`, the
+account that owns that batch. The browser compares it with the authenticated
+user before showing the one-time codes, including after a session rotation.
 
 `listHttpOperations` is the only source of published paths, for the served
 document, generated artifacts, runtime 404/405 fallback, and `allowedMethods`.

@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { installPassingTurnstile } from "../lib/turnstile.testbots";
+import type { TurnstileOptions } from "../lib/turnstile";
+import { getAuthEntry } from "../lib/api/auth-entry";
+import ResendFlowEmail from "../components/ResendFlowEmail";
 
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -109,6 +112,48 @@ afterEach(async () => {
 });
 
 describe("authentication form interactions", () => {
+  it("stops a Passkey-only password recovery before sending mail in an unsupported browser", async () => {
+    vi.mocked(getAuthEntry).mockResolvedValueOnce({ next: "login", methods: ["passkey"] });
+    const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected request"));
+    try {
+      const ui = await renderPage(<Recover />, "/recover");
+      await setInputValue(ui.querySelector<HTMLInputElement>("#email")!, "demo@example.test");
+      await submit(ui.querySelector("form")!);
+      expect(ui.textContent).toContain("当前浏览器无法创建 Passkey");
+      expect(network).not.toHaveBeenCalled();
+      expect(authMocks.requestPasswordReset).not.toHaveBeenCalled();
+    } finally { network.mockRestore(); }
+  });
+
+  it.each(["resend", "registration"] as const)("keeps a failed %s challenge visible until a successful retry", async action => {
+    let widget!: TurnstileOptions;
+    vi.stubGlobal("turnstile", {
+      render: (_: HTMLElement, options: TurnstileOptions) => { widget = options; return "widget"; },
+      remove: vi.fn(),
+    });
+    const data = { flowId: "demo", purpose: "registration", stage: "awaiting_email", email: "new@example.test",
+      emailSent: true, expiresAt: new Date(Date.now() + 3600000).toISOString(), resendAt: new Date(Date.now() + 60_000).toISOString() };
+    const network = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ data }));
+    const onResent = vi.fn();
+    try {
+      const ui = await renderPage(action === "resend" ? <ResendFlowEmail flowId="demo" onResent={onResent} /> :
+        <Register initialEmail="new@example.test" invitationRequired={false} />);
+      const resend = ui.querySelector("button")!;
+      await click(resend);
+      await act(async () => { widget["error-callback"](); });
+      expect(ui.textContent).toContain("安全验证加载失败");
+      expect(network).not.toHaveBeenCalled();
+      await click(resend);
+      await act(async () => widget.callback("retry-token"));
+      const endpoint = action === "resend" ? "flows/demo/resend" : "registration/requests";
+      expect(network.mock.calls.filter(([, init]) => init?.method === "POST")).toEqual([[`/api/v1/auth/${endpoint}`, expect.objectContaining({
+        method: "POST", headers: expect.objectContaining({ "x-turnstile-token": "retry-token" }),
+      })]]);
+      expect(ui.textContent).not.toContain("安全验证加载失败");
+      if (action === "resend") expect(onResent).toHaveBeenCalledWith(data);
+    } finally { network.mockRestore(); }
+  });
+
   it("asks for the invitation before sending mail and never asks for a credential before verification", async () => {
     const ui = await renderPage(<Register initialEmail="new@example.test" />, "/login");
     const code = ui.querySelector<HTMLInputElement>("#invitationCode")!;
@@ -162,7 +207,7 @@ describe("authentication form interactions", () => {
     await blur(email);
     expect(container.querySelector("#email-error")?.textContent).toBe("请输入有效的邮箱地址");
     expect(email.getAttribute("aria-invalid")).toBe("true");
-    expect(email.getAttribute("aria-describedby")).toBe("email-error");
+    expect(email.getAttribute("aria-describedby")).toBe("email-error email-help");
 
     await setInputValue(email, "user@example.com");
     expect(container.querySelector("#email-error")).toBeNull();

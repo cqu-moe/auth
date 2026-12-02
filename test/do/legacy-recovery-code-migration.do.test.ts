@@ -89,7 +89,8 @@ it("hashes the surviving legacy codes once and replaces the group only after all
   expect((await post("two-factor/verify-backup-code", { code: used })).status).toBe(401);
   const loggedIn = await post("two-factor/verify-backup-code", { code: unused[0] });
   expect(loggedIn.status).toBe(200);
-  const { backupCodes } = await loggedIn.json<{ backupCodes: string[] }>();
+  const { backupCodes, recoveryCodeOwnerId } = await loggedIn.json<{ backupCodes: string[]; recoveryCodeOwnerId: string }>();
+  expect(recoveryCodeOwnerId).toBe(id);
   expect(backupCodes?.length).toBe(10);
   await migrate();
   expect(await count()).toBe(10);

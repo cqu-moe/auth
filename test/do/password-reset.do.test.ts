@@ -128,6 +128,23 @@ describe("password reset link lifecycle", () => {
     return workerRequest("/api/v1/auth/request-password-reset", { method: "POST", headers: jsonHeaders({ "cf-connecting-ip": clientIp }), body: JSON.stringify({ email }) });
   }
 
+  it("delivers the reset link as a complete HTML email with a usable text fallback", async () => {
+    const api = await createApiFixture();
+    const { session: { user } } = await verifiedUser(api);
+    const external = stubExternalServices();
+    try {
+      expect((await requestReset(api, user.email)).status).toBe(200);
+      const mail = external.mails.find(message => message.subject === "重置密码 - CQU Auth");
+      expect(mail?.to).toBe(user.email);
+      expect(mail?.html).toContain('class="email-button"');
+      expect(mail?.html).toContain("只能在打开它的浏览器中使用");
+      expect(mail?.html).toContain("重置成功后，所有设备都需要重新登录。");
+      expect(resetUrlFrom(mail!).origin).toBe(ORIGIN);
+    } finally {
+      external.restore();
+    }
+  });
+
   async function openAndAuthorize(token: string, clientIp: string) {
     const opener = jsonHeaders({ "cf-connecting-ip": clientIp });
     const opened = await workerRequest("/api/v1/auth/password-reset/open", { method: "POST", headers: opener, body: JSON.stringify({ token }) });

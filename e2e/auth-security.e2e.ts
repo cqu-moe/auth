@@ -3,7 +3,7 @@ import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { authWebEngine } from '../e2e.config';
-import { verifiedAccount, signIn, sessionState, protectArtifacts, enrollTotp, unlockPersonalSudo, openSecurityTask, completeAuthenticationDialog, hideRevealedCodes } from './auth-fixture';
+import { verifiedAccount, signIn, sessionState, protectArtifacts, enrollTotp, unlockPersonalSudo, completeAuthenticationDialog, hideRevealedCodes } from './auth-fixture';
 import { registerPasskey, securityOverview, virtualAuthenticator } from './recovery-fixture';
 import { request, responseFor, saveCookies, surface } from './admin-fixture';
 import { TURNSTILE_SCRIPT_URL, fulfillTurnstileFixture, turnstileHeaders } from './turnstile.mjs';
@@ -248,6 +248,11 @@ test('TOTP enrollment rejects a wrong code, then backup-code reuse is rejected a
   expect(await browser.evaluate(() => performance.timeOrigin)).toBe(entryDocument);
   await app.open('/two-factor');
   await expect(screen.getByRole('heading', '二次验证', { exact: true })).toBeVisible();
+  const page = surface().page();
+  const otp = page.locator('#twoFactorCode');
+  await otp.focus();
+  await page.keyboard.insertText('012 345');
+  expect(await otp.inputValue()).toBe('012345');
   await browser.locator('#twoFactorCode').fill(secrets.get('wrongMfaTotp'));
   await screen.getByRole('button', '完成验证').click();
   await expect(screen.getByText('验证码不正确')).toBeVisible();
@@ -611,10 +616,13 @@ test('recovery codes are delivered once, then only the remaining count is readab
   expect(overview.data).toMatchObject({ hasPassword: true, passkeyCount: 0, totpEnabled: true, recoveryCodesRemaining: 10 });
   expect(JSON.stringify(overview)).not.toContain(firstGroup);
 
-  await openSecurityTask({ app, screen, browser }, '/settings/security/recovery-codes');
+  const securityNav = screen.getByRole('navigation', '账号安全', { exact: true });
+  await expect(securityNav.getByRole('link')).toHaveCount(5);
+  await securityNav.getByRole('link', '二次验证 TOTP 已启用', { exact: true }).click();
   await hideRevealedCodes();
   await expect(screen.getByRole('heading', '恢复码', { exact: true })).toBeVisible();
-  await expect(screen.getByText('剩余 10 枚恢复码。重新生成后，所有旧码立即失效。')).toBeVisible();
+  await expect(screen.getByText('剩余 10 枚恢复码', { exact: true })).toBeVisible();
+  await expect(screen.getByText(/所有旧码立即失效/)).toBeVisible();
   await expect(screen.getByRole('button', '下载恢复码')).toHaveCount(0);
 
   const regenerated = responseFor(/\/api\/v1\/auth\/two-factor\/generate-backup-codes$/, 'POST');
@@ -658,7 +666,8 @@ test('recovery codes are delivered once, then only the remaining count is readab
   await expect(regeneratedDone).toBeEnabled();
   await regeneratedDone.click();
   await expect(screen.getByRole('heading', '保存备用恢复码', { exact: true })).toBeHidden();
-  await expect(screen.getByText('剩余 10 枚恢复码。重新生成后，所有旧码立即失效。')).toBeVisible();
+  await expect(screen.getByText('剩余 10 枚恢复码', { exact: true })).toBeVisible();
+  await expect(screen.getByText(/所有旧码立即失效/)).toBeVisible();
 
   // The retired code is refused at login; the fresh one still completes the step.
   await screen.getByRole('button', '退出登录', { exact: true }).click();

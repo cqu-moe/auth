@@ -67,44 +67,53 @@ export default function DeviceSessions() {
     } finally { setBusy(null); }
   }
   const firstLoad = devices === null && busy === "load";
-  return <div id="login-devices" className="space-y-3 pt-4" aria-busy={busy !== null}>
-    <div className="flex items-center justify-between gap-4">
-      <span className="text-sm text-muted-foreground">登录设备</span>
-      <Button type="button" variant="link" size="sm" disabled={busy !== null} onClick={() => void load()} aria-busy={busy === "load"}>
+  return <div id="login-devices" className="grid gap-4" aria-busy={busy !== null}>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p className="text-sm text-muted-foreground">可单独退出不再使用的设备。</p>
+      </div>
+      <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void load()} aria-busy={busy === "load"}>
         <span aria-live="polite" aria-atomic="true">{busy === "load" ? "正在读取…" : error && devices === null ? "重试读取" : "查看登录设备"}</span>
       </Button>
     </div>
     {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
     {firstLoad ? <div role="status">
       <span className="sr-only">正在读取登录设备…</span>
-      <div className="space-y-3" aria-hidden="true">
-        <Skeleton className="h-4 w-full max-w-xl" />
-        {[0, 1, 2].map(item => <div key={item} className="flex items-center justify-between gap-3">
-          <Skeleton className="h-5 min-w-0 flex-1" />
-          <Button type="button" variant="outline" size="sm" disabled>退出此设备</Button>
+      <div className="divide-y divide-border" aria-hidden="true">
+        {[0, 1, 2].map(item => <div key={item} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 max-sm:grid-cols-1">
+          <div className="min-w-0"><Skeleton className="h-5 w-full max-w-xl" /></div>
+          <div className="flex justify-end"><Button type="button" variant="outline" size="sm" disabled>退出此设备</Button></div>
         </div>)}
-        <Button type="button" variant="outline" disabled>退出全部设备（包括当前设备）</Button>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 max-sm:flex-col max-sm:items-start"><Skeleton className="h-4 w-full max-w-xl" /></div>
       </div>
     </div> : devices && <>
-      <p className="text-xs text-muted-foreground">退出设备会同时结束该设备的应用访问，后台课表同步保持运行。</p>
-      {devices.length === 0 && <p className="text-sm text-muted-foreground">当前没有登录设备记录。</p>}
-      <ul className="divide-y divide-border">{devices.map(device => <li key={device.id} className="flex items-center justify-between gap-3 py-3 text-sm">
-        <span className="min-w-0 break-words">{deviceLabel(device)}</span>
-        <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => setConfirming({ id: device.id, current: device.current, label: deviceLabel(device) })}>
-          退出此设备
-        </Button>
+      <div className="content-panel">
+      {devices.length === 0 && <p className="field-hint">当前没有登录设备记录。</p>}
+      <ul className="divide-y divide-border">{devices.map(device => <li key={device.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 max-sm:grid-cols-1">
+        <div className="min-w-0 break-words">
+          <p className="text-sm font-medium">{deviceLabel(device)}</p>
+          {device.ip && <p className="mt-1 field-hint">IP {device.ip}</p>}
+        </div>
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => setConfirming({ id: device.id, current: device.current, label: deviceLabel(device) })}>
+            退出此设备
+          </Button>
+        </div>
       </li>)}</ul>
-      {devices.length > 1 && <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setConfirming({ id: "all", current: true, label: "全部设备" })}>
-        退出全部设备（包括当前设备）
-      </Button>}
+      {devices.length > 1 && <div className="mt-3 flex flex-wrap items-center justify-between gap-3 max-sm:flex-col max-sm:items-start">
+        <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setConfirming({ id: "all", current: true, label: "全部设备" })}>
+          退出全部设备（包括当前设备）
+        </Button>
+      </div>}
+      </div>
     </>}
-    <dialog ref={dialog} className="rounded-lg p-6 shadow-lg" onClose={() => setConfirming(null)}
+    <dialog ref={dialog} className="security-revoke-dialog" onClose={() => setConfirming(null)}
       aria-labelledby="revoke-device-title" aria-describedby="revoke-device-target revoke-device-impact">
-      {confirming && <form method="dialog" onSubmit={event => { event.preventDefault(); void revoke(); }}>
-        <h2 id="revoke-device-title" className="text-lg font-semibold">{confirming.id === "all" ? "退出全部设备？" : "退出此设备？"}</h2>
-        <p id="revoke-device-target" className="mt-2 text-sm text-muted-foreground">{confirming.label}</p>
-        <p id="revoke-device-impact" className="mt-2 text-sm">所选设备上的应用需要重新登录，后台课表同步保持运行。</p>
-        <div className="mt-4 flex justify-end gap-2">
+      {confirming && <form className="grid gap-3 p-6" method="dialog" onSubmit={event => { event.preventDefault(); void revoke(); }}>
+        <h2 id="revoke-device-title">{confirming.id === "all" ? "退出全部设备？" : "退出此设备？"}</h2>
+        <p id="revoke-device-target">{confirming.label}</p>
+        <p className="text-sm text-muted-foreground" id="revoke-device-impact">所选设备上的应用需要重新登录，后台课表同步保持运行。</p>
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
           <Button type="button" variant="outline" onClick={() => setConfirming(null)}>取消</Button>
           <Button type="submit" variant="destructive" disabled={busy !== null}>{busy ? "正在退出…" : "确认退出"}</Button>
         </div>

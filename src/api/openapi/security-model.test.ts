@@ -1,4 +1,6 @@
 import publishedApi from "../../../docs/api/openapi.json";
+import cloudflareApi from "../../../docs/api/cloudflare.openapi.json";
+import { z } from "zod";
 import { generateAuthenticationOptions } from "@simplewebauthn/server";
 import { describe, expect, it } from "vitest";
 import { createApp } from "../../app";
@@ -36,13 +38,6 @@ function collectCodes(schema: any): string[] {
   if (code?.enum) return code.enum;
   if (code?.const) return [code.const];
   return [];
-}
-
-function findWriteOnly(pointer: any, path: string[] = []): string[] {
-  if (!pointer || typeof pointer !== "object") return [];
-  if (pointer.writeOnly === true) return [path.join(".")];
-  return Object.entries(pointer).flatMap(([key, value]) =>
-    findWriteOnly(value, [...path, key]));
 }
 
 describe("central account security contract", () => {
@@ -108,6 +103,22 @@ describe("central account security contract", () => {
     }
   });
 
+  it.each([["published", publishedApi], ["Cloudflare", cloudflareApi]] as const)(
+    "requires recovery codes and their owner together in the %s login contract", (_, document) => {
+      const response = operation(document, "POST", AUTH + "/flows/{flowId}/complete-login").responses["200"];
+      const validator = z.fromJSONSchema(response.content["application/json"].schema);
+      const base = { status: true, next: "session" };
+      const codes = { backupCodes: ["example"] };
+      const owner = { recoveryCodeOwnerId: "account" };
+      for (const extra of [{}, { ...codes, ...owner }]) {
+        expect(validator.safeParse({ data: { ...base, ...extra } }).success).toBe(true);
+      }
+      for (const partial of [codes, owner]) {
+        expect(validator.safeParse({ data: { ...base, ...partial } }).success).toBe(false);
+      }
+    },
+  );
+
   it("keeps passwords, recovery codes, TOTP secrets and tokens write-only", () => {
     const document = builtDocument();
     const passwordInputs = [
@@ -121,6 +132,7 @@ describe("central account security contract", () => {
       ["POST", "/two-factor/enable", "password"],
       ["POST", "/two-factor/disable", "password"],
       ["POST", "/two-factor/generate-backup-codes", "password"],
+      ["POST", "/security/passkey/two-factor/generate-backup-codes", "password"],
     ] as const;
     for (const [method, suffix, field] of passwordInputs) {
       const schema = operation(document, method, AUTH + suffix)
@@ -139,18 +151,25 @@ describe("central account security contract", () => {
     }
     // Raw recovery codes only ever appear in success bodies as write-only arrays.
     const deliveries = [
+      ["POST", "/sign-in/email"],
+      ["POST", "/two-factor/verify-backup-code"],
       ["POST", "/passkey/verify-registration"],
       ["POST", "/two-factor/verify-totp"],
       ["POST", "/two-factor/generate-backup-codes"],
+      ["POST", "/security/passkey/two-factor/generate-backup-codes"],
       ["POST", "/passkey/verify-authentication"],
       ["POST", "/flows/{flowId}/complete-login"],
     ] as const;
     for (const [method, suffix] of deliveries) {
-      const schema = operation(document, method, suffix === "/passkey/verify-registration"
-        ? AUTH + suffix : AUTH + suffix).responses["200"].content["application/json"].schema;
-      expect(JSON.stringify(schema), suffix).toContain('"backupCodes"');
-      const codes = findWriteOnly(schema).filter((pointer) => pointer.endsWith("backupCodes"));
-      expect(codes.length, suffix).toBeGreaterThan(0);
+      const schema = operation(document, method, AUTH + suffix).responses["200"].content["application/json"].schema;
+      const body = schema.properties?.data ?? schema;
+      const issued = (body.anyOf ?? [body]).filter((branch: typeof body) =>
+        branch.properties.backupCodes || branch.properties.recoveryCodeOwnerId);
+      expect(issued.length, suffix).toBeGreaterThan(0);
+      for (const branch of issued) {
+        expect(branch.required, suffix).toEqual(expect.arrayContaining(["backupCodes", "recoveryCodeOwnerId"]));
+        expect(branch.properties.backupCodes).toMatchObject({ type: "array", writeOnly: true });
+      }
     }
     // The TOTP enrollment secret is write-only, and the overview never carries it.
     expect(operation(document, "POST", AUTH + "/two-factor/enable")
@@ -159,6 +178,19 @@ describe("central account security contract", () => {
     expect(JSON.stringify(operation(document, "GET", AUTH + "/security/overview")
       .responses["200"])).not.toMatch(/totpURI|secret|backupCodes|token/);
   });
+
+  it.each([["published", publishedApi], ["Cloudflare", cloudflareApi]] as const)(
+    "publishes the regeneration response for both routes in the %s contract", (_name, document) => {
+      const suffix = "/two-factor/generate-backup-codes";
+      const primary = operation(document, "POST", AUTH + suffix);
+      const alias = operation(document, "POST", AUTH + "/security/passkey" + suffix);
+      expect(primary.responses["200"].content["application/json"].schema.required)
+        .toEqual(expect.arrayContaining(["status", "backupCodes", "recoveryCodeOwnerId"]));
+      expect(alias.responses["200"]).toEqual(primary.responses["200"]);
+      expect(alias["x-auth-gate"]).toBe("session+sudo");
+      expect(alias.security).toEqual(primary.security);
+    },
+  );
 
   it("exposes management references consistently in the device list and revoke contract", () => {
     const doc = builtDocument();
