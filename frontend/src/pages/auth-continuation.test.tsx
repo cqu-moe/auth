@@ -7,7 +7,9 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom
 import { ThemeProvider } from "@cqu-moe/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withRedirectParam } from "../lib/post-login-redirect";
-import { startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser";
+import { beginCodeDelivery } from "../lib/save-issued-codes";
+import { startAuthentication, startRegistration, WebAuthnAbortService } from "@simplewebauthn/browser";
+import TwoFactorChallenge from "./TwoFactorChallenge";
 import RecoveryCodeDelivery from "../components/RecoveryCodeDelivery";
 import RecoveryCodeSettings from "../components/RecoveryCodeSettings";
 import PassportAuthLayout from "../components/PassportAuthLayout";
@@ -34,9 +36,11 @@ const matchMedia = (query: string) => ({
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const authMocks = vi.hoisted(() => ({
+  owner: "current-user",
   signIn: vi.fn(async (): Promise<{ data: unknown; error: { code: string; message: string } | null }> =>
     ({ data: { token: "session", user: { emailVerified: true } }, error: null })),
   notify: vi.fn(),
+  options: vi.fn(async () => ({ data: { challenge: "fixture" }, error: null })),
   passkey: vi.fn(async () => ({ data: { user: { emailVerified: true } }, error: null })),
   signUp: vi.fn(async () => ({ error: { message: "Test signup stopped" } })),
   refetch: vi.fn(async (): Promise<void> => undefined),
@@ -48,22 +52,27 @@ const authMocks = vi.hoisted(() => ({
 vi.mock("../lib/refresh-login-session", () => ({
   refreshLoginSession: async () => {
     await authMocks.refetch();
-    return { user: { id: "current-user", emailVerified: true } };
+    return { user: { id: authMocks.owner, emailVerified: true } };
   },
 }));
 
 vi.mock("../lib/auth-client", () => ({
   authClient: {
-    $store: { notify: authMocks.notify, atoms: { session: { get: () => ({ data: { user: { id: "current-user", emailVerified: true } }, isPending: false }) } } },
+    $fetch: (path: string) => {
+      if (path === "/passkey/generate-authenticate-options") return authMocks.options();
+      if (path === "/passkey/verify-authentication") return authMocks.passkey();
+      throw new Error("Unexpected Passkey request: " + path);
+    },
+    $store: { notify: authMocks.notify, atoms: { session: { get: () => ({ data: { user: { id: authMocks.owner, emailVerified: true } }, isPending: false }) } } },
     useSession: () => ({
-      data: { user: { id: "current-user", email: "user@example.com", emailVerified: false } },
+      data: { user: { id: authMocks.owner, email: "user@example.com", emailVerified: false } },
       refetch: authMocks.refetch,
     }),
     requestPasswordReset: authMocks.requestPasswordReset,
     resetPassword: authMocks.resetPassword,
     signOut: authMocks.signOut,
     sendVerificationEmail: vi.fn(async () => ({ error: null })),
-    signIn: { email: authMocks.signIn, passkey: authMocks.passkey },
+    signIn: { email: authMocks.signIn },
     signUp: { email: authMocks.signUp },
   },
 }));
@@ -71,9 +80,9 @@ vi.mock("../lib/auth-client", () => ({
 vi.mock("../lib/api/auth-entry", () => ({
   getAuthEntry: vi.fn(async () => ({ next: "login", methods: ["password", "passkey"] })),
 }));
-vi.mock("../lib/api/passkey-login", () => ({ signInWithEmailPasskey: authMocks.passkey }));
 vi.mock("@simplewebauthn/browser", async importOriginal => ({
   ...await importOriginal<typeof import("@simplewebauthn/browser")>(),
+  startAuthentication: vi.fn(async () => ({ id: "fixture" })),
   startRegistration: vi.fn(),
 }));
 
@@ -123,6 +132,7 @@ function setInput(selector: string, value: string) {
 }
 
 beforeEach(() => {
+  authMocks.owner = "current-user";
   vi.stubGlobal("matchMedia", matchMedia);
   vi.stubGlobal("PublicKeyCredential", class {});
   installPassingTurnstile();
@@ -162,6 +172,37 @@ it.each(["options", "credential"] as const)("leaving registration during %s ends
   } finally { request.mockRestore(); cancel.mockRestore(); }
 });
 
+describe.each(["discoverable", "email", "second factor"])("Passkey login from %s", entry => {
+  it.each(["options", "credential"])("ends the operation when leaving during %s", async stage => {
+    let release!: () => void;
+    const wait = () => new Promise<void>(resolve => { release = resolve; });
+    if (stage === "options") authMocks.options.mockImplementationOnce(async () => {
+      await wait();
+      return { data: { challenge: "fixture" }, error: null };
+    });
+    else vi.mocked(startAuthentication).mockImplementationOnce(async () => {
+      await wait();
+      return { id: "fixture", rawId: "fixture", type: "public-key", clientExtensionResults: {},
+        response: { clientDataJSON: "", authenticatorData: "", signature: "" } };
+    });
+    const cancel = vi.spyOn(WebAuthnAbortService, "cancelCeremony");
+    try {
+      await renderPage(<Routes><Route path="/login" element={entry === "second factor"
+        ? <TwoFactorChallenge methods={["passkey"]} /> : <Login />} /><Route path="/" element={<p>首页</p>} /></Routes>, "/login");
+      if (entry === "email") await selectEmail();
+      const label = entry === "second factor" ? "使用 Passkey 验证" : "使用 Passkey 登录";
+      await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+      expect(authMocks.options).toHaveBeenCalledOnce();
+      await act(async () => anchor("返回首页")!.click());
+      await act(async () => release());
+      expect(startAuthentication).toHaveBeenCalledTimes(stage === "credential" ? 1 : 0);
+      expect(cancel).toHaveBeenCalledTimes(stage === "credential" ? 1 : 0);
+      expect(authMocks.passkey).not.toHaveBeenCalled();
+      expect(container.querySelector("[data-location]")?.textContent).toBe("/");
+    } finally { cancel.mockRestore(); }
+  });
+});
+
 it.each(["current-user", "previous-user"])("retries only the session read before delivering login codes for %s", async owner => {
   const batch = { user: { emailVerified: true }, backupCodes: ["fixture-marker"], recoveryCodeOwnerId: owner };
   authMocks.passkey.mockResolvedValueOnce({ data: batch, error: null });
@@ -190,11 +231,36 @@ it.each(["current-user", "previous-user"])("retries only the session read before
   }
 });
 
+it.each(["pending", "failed"])("retires a superseded login batch while its session read is %s", async stage => {
+  let failRead!: (error: Error) => void;
+  authMocks.refetch.mockImplementationOnce(() => new Promise((_, reject) => { failRead = reject; }));
+  const login = beginCodeDelivery("login");
+  const replacement = beginCodeDelivery("settings");
+  const saved = vi.fn();
+  await renderPage(<RecoveryCodeDelivery />, "/");
+  await act(async () => { void login({ recoveryCodeOwnerId: authMocks.owner, backupCodes: ["old"] }).then(saved); });
+  if (stage === "failed") {
+    await act(async () => failRead(new Error("offline")));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("确认登录状态");
+  }
+  await act(async () => { void replacement({ recoveryCodeOwnerId: authMocks.owner, backupCodes: ["replacement"] }); });
+  if (stage === "pending") await act(async () => failRead(new Error("offline")));
+  expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("replacement");
+  await act(async () => dialog.querySelector<HTMLElement>('[role="checkbox"]')!.click());
+  await act(async () => Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "完成设置")!.click());
+  expect(saved).toHaveBeenCalledWith(true);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
 describe("authentication continuation links", () => {
-  it.each(["challenge", "reset"])("stays on the chosen page after a late password %s response", async result => {
+  it.each(["session", "challenge", "legacy", "reset"])("stays on the chosen page after a late password %s response", async result => {
     let release!: () => void;
     authMocks.signIn.mockImplementationOnce(async () => {
       await new Promise<void>(resolve => { release = resolve; });
+      if (result === "session") return { data: { user: { emailVerified: true } }, error: null };
+      if (result === "legacy") return { data: { emailVerificationRequired: true, flowId: "legacy", stage: "awaiting_email" }, error: null };
       return result === "challenge" ? { data: { twoFactorRedirect: true }, error: null }
         : { data: null, error: { code: "PASSWORD_RESET_REQUIRED", message: "请重置密码" } };
     });
@@ -208,14 +274,17 @@ describe("authentication continuation links", () => {
     await act(async () => anchor("返回首页")!.click());
     await act(async () => release());
     expect(container.querySelector("[data-location]")?.textContent).toBe("/");
-    expect(authMocks.notify.mock.calls).toEqual(result === "challenge" ? [["$sessionSignal"]] : []);
+    expect(authMocks.notify.mock.calls).toEqual(result === "challenge" || result === "legacy" ? [["$sessionSignal"]] : []);
+    expect(authMocks.refetch).toHaveBeenCalledTimes(result === "session" ? 1 : 0);
   });
 
-  it("keeps the saved replacement codes when an earlier login response arrives last", async () => {
+  it.each(["same account", "same account offline", "different account"])("delivers a late login batch after a saved regeneration for %s", async scenario => {
+    const owner = scenario === "different account" ? "returning-user" : "current-user";
     let release!: () => void;
     authMocks.passkey.mockImplementationOnce(async () => {
       await new Promise<void>(resolve => { release = resolve; });
-      return { data: { user: { emailVerified: true }, backupCodes: ["older-login"], recoveryCodeOwnerId: "current-user" }, error: null };
+      authMocks.owner = owner;
+      return { data: { user: { emailVerified: true }, backupCodes: ["login-batch"], recoveryCodeOwnerId: owner }, error: null };
     });
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async url => String(url).endsWith("/generate-backup-codes")
       ? Response.json({ status: true, backupCodes: ["replacement"], recoveryCodeOwnerId: "current-user" })
@@ -234,8 +303,12 @@ describe("authentication continuation links", () => {
       expect(dialog.textContent).toContain("replacement");
       await act(async () => dialog.querySelector<HTMLElement>('[role="checkbox"]')!.click());
       await act(async () => Array.from(dialog.querySelectorAll("button")).find(b => b.textContent === "完成设置")!.click());
+      if (scenario === "same account offline") authMocks.refetch.mockRejectedValueOnce(new Error("503"));
       await act(async () => release());
-      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(authMocks.refetch).toHaveBeenCalledOnce();
+      const late = document.querySelector('[role="dialog"]');
+      if (owner === "current-user") expect(late).toBeNull();
+      else expect(late?.textContent).toContain("login-batch");
       expect(container.querySelector("[data-location]")?.textContent).toBe("/settings/security/two-factor");
     } finally { request.mockRestore(); }
   });

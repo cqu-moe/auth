@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
 import { Fingerprint } from "lucide-react";
-import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey-registration";
+import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import PassportStep from "../components/PassportStep";
 import EntryFormPending from "../components/EntryFormPending";
@@ -111,6 +111,7 @@ export default function Register({ initialEmail = "", invitationRequired = true 
         navigate({ pathname: "/login", search: query.toString() }, { replace: true, state: location.state });
       } else if (flow && stage === "awaiting_email") {
         await securityRequest("email-proofs/confirm", { flowId: flow.flowId, code });
+        if (!handoff.canRetry()) return;
         setCode("");
         setFlow({ ...flow, stage: "email_verified" });
       } else if (flow && stage === "email_verified") {

@@ -1,5 +1,6 @@
 import { useLoginCompletion } from "../lib/use-login-completion";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
+import { usePasskeyLogin } from "../lib/use-flow-passkey";
 import { FormEvent, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -36,6 +37,7 @@ const nativeTwoFactorActions: LoginChallengeActions = {
 
 export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { methods?: string[]; onRestart?: () => void } = {}) {
   const handoff = useAuthHandoff();
+  const signInWithPasskey = usePasskeyLogin(handoff.canRetry);
   const [searchParams] = useSearchParams();
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
   const beginLogin = useLoginCompletion(handoff, postLoginRedirect);
@@ -60,7 +62,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
     setChallengeExpired(false);
   };
 
-  async function verify(request: () => Promise<LoginChallengeResult>, fallback: string, networkError: string) {
+  async function verify(request: () => Promise<LoginChallengeResult | undefined>, fallback: string, networkError: string) {
     if (loadingRef.current) return;
     loadingRef.current = true;
     setLoading(true);
@@ -68,10 +70,12 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
     const finish = beginLogin();
     try {
       const result = await request();
-      if (result.error) showError(result.error, fallback);
-      else await finish(result.data);
+      if (!result) return;
+      if (result.error) {
+        if (handoff.canRetry()) showError(result.error, fallback);
+      } else await finish(result.data);
     } catch {
-      setError(networkError);
+      if (handoff.canRetry()) setError(networkError);
     } finally {
       if (handoff.canRetry()) {
         loadingRef.current = false;
@@ -103,7 +107,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
       {methods.includes("passkey") && <ActionButton
         type="button" variant="outline" className="mb-6 w-full" disabled={loading} state={loading ? "loading" : "idle"}
         labels={{ idle: "使用 Passkey 验证", loading: "验证中…", success: "已验证", error: "重试验证" }}
-        onClick={() => verify(() => authClient.signIn.passkey(), "Passkey 验证未完成", "Passkey 验证未完成，请重试")}
+        onClick={() => verify(signInWithPasskey, "Passkey 验证未完成", "Passkey 验证未完成，请重试")}
       />}
       <Tabs value={method} onValueChange={selectMethod}>
         <TabsList aria-label="验证方式" className="w-full">

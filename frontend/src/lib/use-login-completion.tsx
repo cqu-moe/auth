@@ -10,15 +10,15 @@ import { getPostAuthNavigationDestination, requiresLoginChallenge } from "./logi
 export function useLoginCompletion(handoff: ReturnType<typeof useAuthHandoff>, redirect: string | null, onChallenge?: () => void) {
   const location = useLocation();
   async function finish(result: unknown, deliver: ReturnType<typeof beginCodeDelivery>) {
-    if (onChallenge && requiresLoginChallenge(result)) {
-      onChallenge();
-      return;
-    }
     const flow = legacyLoginFlow(result);
-    if (flow) {
-      handoff.go(withRedirectParam("/login", redirect), {
-        legacyVerification: flow, email: location.state?.loginStep?.email,
-      });
+    if (flow || requiresLoginChallenge(result)) {
+      // A challenge can clear the previous account's cookie without issuing a session.
+      if (authClient.$store.atoms.session.get().data) authClient.$store.notify("$sessionSignal");
+      if (flow) {
+        handoff.go(withRedirectParam("/login", redirect), {
+          legacyVerification: flow, email: location.state?.loginStep?.email,
+        });
+      } else onChallenge?.();
       return;
     }
     const data = result as (MayIssueCodes & { next?: string }) | null;
@@ -28,7 +28,6 @@ export function useLoginCompletion(handoff: ReturnType<typeof useAuthHandoff>, r
       session = authClient.$store.atoms.session.get().data;
       if (!session || session.user.id !== data.recoveryCodeOwnerId) return;
     } else {
-      if (!handoff.canRetry()) return;
       session = await refreshLoginSession();
       if (!session) throw new Error("无法确认登录状态");
     }

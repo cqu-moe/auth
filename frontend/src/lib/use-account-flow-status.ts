@@ -7,26 +7,31 @@ type FlowIdentity = { flowId: string; stage: string };
 export type ResendResponse = paths["/api/v1/auth/flows/{flowId}/resend"]["post"]["responses"][200]["content"]["application/json"];
 
 export function useAccountFlowState<T extends FlowIdentity>(initial: T | null = null) {
-  const [flow, setFlow] = useState(initial);
-  const pending = useRef<{ id: string; superseded: boolean } | null>(null);
+  const [flow, setSnapshot] = useState(initial);
+  const pending = useRef<{ id: string } | null>(null);
 
   const readFlow = useCallback(async (id: string) => {
-    const read = { id, superseded: false };
+    const read = { id };
     pending.current = read;
     try {
       const { data } = await securityRequest<{ data: T }>("flows/" + encodeURIComponent(id));
-      if (!read.superseded) return data;
+      if (pending.current === read) return data;
     } catch (error) {
-      if (!read.superseded) throw error;
+      if (pending.current === read) throw error;
     } finally {
       if (pending.current === read) pending.current = null;
     }
   }, []);
 
+  const updateFlow = useCallback((id: string, update: T | ((current: T | null) => T | null)) => {
+    // A read started before a successful write may still return the previous stage.
+    if (pending.current?.id === id) pending.current = null;
+    setSnapshot(update);
+  }, []);
+  const setFlow = useCallback((snapshot: T) => updateFlow(snapshot.flowId, snapshot), [updateFlow]);
+
   function onResent(receipt: ResendResponse["data"]) {
-    // A poll already in flight can still describe the mailbox before this write.
-    if (pending.current?.id === receipt.flowId) pending.current.superseded = true;
-    setFlow(current => current?.flowId === receipt.flowId && current.stage === receipt.stage
+    updateFlow(receipt.flowId, current => current?.flowId === receipt.flowId && current.stage === receipt.stage
       ? { ...current, emailSent: receipt.emailSent, resendAt: receipt.resendAt, expiresAt: receipt.expiresAt }
       : current);
   }

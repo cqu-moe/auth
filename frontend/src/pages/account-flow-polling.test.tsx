@@ -8,6 +8,7 @@ import PasskeyRecovery from "./PasskeyRecovery";
 import LegacyEmailVerification from "../components/LegacyEmailVerification";
 import Register from "./Register";
 import { installPassingTurnstile } from "../lib/turnstile.testbots";
+import { setInputValue } from "../lib/api/quicklogin.testbots";
 
 vi.mock("./AccountSecurity", () => ({ SecurityPage: ({ children }: { children: ReactNode }) => children }));
 const notify = vi.hoisted(() => vi.fn());
@@ -68,6 +69,27 @@ it.each(["registration", "change_email", "passkey_recovery", "legacy_login"] as 
     expect(status()).toMatch(/请打开|请点击/);
   },
 );
+
+it.each(["awaiting_email", "expired"])("keeps a confirmed registration through an older %s poll", async oldStage => {
+  const flow = { flowId: "example", purpose: "registration", stage: "awaiting_email", email: "new@example.test", emailSent: true };
+  let finishRead!: (response: Response) => void;
+  const fetcher = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({ data: flow }))
+    .mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }))
+    .mockResolvedValueOnce(Response.json({ data: { flowId: flow.flowId, stage: "email_verified" } }))
+    .mockImplementation(async () => new Response(null, { status: 503 }));
+  await render(<Routes><Route path="/login" element={<Register />} /></Routes>, "/login?registration=example");
+  await tick(2500);
+  await setInputValue(container.querySelector<HTMLInputElement>("#registration-code")!, "ABCDEFGH");
+  await act(async () => container.querySelector("form")!.requestSubmit());
+  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET", "POST"]);
+  expect(container.querySelector("h1")?.textContent).toBe("设置登录方式");
+  await act(async () => finishRead(oldStage === "expired"
+    ? Response.json({ code: "FLOW_EXPIRED" }, { status: 410 }) : Response.json({ data: flow })));
+  await tick(3000);
+  expect(container.querySelector("h1")?.textContent).toBe("设置登录方式");
+  expect(container.querySelector("#registration-code")).toBeNull();
+});
 
 it.each(["stage", "application"])("discards a late resend after switching the email %s", async change => {
   const flow = { flowId: "example", purpose: "change_email", stage: "awaiting_old_email", expiresAt: "", emailSent: false };

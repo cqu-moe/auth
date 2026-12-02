@@ -7,17 +7,26 @@ import { refreshLoginSession } from "../lib/refresh-login-session";
 
 export default function RecoveryCodeDelivery() {
   const [delivery, setDelivery] = useState<Delivery | null>(null);
-  const pendingLogins = useRef<Delivery[]>([]);
-  const [loginReadId, setLoginReadId] = useState<number | null>(null);
+  const pendingLogins = useRef(new Set<Delivery>());
+  const sessionRead = useRef<symbol | null>(null);
+  const [confirmation, setConfirmation] = useState<"idle" | "failed" | "retrying">("idle");
   const { data: session, isPending } = authClient.useSession();
   const userId = session?.user.id;
-  const latest = useRef<Pick<Delivery, "id" | "recoveryCodeOwnerId"> | null>(null);
-  const waiting = useRef(new Set<Delivery["done"]>());
+  const latestByOwner = useRef(new Map<string, number>());
+  const saving = useRef<{ batch: Delivery; callbacks: Set<Delivery["done"]> } | null>(null);
   const settle = useCallback((saved: boolean) => {
-    for (const done of waiting.current) done(saved);
-    waiting.current.clear();
+    if (!saving.current) return;
+    for (const done of saving.current.callbacks) done(saved);
+    saving.current = null;
   }, []);
   const finish = () => { settle(true); setDelivery(null); };
+  function followReplacement(next: Delivery) {
+    const owner = next.recoveryCodeOwnerId;
+    if (next.id >= (latestByOwner.current.get(owner) ?? 0)) return false;
+    if (saving.current?.batch.recoveryCodeOwnerId === owner) saving.current.callbacks.add(next.done);
+    else next.done(false);
+    return true;
+  }
   const accept = (next: Delivery) => {
     // A login refetch can publish to the store before React commits its render.
     const current = authClient.$store.atoms.session.get();
@@ -26,49 +35,76 @@ export default function RecoveryCodeDelivery() {
       next.done(false);
       return;
     }
-    const previous = latest.current;
-    if (previous && next.id < previous.id) {
-      if (previous.recoveryCodeOwnerId === next.recoveryCodeOwnerId && waiting.current.size) waiting.current.add(next.done);
-      else next.done(false);
-      return;
-    }
-    if (previous && previous.recoveryCodeOwnerId !== next.recoveryCodeOwnerId) settle(false);
-    latest.current = { id: next.id, recoveryCodeOwnerId: next.recoveryCodeOwnerId };
-    waiting.current.add(next.done);
+    if (followReplacement(next)) return;
+    const owner = next.recoveryCodeOwnerId;
+    latestByOwner.current.set(owner, next.id);
+    if (saving.current && saving.current.batch.recoveryCodeOwnerId !== owner) settle(false);
+    const callbacks = saving.current?.callbacks ?? new Set<Delivery["done"]>();
+    callbacks.add(next.done);
+    saving.current = { batch: next, callbacks };
     setDelivery(next);
   };
+  async function confirmLoginSession() {
+    const read = Symbol();
+    sessionRead.current = read;
+    setConfirmation(state => state === "idle" ? "idle" : "retrying");
+    let owner;
+    try {
+      owner = (await refreshLoginSession())?.user.id;
+    } catch {
+      if (read === sessionRead.current) setConfirmation(pendingLogins.current.size ? "failed" : "idle");
+      return;
+    }
+    // A later login response may have changed the cookie during this read.
+    if (read !== sessionRead.current) return;
+    setConfirmation("idle");
+    for (const receipt of pendingLogins.current) {
+      if (receipt.recoveryCodeOwnerId === owner) accept(receipt);
+      else receipt.done(false);
+    }
+    pendingLogins.current.clear();
+  }
   const receiveDelivery = useEffectEvent((next: Delivery) => {
-    if (next.source === "settings") return accept(next);
-    pendingLogins.current.push(next);
-    setLoginReadId(next.id);
+    const pending = pendingLogins.current;
+    if (next.source === "login") {
+      if (!followReplacement(next)) pending.add(next);
+      void confirmLoginSession();
+      return;
+    }
+    accept(next);
+    for (const receipt of pending) {
+      if (followReplacement(receipt)) pending.delete(receipt);
+    }
+    if (!pending.size) setConfirmation("idle");
   });
   useLayoutEffect(() => {
     const pending = pendingLogins.current;
     const unsubscribe = subscribeToCodeDelivery(next => receiveDelivery(next));
     return () => {
       unsubscribe();
-      for (const item of pending.splice(0)) item.done(false);
+      sessionRead.current = null;
+      for (const item of pending) item.done(false);
+      pending.clear();
       settle(false);
     };
   }, [settle]);
   const otherAccount = delivery !== null && delivery.recoveryCodeOwnerId !== userId;
   useEffect(() => {
-    if (otherAccount && !isPending && latest.current?.id === delivery?.id) {
+    if (otherAccount && !isPending && saving.current?.batch === delivery) {
       settle(false);
       setDelivery(null);
     }
   }, [otherAccount, isPending, delivery, settle]);
   return <>
-    {loginReadId !== null && <ConfirmLoginSession key={loginReadId} onResult={owner => {
-      // A newer login can change the cookie while this read is in flight.
-      const receipts = pendingLogins.current;
-      if (receipts[receipts.length - 1]?.id !== loginReadId) return;
-      setLoginReadId(null);
-      for (const pending of receipts.splice(0)) {
-        if (owner === pending.recoveryCodeOwnerId) accept(pending);
-        else pending.done(false);
-      }
-    }} />}
+    {confirmation !== "idle" && <Dialog open>
+      <DialogContent showCloseButton={false}>
+        <DialogTitle>确认登录状态</DialogTitle>
+        <DialogDescription>恢复码已生成。请保持此页面打开，重新检查登录状态后即可保存。</DialogDescription>
+        <Button disabled={confirmation === "retrying"} onClick={() => void confirmLoginSession()}>
+          {confirmation === "retrying" ? "正在检查…" : "重新检查登录状态"}
+        </Button>
+      </DialogContent>
+    </Dialog>}
     {delivery && !otherAccount && (
       <Dialog open>
         <DialogContent
@@ -84,30 +120,4 @@ export default function RecoveryCodeDelivery() {
       </Dialog>
     )}
   </>;
-}
-
-function ConfirmLoginSession({ onResult }: { onResult: (owner: string | undefined) => void }) {
-  const [attempt, setAttempt] = useState(0);
-  const [failedAttempt, setFailedAttempt] = useState<number | null>(null);
-  const finish = useEffectEvent(onResult);
-  useEffect(() => {
-    let active = true;
-    void refreshLoginSession().then(session => {
-      if (active) finish(session?.user.id);
-    }, () => {
-      if (active) setFailedAttempt(attempt);
-    });
-    return () => { active = false; };
-  }, [attempt]);
-  if (failedAttempt === null) return null;
-  const checking = failedAttempt !== attempt;
-  return <Dialog open>
-    <DialogContent showCloseButton={false}>
-      <DialogTitle>确认登录状态</DialogTitle>
-      <DialogDescription>恢复码已生成。请保持此页面打开，重新检查登录状态后即可保存。</DialogDescription>
-      <Button disabled={checking} onClick={() => setAttempt(n => n + 1)}>
-        {checking ? "正在检查…" : "重新检查登录状态"}
-      </Button>
-    </DialogContent>
-  </Dialog>;
 }

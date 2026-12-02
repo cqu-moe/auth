@@ -8,7 +8,6 @@ import { Fingerprint } from "lucide-react";
 import PassportStep from "../components/PassportStep";
 import { authClient } from "../lib/auth-client";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
-import { requiresLoginChallenge } from "../lib/login-routing";
 import {
   sanitizePostLoginRedirect,
   withRedirectParam,
@@ -16,7 +15,7 @@ import {
 import { isScheduleBindingContinuation } from "../lib/cqu-bind-continuation";
 
 import { getAuthEntry, type AuthEntry } from "../lib/api/auth-entry";
-import { signInWithEmailPasskey } from "../lib/api/passkey-login";
+import { usePasskeyLogin } from "../lib/use-flow-passkey";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useLoginCompletion } from "../lib/use-login-completion";
 import LegacyEmailVerification from "../components/LegacyEmailVerification";
@@ -28,6 +27,7 @@ type LoginStep = { entry: AuthEntry; email: string; challenge?: boolean };
 export default function Login() {
   const verification = useTurnstile("password-login");
   const handoff = useAuthHandoff();
+  const signInWithPasskey = usePasskeyLogin(handoff.canRetry);
   const [searchParams] = useSearchParams();
   const postLoginRedirect = sanitizePostLoginRedirect(searchParams.get("redirect"));
   const requiresFreshSession = searchParams.get("reason") === "session-not-fresh";
@@ -104,11 +104,6 @@ export default function Login() {
         setError(error.message ?? "登录失败，请检查邮箱和密码");
         return;
       }
-      // A challenge has no new session. Invalidate a previous identity if
-      // this browser was already signed in, without waiting to show the form.
-      if (requiresLoginChallenge(data) && authClient.$store.atoms.session.get().data) {
-        authClient.$store.notify("$sessionSignal");
-      }
       await finish(data);
     } catch {
       setError("网络连接失败，请检查网络后重试");
@@ -128,13 +123,13 @@ export default function Login() {
     setError("");
     const finish = beginLogin();
     try {
-      const { data, error } = email.trim()
-        ? await signInWithEmailPasskey(email.trim())
-        : await authClient.signIn.passkey();
-      if (error) { setError("Passkey 登录未完成，请重试"); return; }
-      await finish(data);
-    } catch { setError("Passkey 登录未完成，请重试"); }
-    finally {
+      const result = await signInWithPasskey(email.trim());
+      if (!result) return;
+      if (result.error) throw result.error;
+      await finish(result.data);
+    } catch {
+      if (handoff.canRetry()) setError("Passkey 登录未完成，请重试");
+    } finally {
       if (handoff.canRetry()) { submitting.current = false; setLoading(null); }
     }
   };

@@ -7,7 +7,8 @@ import { cleanupUi, renderUi, setInputValue, click, settleUi } from "../lib/api/
 import Login from "./Login";
 
 const authClient = vi.hoisted(() => ({
-  signIn: { email: vi.fn(), passkey: vi.fn() },
+  signIn: { email: vi.fn() },
+  $fetch: vi.fn(async () => ({ data: null, error: { message: "cancelled" } })),
 }));
 const getAuthEntry = vi.hoisted(() => vi.fn());
 vi.mock("../lib/auth-client", () => ({ authClient }));
@@ -38,9 +39,9 @@ describe("login email routing", () => {
     const ui = await renderLogin();
     expect(ui.textContent).toContain("继续");
     expect(ui.querySelector("#password")).toBeNull();
-    expect(authClient.signIn.passkey).not.toHaveBeenCalled();
+    expect(authClient.$fetch).not.toHaveBeenCalled();
     await click(Array.from(ui.querySelectorAll("button")).find(button => button.textContent?.includes("使用 Passkey 登录"))!);
-    expect(authClient.signIn.passkey).toHaveBeenCalledTimes(1);
+    expect(authClient.$fetch).toHaveBeenCalledExactlyOnceWith("/passkey/generate-authenticate-options", { method: "GET", query: undefined });
     expect(getAuthEntry).not.toHaveBeenCalled();
   });
 

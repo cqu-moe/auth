@@ -10,7 +10,7 @@ import { sanitizePostLoginRedirect, withRedirectParam } from "../lib/post-login-
 import { requestPasskeyRecovery, securityRequest, SecurityRequestError } from "../lib/security-request";
 import { useAccountFlowStatus } from "../lib/use-account-flow-status";
 import { useAuthHandoff } from "../lib/use-auth-handoff";
-import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey-registration";
+import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey";
 import { useTurnstile } from "../lib/use-turnstile";
 
 type Flow = { flowId: string; purpose: string; stage: string; resendAt?: string; emailSent?: boolean };

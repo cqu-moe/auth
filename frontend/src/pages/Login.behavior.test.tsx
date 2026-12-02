@@ -9,14 +9,14 @@ import Login from "./Login";
 
 const authClient = vi.hoisted(() => ({
   useSession: () => ({ refetch: async () => undefined }),
-  signIn: { email: vi.fn(), passkey: vi.fn() },
+  signIn: { email: vi.fn() },
+  $fetch: vi.fn(),
 }));
 vi.mock("../lib/auth-client", () => ({ authClient }));
 
 vi.mock("../lib/api/auth-entry", () => ({
   getAuthEntry: async () => ({ next: "login", methods: ["password", "passkey"] }),
 }));
-vi.mock("../lib/api/passkey-login", () => ({ signInWithEmailPasskey: authClient.signIn.passkey }));
 
 let widgets: TurnstileOptions[];
 let remove: ReturnType<typeof vi.fn>;
@@ -125,9 +125,11 @@ describe("password login safety verification", () => {
 
   it("lets Passkey authenticate while Turnstile is still loading", async () => {
     const ui = await renderLogin();
-    authClient.signIn.passkey.mockResolvedValue({ error: { message: "cancelled" } });
+    authClient.$fetch.mockResolvedValue({ data: null, error: { message: "cancelled" } });
     await click(Array.from(ui.querySelectorAll("button")).find(button => button.textContent?.includes("使用 Passkey 登录"))!);
-    expect(authClient.signIn.passkey).toHaveBeenCalledTimes(1);
+    expect(authClient.$fetch).toHaveBeenCalledExactlyOnceWith("/passkey/generate-authenticate-options", {
+      method: "GET", query: { email: "user@example.com" },
+    });
     expect(authClient.signIn.email).not.toHaveBeenCalled();
   });
 
