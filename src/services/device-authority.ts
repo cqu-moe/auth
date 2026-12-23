@@ -2,7 +2,7 @@ import { isBanned } from "./account-status";
 import type { OAuthTokenAdapter } from "./oauth-tokens";
 import type { Env } from "../types";
 import { QuickloginAccountClient } from "./quicklogin/account-client";
-import { DEVICE_SCOPE } from "./quicklogin/contracts";
+import { DEVICE_SCOPE, type DeviceGrantView } from "./quicklogin/contracts";
 
 interface DeviceUser {
   id: string; name: string; email: string; image?: string | null; role?: string | null;
@@ -16,7 +16,7 @@ interface DeviceClient { clientId: string; disabled?: boolean | null; skipConsen
  */
 export type DeviceAuthority =
   | { kind: "oauth"; user: DeviceUser; client: DeviceClient }
-  | { kind: "quicklogin"; user: DeviceUser; client: DeviceClient; grant: { grantId: string; deviceId: string | null } };
+  | { kind: "quicklogin"; device?: DeviceGrantView; user: DeviceUser; client: DeviceClient; grant: { grantId: string; deviceId: string | null } };
 
 /** Call only after cryptographic/native token validation. JWTs need no access row. */
 export async function currentDeviceAuthority(adapter: OAuthTokenAdapter, payload: Record<string, unknown>, env: Env): Promise<DeviceAuthority | null> {
@@ -37,7 +37,7 @@ export async function currentDeviceAuthority(adapter: OAuthTokenAdapter, payload
   if (!user || isBanned(user)) return null;
   if (deviceGrant) {
     const grant = await new QuickloginAccountClient(env).assertGrant(user.id, deviceGrant, clientId);
-    return { kind: "quicklogin", user, client, grant: { grantId: grant.grantId, deviceId: grant.deviceId } };
+    return { kind: "quicklogin", user, client, device: grant.device, grant: { grantId: grant.grantId, deviceId: grant.deviceId } };
   }
   return { kind: "oauth", user, client };
 }

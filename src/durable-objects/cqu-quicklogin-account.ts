@@ -5,6 +5,7 @@ import type { Env } from "../types";
 import {
   assertGrantFromState,
   emptyAccountState,
+  deviceAccountView,
   getDeviceAuthorityFromState,
   listDevicesFromState,
   QuickloginAccountError,
@@ -152,19 +153,20 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
       switch (operation) {
         case "v3_resume_ticket": result = await this.resumeTicket(readString(payload.deviceId)); break;
         case "v3_registration": result = await this.registerV3(readString(payload.grantId), payload.input); break;
-        case "v3_projection": {
+        case "v3_device": {
           const deviceId = readString(payload.deviceId);
-          await this.ctx.storage.transaction(async tx => {
-            const state = (await tx.get<AccountState>(ACCOUNT_KEY)) ?? emptyAccountState();
-            const device = state.devices[deviceId];
-            if (!device || device.grantId !== payload.grantId || device.revokedAt !== null) throw new QuickloginAccountError("FORBIDDEN");
-            const key = `v3:projection:${deviceId}`;
-            const previous = await tx.get<{ epoch: string; seq: number }>(key);
-            const epoch = readString(payload.reportEpoch), seq = readNow(payload.clientReportSeq);
-            if (previous?.epoch === epoch && previous.seq >= seq) return;
-            await tx.put(key, { epoch, seq, report: payload.report, client: payload.client, receivedAt: Date.now() });
-            state.revision += 1; await tx.put(ACCOUNT_KEY, state);
-          });
+          if (payload.advanceRevision === true) {
+            // Standalone receipt writes have no heartbeat to advance the overview fence.
+            result = await this.ctx.storage.transaction(async tx => {
+              const state = (await tx.get<AccountState>(ACCOUNT_KEY)) ?? emptyAccountState();
+              state.revision += 1;
+              const view = deviceAccountView(state, deviceId);
+              await tx.put(ACCOUNT_KEY, state);
+              return view;
+            });
+          } else {
+            result = deviceAccountView(await this.readAccount(), deviceId);
+          }
           break;
         }
         case "watch_password_reset":
@@ -254,11 +256,15 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
         }
         case "assert_grant": {
           const state = await this.readAccount();
-          result = assertGrantFromState(
+          const grant = assertGrantFromState(
             state,
             readString(payload.grantId),
             readString(payload.clientId)
           );
+          // This is the first authority read for a device request. Registration has no device yet.
+          result = grant.deviceId ? { ...grant, device: {
+            ...getDeviceAuthorityFromState(state, grant.deviceId), revision: state.revision,
+          } } : grant;
           break;
         }
         case "list_devices":
@@ -291,6 +297,7 @@ export class CquQuickloginAccountDO extends DurableObject<Env> {
           result = await this.mutate(
             {
               type: "heartbeat",
+              grantId: payload.grantId === undefined ? undefined : readString(payload.grantId),
               deviceId: readString(payload.deviceId),
               input,
               ip: payload.ip as string | null,

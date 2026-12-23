@@ -1,7 +1,9 @@
-import type { RegistrationRequest, ClientMetadata, ReportedLocal } from "../../../shared/quicklogin-protocol-v3";
+import type { RegistrationRequest } from "../../../shared/quicklogin-protocol-v3";
 import type { Env } from "../../types";
 import type {
   DeviceAuthority,
+  DeviceAccountView,
+  DeviceGrantView,
   DeviceList,
   DeviceMetadata,
   DeviceRecord,
@@ -13,7 +15,7 @@ import type {
 } from "./contracts";
 
 type AccountOperation =
-  | "v3_registration" | "v3_resume_ticket" | "v3_projection"
+  | "v3_registration" | "v3_resume_ticket" | "v3_device"
   | "watch_password_reset" | "sync_password_reset"
   | "create_pending_grant"
   | "activate_grant"
@@ -83,7 +85,13 @@ export class QuickloginAccountClient {
 
   registerV3(userId: string, grantId: string, input: RegistrationRequest): Promise<DeviceRecord> { return this.call(userId, "v3_registration", { grantId, input }); }
   resumeTicket(userId: string, deviceId: string): Promise<{ resumeTicket: string; deviceId: string; expiresAt: number }> { return this.call(userId, "v3_resume_ticket", { deviceId }); }
-  projectV3(userId: string, deviceId: string, grantId: string, report: ReportedLocal | null, client: ClientMetadata | null): Promise<void> { if (!report) return Promise.resolve(); return this.call(userId, "v3_projection", { deviceId, grantId, reportEpoch: report.reportEpoch, clientReportSeq: report.clientReportSeq, report, client }); }
+  deviceV3(userId: string, deviceId: string, advanceRevision = false): Promise<DeviceAccountView> {
+    return this.call(userId, "v3_device", { deviceId, advanceRevision });
+  }
+
+  heartbeatV3(userId: string, deviceId: string, grantId: string, input: HeartbeatInput, ip: string | null): Promise<DeviceAccountView> {
+    return this.call(userId, "heartbeat", { deviceId, grantId, input, ip, now: Date.now() });
+  }
 
   createPendingGrant(
     userId: string,
@@ -156,7 +164,7 @@ export class QuickloginAccountClient {
     userId: string,
     grantId: string,
     clientId: string
-  ): Promise<GrantRecord> {
+  ): Promise<GrantRecord & { device?: DeviceGrantView }> {
     return this.call(userId, "assert_grant", { grantId, clientId });
   }
 

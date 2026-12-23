@@ -1,7 +1,12 @@
-import { V3Error, type DeviceV3Read } from "./device-v3-store";
-import type { Operation, OperationRequest, ReconcileRequest, ReceiptRequest, VersionTuple, ExportEnvelope, ReceiptAck } from "../../../shared/quicklogin-protocol-v3";
+import { V3Error } from "./device-v3-store";
+import type { Operation, OperationRequest, VersionTuple, ExportEnvelope, ReconcileRequest, ReceiptRequest, DeviceSnapshot, ReceiptAck } from "../../../shared/quicklogin-protocol-v3";
 import type { Env } from "../../types";
-import type { CookieEnvelope, DeviceAuthority, ErrorCode, StoredDeviceSession } from "./contracts";
+import type { CookieEnvelope, DeviceAuthority, DeviceGrantView, ErrorCode, StoredDeviceSession } from "./contracts";
+
+export type SnapshotUpdate =
+ | { authority: DeviceGrantView; input: ReconcileRequest; ip: string | null }
+ | { authority: DeviceGrantView; input: ReceiptRequest };
+export type SnapshotResult = { snapshot: DeviceSnapshot; ack: Omit<ReceiptAck, 'snapshot'> | null };
 
 export class QuickloginDeviceError extends Error {
   constructor(public readonly code: ErrorCode) {
@@ -36,12 +41,14 @@ export class QuickloginDeviceClient {
     return body.result as T;
   }
 
-  readV3(authority: DeviceAuthority): Promise<DeviceV3Read> { return this.call(authority.ownerUserId, authority.deviceId, "v3_read", { authority }); }
+  snapshotV3(userId: string, deviceId: string, update?: SnapshotUpdate): Promise<SnapshotResult> {
+    return this.call(userId, deviceId, "v3_snapshot", { update });
+  }
   operateV3(authority: DeviceAuthority, input: OperationRequest): Promise<Operation> { return this.call(authority.ownerUserId, authority.deviceId, "v3_operation", { authority, input }); }
   operationV3(authority: DeviceAuthority, operationId: string): Promise<Operation> { return this.call(authority.ownerUserId, authority.deviceId, "v3_operation_read", { authority, operationId }); }
-  exportV3(authority: DeviceAuthority, expected: VersionTuple): Promise<ExportEnvelope> { return this.call(authority.ownerUserId, authority.deviceId, "v3_export", { authority, expected }); }
-  receiptV3(authority: DeviceAuthority, input: ReceiptRequest): Promise<Omit<ReceiptAck, "snapshot">> { return this.call(authority.ownerUserId, authority.deviceId, "v3_receipt", { authority, input }); }
-  reportV3(authority: DeviceAuthority, input: ReconcileRequest): Promise<void> { return this.call(authority.ownerUserId, authority.deviceId, "v3_report", { authority, input }); }
+  exportV3(userId: string, deviceId: string, grantId: string, expected: VersionTuple): Promise<ExportEnvelope> {
+    return this.call(userId, deviceId, "v3_export", { grantId, expected });
+  }
 
   notifyDevice(authority: DeviceAuthority): Promise<void> {
     return this.call(authority.ownerUserId, authority.deviceId, "notify", { authority });
