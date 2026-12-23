@@ -524,3 +524,28 @@ describe('first enable after school binding', () => {
   expect(after.authorization).toMatchObject({ policy:'enabled', deviceEnabled:true });
  });
 });
+
+it.each(['login_form_seen', 'unverified'] as const)('retry_session after %s only reuses a non-rejected device session', async schoolAccess => {
+ const t = await setup();
+ const storageState = exportableV3StorageState('old');
+ const loginAt = Date.now() - 13_000_000;
+ await runInDurableObject(t.stub, async (_, state) => {
+  const session = await state.storage.get<object>('session');
+  await state.storage.put('session', { ...session, state: 'ready', sessionVersion: 174, loginAt, lastKeepAliveAt: loginAt, storageState });
+ });
+ const expected = { deviceId: t.device.deviceId, generation: t.authority.generation, bindingEpoch: 0, credentialRevision: 0, sessionVersion: 174 };
+ await t.call('v3_report', { input: { protocolVersion: 3, requestId: 'r', client, observed: null, reportEpoch: t.authority.grantId, clientReportSeq: 1,
+  local: { enabledIntent: true, mode: 'automatic', cookieState: 'missing', receipt: null, schoolAccess } } });
+ const input = { protocolVersion: 3, requestId: 'r', command: 'retry_session', idempotencyKey: 'school-retry', expected };
+ const op = await t.call('v3_operation', { input });
+ expect(op.result.state).toBe('queued');
+ expect((await t.call('v3_operation', { input })).result.operationId).toBe(op.result.operationId);
+ const login = vi.spyOn(QuickloginLoginBrokerClient.prototype, 'quickloginLogin').mockResolvedValue({
+  kind: 'success', storageState: exportableV3StorageState('fresh'), bindingEpoch: 0, loginAt: Date.now(),
+ });
+ await runInDurableObject(t.stub, async (instance, state) => {
+  await (instance as any).performLogin(await state.storage.get('session'), t.authority);
+ });
+ expect(login.mock.calls[0][0].seedState).toBe(schoolAccess === 'login_form_seen' ? null : storageState);
+ expect((await t.call('v3_read')).result.session.sessionVersion).toBe(175);
+});
