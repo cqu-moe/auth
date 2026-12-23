@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import type { HonoEnv } from '../types';
 import { createAuth } from '../auth';
-import { verifyQuickloginBearer, QuickloginDeviceAuthError } from '../middleware/quicklogin-device-auth';
+import { verifyQuickloginPrincipal, QuickloginDeviceAuthError } from '../middleware/quicklogin-device-auth';
 import { QuickloginAccountClient } from '../services/quicklogin/account-client';
 import { QuickloginDeviceClient } from '../services/quicklogin/device-client';
 import { QuickloginLoginBrokerClient } from '../services/quicklogin/login-broker-client';
@@ -28,14 +28,18 @@ function fail(c: Context<HonoEnv>, error: unknown, requestId?: string) {
  return c.json({ type: `https://auth.cqu.moe/problems/${code.toLowerCase()}`, title: code, status, detail: code, code, requestId: requestId ?? crypto.randomUUID(), retryAt, action: actionFor(code as ReasonCode) }, status as never);
 }
 function currentAck(ack: Omit<ReceiptAck, 'snapshot'>, snapshot: DeviceSnapshot): ReceiptAck {
- if (ack.accepted && !sameTuple(ack.acceptedTuple, tupleForSnapshot(snapshot))) return { ...ack, accepted: false, acceptedTuple: null, reasonCode: 'STALE_SNAPSHOT', snapshot };
+ if (ack.accepted && (snapshot.observation !== 'fresh' || snapshot.binding.state !== 'bound' ||
+     snapshot.authorization.policy !== 'enabled' || !sameTuple(ack.acceptedTuple, tupleForSnapshot(snapshot)))) {
+  return { ...ack, accepted: false, acceptedTuple: null, reasonCode: 'STALE_SNAPSHOT', snapshot };
+ }
  return { ...ack, snapshot };
 }
 async function principal(c: Context<HonoEnv>, deviceId?: string) {
  if (!acceptedQuickloginOrigin(c.env, c.req.header('Origin'))) throw new QuickloginDeviceAuthError('FORBIDDEN');
  if (!quickloginDeviceModeEnabled(c.env)) throw new V3Error('SERVICE_PAUSED');
- const p = await verifyQuickloginBearer(c.req.raw, c.env);
- if (deviceId && p.deviceId !== deviceId) throw new QuickloginDeviceAuthError('FORBIDDEN');
+ const p = await verifyQuickloginPrincipal(c.req.raw, c.env);
+ if (deviceId && (p.deviceId !== deviceId || p.device?.deviceId !== deviceId ||
+     p.device.ownerUserId !== p.userId || p.device.grantId !== p.grantId)) throw new QuickloginDeviceAuthError('FORBIDDEN');
  return p;
 }
 async function website(c: Context<HonoEnv>, write = false) {
@@ -97,28 +101,22 @@ router.get('/overview', async c => {
 router.post('/devices/:id/reconcile', async c => {
  let requestId: string | undefined;
  try { const p = await principal(c,c.req.param('id')), input = parseReconcileRequest(await readJson(c.req.raw)); requestId = input.requestId;
-  const accounts = new QuickloginAccountClient(c.env), devices = new QuickloginDeviceClient(c.env), a = await accounts.getDeviceAuthority(p.userId,p.deviceId!);
-  await devices.consumeRateLimit(p.userId,p.deviceId!,'status',30,Date.now());
-  await accounts.heartbeat(p.userId,p.deviceId!, { protocolVersion: 2, appliedVersion: null, observedGeneration: input.observed?.generation ?? a.generation, browserVersion: input.client.browserVersion },getTrustedClientIp(c.req.raw),Date.now());
-  await devices.readV3(a);
-  let ack = input.local.receipt ? await devices.receiptV3(a, { protocolVersion: 3, requestId: input.requestId, reportEpoch: input.reportEpoch, clientReportSeq: input.clientReportSeq, receipt: input.local.receipt }) : null;
-  await devices.reportV3(a,input);
-  const read = await devices.readV3(a); await accounts.projectV3(p.userId,p.deviceId!,p.grantId,read.report,read.client);
-  const snapshot = await snapshotV3(c.env,p.userId,p.deviceId!);
+  const { snapshot, ack } = await new QuickloginDeviceClient(c.env).snapshotV3(p.userId, p.deviceId!,
+   { authority: p.device!, input, ip: getTrustedClientIp(c.req.raw) });
   return c.json({ data: { centralUserId: p.userId, snapshot, receiptAck: ack ? currentAck(ack, snapshot) : null }, meta: meta(c, requestId) });
  } catch(e) { return fail(c,e,requestId); }
 });
 router.post('/devices/:id/operations', async c => {
  let requestId: string | undefined;
  try { const p = await principal(c,c.req.param('id')), input = parseOperationRequest(await readJson(c.req.raw)); requestId=input.requestId;
-  const devices = new QuickloginDeviceClient(c.env), a = await new QuickloginAccountClient(c.env).getDeviceAuthority(p.userId,p.deviceId!);
+  const devices = new QuickloginDeviceClient(c.env), a = p.device!;
   await devices.consumeRateLimit(p.userId,p.deviceId!,'refresh',6,Date.now());
   const operation = await devices.operateV3(a,input), snapshot = await snapshotV3(c.env,p.userId,p.deviceId!);
   return c.json({ data: { operation,snapshot }, meta: meta(c, requestId) },202);
  } catch(e) { return fail(c,e,requestId); }
 });
 router.get('/devices/:id/operations/:operationId', async c => {
- try { const p=await principal(c,c.req.param('id')), a=await new QuickloginAccountClient(c.env).getDeviceAuthority(p.userId,p.deviceId!);
+ try { const p=await principal(c,c.req.param('id')), a=p.device!;
   const operation=await new QuickloginDeviceClient(c.env).operationV3(a,c.req.param('operationId')), snapshot=await snapshotV3(c.env,p.userId,p.deviceId!);
   return c.json({ data:{operation,snapshot},meta:meta(c) });
  } catch(e){return fail(c,e);}
@@ -126,22 +124,15 @@ router.get('/devices/:id/operations/:operationId', async c => {
 router.post('/devices/:id/exports', async c => {
  let requestId:string|undefined;
  try{const p=await principal(c,c.req.param('id')),input=parseExportRequest(await readJson(c.req.raw));requestId=input.requestId;
-  const accounts=new QuickloginAccountClient(c.env), devices=new QuickloginDeviceClient(c.env), a=await accounts.getDeviceAuthority(p.userId,p.deviceId!);
-  await devices.consumeRateLimit(p.userId,p.deviceId!,'export',12,Date.now());
-  const envelope=await devices.exportV3(a,input.expected);
-  const live=await accounts.getDeviceAuthority(p.userId,p.deviceId!), binding=await new QuickloginLoginBrokerClient(c.env).getBindingSnapshot(p.userId);
-  if(!live.allowed||live.grantId!==p.grantId||live.generation!==envelope.generation||binding.state!=='bound'||binding.bindingEpoch!==envelope.bindingEpoch||binding.credentialRevision!==envelope.credentialRevision)throw new V3Error('STALE_SNAPSHOT');
+  const envelope = await new QuickloginDeviceClient(c.env).exportV3(p.userId, p.deviceId!, p.grantId, input.expected);
   return c.json({data:envelope,meta:meta(c, requestId)});
  }catch(e){return fail(c,e,requestId);}
 });
 router.post('/devices/:id/receipts', async c=>{
  let requestId:string|undefined;
  try{const p=await principal(c,c.req.param('id')),input=parseReceiptRequest(await readJson(c.req.raw));requestId=input.requestId;
-  const accounts=new QuickloginAccountClient(c.env),devices=new QuickloginDeviceClient(c.env),a=await accounts.getDeviceAuthority(p.userId,p.deviceId!);
-  await devices.consumeRateLimit(p.userId,p.deviceId!,'status',30,Date.now());
-  const ack=await devices.receiptV3(a,input),read=await devices.readV3(a);
-  await accounts.projectV3(p.userId,p.deviceId!,p.grantId,read.report,read.client);
-  const snapshot=await snapshotV3(c.env,p.userId,p.deviceId!);
+  const { snapshot, ack } = await new QuickloginDeviceClient(c.env).snapshotV3(p.userId, p.deviceId!, { authority: p.device!, input });
+  if (!ack) throw new V3Error('INTERNAL_STATE_UNAVAILABLE');
   return c.json({data:currentAck(ack,snapshot),meta:meta(c, requestId)});
  }catch(e){return fail(c,e,requestId);}
 });

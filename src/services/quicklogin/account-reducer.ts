@@ -1,6 +1,7 @@
 import type {
   AccountState,
   DeviceAuthority,
+  DeviceAccountView,
   DeviceList,
   DeviceMetadata,
   DeviceRecord,
@@ -43,6 +44,7 @@ export type AccountCommand =
   | { type: "notify_binding_changed" }
   | {
       type: "heartbeat";
+      grantId?: string;
       deviceId: string;
       input: HeartbeatInput;
       ip: string | null;
@@ -171,6 +173,19 @@ export function getDeviceAuthorityFromState(
   };
 }
 
+function enabledCount(state: AccountState): number {
+  return Object.values(state.devices).filter(device => device.enabled && device.revokedAt === null).length;
+}
+
+export function deviceAccountView(state: AccountState, deviceId: string): DeviceAccountView {
+  const authority = getDeviceAuthorityFromState(state, deviceId);
+  const { deviceName, lastIp, disabledReason } = state.devices[deviceId];
+  return {
+    ...authority, deviceName, lastIp, disabledReason,
+    revision: state.revision, deviceLimit: state.deviceLimit, used: enabledCount(state),
+  };
+}
+
 export function listDevicesFromState(
   state: AccountState,
   now: number
@@ -193,9 +208,7 @@ export function listDevicesFromState(
   return {
     masterEnabled: state.masterEnabled,
     deviceLimit: state.deviceLimit,
-    used: Object.values(state.devices).filter(
-      (device) => device.enabled && device.revokedAt === null
-    ).length,
+    used: enabledCount(state),
     revision: state.revision,
     devices,
   };
@@ -367,6 +380,7 @@ export function reduceAccount(
     }
     case "heartbeat": {
       const device = requireLiveDevice(state, command.deviceId);
+      if (command.grantId !== undefined && command.grantId !== device.grantId) fail("DEVICE_REVOKED");
       if (command.input.protocolVersion !== 2) fail("PROTOCOL_UNSUPPORTED");
       const generationMatches =
         command.input.observedGeneration === device.generation;
@@ -463,9 +477,11 @@ export function reduceAccount(
     case "apply_quota":
       result = listDevicesFromState(state, now);
       break;
+    case "heartbeat":
+      result = command.grantId ? deviceAccountView(state, command.deviceId) : undefined;
+      break;
     case "revoke_device":
     case "revoke_all_grants":
-    case "heartbeat":
     case "notify_binding_changed":
       result = undefined;
       break;

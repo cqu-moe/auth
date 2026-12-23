@@ -93,6 +93,18 @@ export interface DeviceAuthority {
   lastSeenAt: EpochMs | null;
 }
 
+export interface DeviceGrantView extends DeviceAuthority {
+  revision: number;
+}
+
+export interface DeviceAccountView extends DeviceGrantView {
+  deviceLimit: number;
+  used: number;
+  deviceName: string;
+  lastIp: string | null;
+  disabledReason: DisabledReason;
+}
+
 export interface DeviceStatus {
   protocolVersion: 2;
   deviceId: DeviceId;

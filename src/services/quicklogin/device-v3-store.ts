@@ -6,9 +6,11 @@ import { QuickloginLoginBrokerClient } from './login-broker-client';
 import { quickloginSessionUsableUntil } from './maintenance';
 import { extractSsoCookies } from './cookie-envelope';
 import { BROWSER_INVOCATION_BUDGET_MS, BROWSER_CLEANUP_MARGIN_MS } from '../cqu-browser-budget';
-import { parseOperationRequest, parseReceiptRequest, parseReconcileRequest, sameTuple, type Operation, type OperationRequest, type ReasonCode, type ReportedLocal, type VersionTuple, type ExportEnvelope, type ReceiptRequest, type ClientMetadata } from '../../../shared/quicklogin-protocol-v3';
+import { parseOperationRequest, parseReceiptRequest, parseReconcileRequest, sameTuple, type Operation, type ReconcileRequest, type ReceiptAck, type ReasonCode, type ReportedLocal, type VersionTuple, type ExportEnvelope, type ReceiptRequest, type ClientMetadata } from '../../../shared/quicklogin-protocol-v3';
 export class V3Error extends Error { constructor(readonly code: ReasonCode, readonly retryAt: number | null = null) { super(code); } }
 export interface DeviceV3Read { session: StoredDeviceSession; report: ReportedLocal | null; operation: Operation | null; client: ClientMetadata | null }
+type DeviceRef = Pick<DeviceAuthority, 'ownerUserId' | 'deviceId' | 'grantId'>;
+type Ack = Omit<ReceiptAck, 'snapshot'>;
 interface StoredOperation { operation: Operation; leaseToken: string; grantId: string; fingerprint: string; expiresAt: number }
 interface IssuedExport { tuple: VersionTuple; grantId: string; createdAt: number; applyBefore: number; expiresAt: number }
 interface ReportEpoch { epoch: string; grantId: string }
@@ -30,7 +32,7 @@ export class DeviceV3Store {
  constructor(private readonly storage: DurableObjectStorage, private readonly env: Env,
    private readonly notify: (a: DeviceAuthority) => Promise<void>) {}
  private async binding(a: DeviceAuthority) { return new QuickloginLoginBrokerClient(this.env).getBindingSnapshot(a.ownerUserId); }
- private async authority(a: DeviceAuthority) {
+ private async authority(a: DeviceRef) {
   const live = await new QuickloginAccountClient(this.env).getDeviceAuthority(a.ownerUserId, a.deviceId);
   if (live.grantId !== a.grantId || live.reason === 'DEVICE_REVOKED') throw new V3Error('DEVICE_REVOKED');
   return live;
@@ -43,6 +45,9 @@ export class DeviceV3Store {
  }
  async read(a: DeviceAuthority): Promise<DeviceV3Read> {
   const live = await this.authority(a);
+  return this.readCurrent(live, await this.binding(live).catch(() => null));
+ }
+ async readCurrent(live: DeviceAuthority, binding: BindingSnapshot | null, input?: ReconcileRequest | ReceiptRequest) {
   if (((await this.storage.get<number>('v3:lastPrune')) ?? 0) + 60 * 60_000 < Date.now()) {
    const now = Date.now();
    await this.storage.transaction(async tx => {
@@ -61,8 +66,8 @@ export class DeviceV3Store {
    await this.notify(live); session = await this.storage.get<StoredDeviceSession>(SESSION);
   }
   if (!session) throw new V3Error('INTERNAL_STATE_UNAVAILABLE');
-  let binding: BindingSnapshot | null = null;
-  try { binding = await this.binding(live); } catch { /* Readiness is withheld by the aggregator when binding authority is unavailable. */ }
+  // An older bearer request must not cancel a newer generation's operation.
+  if (session.generation > live.generation) throw new V3Error('STALE_SNAPSHOT');
   if (binding) {
    const changed = session.bindingEpoch !== binding.bindingEpoch || (session.credentialRevision ?? session.bindingEpoch) !== binding.credentialRevision;
    const recoverableLegacyReason = session.reasonCode == null || session.reasonCode === 'BLOCKED_UNKNOWN' || session.reasonCode === 'BINDING_UNBOUND';
@@ -106,7 +111,7 @@ export class DeviceV3Store {
     });
    }
   }
-  if (live.allowed && binding?.state === 'bound' && binding.credentialsState !== 'rejected' && binding.credentialsState !== 'interaction_required') {
+  if (session.state === 'preparing' && live.allowed && binding?.state === 'bound' && binding.credentialsState !== 'rejected' && binding.credentialsState !== 'interaction_required') {
    await this.storage.transaction(async tx => {
     const current = await tx.get<StoredDeviceSession>(SESSION);
     const operation = await tx.get<StoredOperation>(ACTIVE);
@@ -115,11 +120,13 @@ export class DeviceV3Store {
         current.state !== 'preparing' || current.storageState || current.operationId ||
         current.reasonCode === 'INTERACTION_REQUIRED' ||
         (operation && ['queued', 'running'].includes(operation.operation.state)) ||
-        !(await tx.get('v3:client')) || (await tx.getAlarm()) !== null) return;
+        (!(input && 'client' in input) && !(await tx.get('v3:client'))) || (await tx.getAlarm()) !== null) return;
     await tx.setAlarm(Math.max(Date.now(), current.nextAttemptAt ?? 0));
    });
   }
-  return { session, report: (await this.storage.get<ReportedLocal>(REPORT)) ?? null, operation: active?.operation ?? null, client: (await this.storage.get<ClientMetadata>('v3:client')) ?? null };
+  const result = input ? await this.record(live, binding, input) : { ack: null, changed: false };
+  if (input) session = (await this.storage.get<StoredDeviceSession>(SESSION)) ?? session;
+  return { ...result, session, report: (await this.storage.get<ReportedLocal>(REPORT)) ?? null, operation: active?.operation ?? null, client: (await this.storage.get<ClientMetadata>('v3:client')) ?? null };
  }
  async operation(a: DeviceAuthority, raw: unknown): Promise<Operation> {
   const input = parseOperationRequest(raw), live = await this.authority(a);
@@ -135,7 +142,7 @@ export class DeviceV3Store {
     return previous.operation;
    }
   }
-  const read = await this.read(live), binding = await this.binding(live);
+  const binding = await this.binding(live), read = await this.readCurrent(live, binding);
   if (!sameTuple(input.expected, sessionTuple(read.session)) || live.generation !== input.expected.generation || input.expected.bindingEpoch !== binding.bindingEpoch || input.expected.credentialRevision !== binding.credentialRevision) throw new V3Error('STALE_SNAPSHOT');
   if (input.command !== 'set_enabled') {
    this.assertAllowed(live); this.assertBinding(binding);
@@ -217,68 +224,114 @@ export class DeviceV3Store {
  async finish(session: StoredDeviceSession): Promise<void> {
   await this.storage.transaction(tx => settleV3Operation(tx, session));
  }
- async export(a: DeviceAuthority, expected: VersionTuple): Promise<ExportEnvelope> {
+ async export(a: DeviceRef, expected: VersionTuple): Promise<ExportEnvelope> {
   const live = await this.authority(a); this.assertAllowed(live);
   const binding = await this.binding(live); this.assertBinding(binding);
   if (binding.bindingEpoch !== expected.bindingEpoch || binding.credentialRevision !== expected.credentialRevision || live.generation !== expected.generation) throw new V3Error('STALE_SNAPSHOT');
-  const after = await this.authority(live); this.assertAllowed(after);
-  const latestBinding = await this.binding(live);
-  if (after.generation !== live.generation || latestBinding.bindingRevision !== binding.bindingRevision || latestBinding.state !== 'bound') throw new V3Error('STALE_SNAPSHOT');
-  let envelope!: ExportEnvelope;
-  await this.storage.transaction(async tx => {
-   const session = await tx.get<StoredDeviceSession>(SESSION);
-   if (!session || !sameTuple(expected, sessionTuple(session))) throw new V3Error('SESSION_CHANGED');
-  const usableUntil = quickloginSessionUsableUntil(session);
-   if (!session.storageState || !['ready','refreshing','temporary_unavailable','needs_reauth'].includes(session.state) || usableUntil === null || usableUntil <= Date.now()) throw new V3Error('SESSION_CHANGED');
+  function currentState(session: StoredDeviceSession | undefined) {
+   if (!session || !sameTuple(expected, sessionTuple(session)) || !session.storageState ||
+       !['ready','refreshing','temporary_unavailable','needs_reauth'].includes(session.state) ||
+       (quickloginSessionUsableUntil(session) ?? 0) <= Date.now()) throw new V3Error('SESSION_CHANGED');
+   return session.storageState;
+  }
+  const envelope = await this.storage.transaction(async tx => {
+   const storageState = currentState(await tx.get<StoredDeviceSession>(SESSION));
    const now = Date.now(), exportId = crypto.randomUUID();
-   envelope = { ...expected, protocolVersion: 3, exportId, createdAt: now, applyBefore: now + 30_000, cookies: extractSsoCookies(session.storageState, now) };
+   const envelope: ExportEnvelope = { ...expected, protocolVersion: 3, exportId, createdAt: now, applyBefore: now + 30_000, cookies: extractSsoCookies(storageState, now) };
    await tx.put(`v3:export:${exportId}`, { tuple: expected, grantId: a.grantId, createdAt: now, applyBefore: envelope.applyBefore, expiresAt: now + 24 * 60 * 60_000 } satisfies IssuedExport);
+   return envelope;
   });
+  // The envelope stays inside this DO until both authorities have confirmed it again.
+  const latest = await this.binding(live);
+  const after = await this.authority(live);
+  currentState(await this.storage.get<StoredDeviceSession>(SESSION));
+  if (!after.allowed || after.generation !== live.generation || latest.state !== 'bound' ||
+      latest.bindingRevision !== binding.bindingRevision || latest.bindingTransitionId !== binding.bindingTransitionId ||
+      latest.bindingEpoch !== expected.bindingEpoch || latest.credentialRevision !== expected.credentialRevision ||
+      Date.now() >= envelope.applyBefore) throw new V3Error('STALE_SNAPSHOT');
   return envelope;
  }
- async receipt(a: DeviceAuthority, raw: unknown): Promise<{ accepted: boolean; receivedAt: number; reasonCode: ReasonCode | null; acceptedTuple: VersionTuple | null; exportId: string | null; reportEpoch: string; clientReportSeq: number }> {
+
+ async receipt(a: DeviceAuthority, raw: unknown): Promise<Ack> {
   const input = parseReceiptRequest(raw), live = await this.authority(a);
-  const binding = await this.binding(live);
-  const ack = { accepted: false, receivedAt: Date.now(), reasonCode: 'STALE_SNAPSHOT' as ReasonCode | null, acceptedTuple: null as VersionTuple | null, exportId: input.receipt.exportId, reportEpoch: input.reportEpoch, clientReportSeq: input.clientReportSeq };
-  if (!live.allowed || binding.state !== 'bound' || input.receipt.bindingEpoch !== binding.bindingEpoch || input.receipt.credentialRevision !== binding.credentialRevision || input.receipt.generation !== live.generation) return ack;
-  await this.storage.transaction(async tx => {
-   const session = await tx.get<StoredDeviceSession>(SESSION);
-   if (!session || !sameTuple(input.receipt, sessionTuple(session))) return;
-   const epoch = await tx.get<ReportEpoch>(EPOCH);
-   if (epoch && epoch.grantId === a.grantId && epoch.epoch !== input.reportEpoch) { ack.reasonCode = 'INVALID_REQUEST'; return; }
-   const prior = await tx.get<ReportedLocal>(REPORT);
-   if (prior && prior.reportEpoch === input.reportEpoch && prior.clientReportSeq >= input.clientReportSeq) {
-    if (prior.clientReportSeq > input.clientReportSeq || JSON.stringify(prior.receipt) !== JSON.stringify(input.receipt)) return;
-    if (prior.acknowledgedAt !== null) ack.receivedAt = prior.receivedAt;
-   }
-   if (input.receipt.result === 'applied') {
-    const issued = await tx.get<IssuedExport>(`v3:export:${input.receipt.exportId}`);
-    if (!issued || issued.grantId !== a.grantId || !sameTuple(issued.tuple, input.receipt) || issued.expiresAt <= Date.now() || input.receipt.verifiedAt === null || input.receipt.verifiedAt < issued.createdAt - 60_000 || input.receipt.verifiedAt > Date.now() + 60_000) { ack.reasonCode = 'INVALID_REQUEST'; return; }
-    issued.expiresAt = Date.now() + 24 * 60 * 60_000; await tx.put(`v3:export:${input.receipt.exportId}`, issued);
-   }
-   const report: ReportedLocal = { reportEpoch: input.reportEpoch, clientReportSeq: input.clientReportSeq, cookieState: input.receipt.result, receipt: input.receipt, receivedAt: ack.receivedAt, acknowledgedAt: ack.receivedAt, verificationAge: input.receipt.verifiedAt === null ? null : Math.max(0, ack.receivedAt - input.receipt.verifiedAt), enabledIntent: prior?.enabledIntent ?? true, mode: input.receipt.result === 'manual' ? 'manual' : prior?.mode ?? 'automatic', schoolAccess: prior?.schoolAccess ?? 'unverified', client: (await tx.get<ClientMetadata>('v3:client')) ?? null };
-   await tx.put({ [REPORT]: report, [EPOCH]: { epoch: input.reportEpoch, grantId: a.grantId } });
-   session.deviceRevision = (session.deviceRevision ?? 0) + 1; await tx.put(SESSION, session);
-   ack.accepted = true; ack.reasonCode = null; ack.acceptedTuple = sessionTuple(session);
-  });
-  return ack;
+  return (await this.record(live, await this.binding(live), input)).ack!;
  }
  async report(a: DeviceAuthority, raw: unknown): Promise<void> {
-  const input = parseReconcileRequest(raw); await this.authority(a);
-  await this.storage.transaction(async tx => {
-   const epoch = await tx.get<ReportEpoch>(EPOCH);
-   if (epoch && epoch.grantId === a.grantId && epoch.epoch !== input.reportEpoch) throw new V3Error('INVALID_REQUEST');
-   const prior = await tx.get<ReportedLocal>(REPORT);
-   if (prior?.reportEpoch === input.reportEpoch && prior.clientReportSeq > input.clientReportSeq) return;
-   if (prior?.reportEpoch === input.reportEpoch && prior.clientReportSeq === input.clientReportSeq) {
-    if (JSON.stringify(prior.receipt) !== JSON.stringify(input.local.receipt)) return;
-    await tx.put({ 'v3:client': input.client, [REPORT]: { ...prior, enabledIntent: input.local.enabledIntent, mode: input.local.mode, schoolAccess: input.local.schoolAccess ?? 'unverified', client: input.client } });
-    return;
-   }
-   const acknowledged = prior?.receipt && JSON.stringify(prior.receipt) === JSON.stringify(input.local.receipt) ? prior.acknowledgedAt : null;
+  const input = parseReconcileRequest(raw), live = await this.authority(a);
+  await this.record(live, await this.binding(live), input);
+ }
+
+ /** A fresh integrity observation need not issue another acknowledgement. */
+ private async record(live: DeviceAuthority, binding: BindingSnapshot | null, input: ReceiptRequest | ReconcileRequest) {
+  const { reportEpoch, clientReportSeq } = input;
+  const local = 'local' in input ? input.local : null;
+  const receipt = 'receipt' in input ? input.receipt : input.local.receipt;
+  return this.storage.transaction(async tx => {
    const now = Date.now();
-   await tx.put({ 'v3:client': input.client, [EPOCH]: { epoch: input.reportEpoch, grantId: a.grantId }, [REPORT]: { ...input.local, schoolAccess: input.local.schoolAccess ?? 'unverified', reportEpoch: input.reportEpoch, clientReportSeq: input.clientReportSeq, receivedAt: now, verificationAge: input.local.receipt?.verifiedAt == null ? null : Math.max(0, now - input.local.receipt.verifiedAt), acknowledgedAt: acknowledged, client: input.client } satisfies ReportedLocal });
-   const session = await tx.get<StoredDeviceSession>(SESSION); if (session) { session.deviceRevision = (session.deviceRevision ?? 0) + 1; await tx.put(SESSION, session); }
+   const ack: Ack | null = receipt ? { accepted: false, receivedAt: now, reasonCode: 'STALE_SNAPSHOT',
+    acceptedTuple: null, exportId: receipt.exportId, reportEpoch, clientReportSeq } : null;
+   const unchanged = { ack, changed: false };
+   const session = await tx.get<StoredDeviceSession>(SESSION);
+   if (!session || session.generation !== live.generation) return unchanged;
+   const epoch = await tx.get<ReportEpoch>(EPOCH);
+   if (epoch?.grantId === live.grantId && epoch.epoch !== reportEpoch) {
+    if (local) throw new V3Error('INVALID_REQUEST');
+    if (ack) ack.reasonCode = 'INVALID_REQUEST';
+    return unchanged;
+   }
+   const prior = epoch?.grantId === live.grantId ? await tx.get<ReportedLocal>(REPORT) : null;
+   const sameSequence = prior?.clientReportSeq === clientReportSeq;
+   if (prior && (prior.clientReportSeq > clientReportSeq ||
+       (sameSequence && JSON.stringify(prior.receipt) !== JSON.stringify(receipt)))) return unchanged;
+
+   let acknowledgedAt: number | null = null;
+   let returnAck = true;
+   if (receipt && ack) {
+    if (!live.allowed || binding?.state !== 'bound' || receipt.bindingEpoch !== binding.bindingEpoch ||
+        receipt.credentialRevision !== binding.credentialRevision || !sameTuple(receipt, sessionTuple(session))) return unchanged;
+    const previous = prior?.receipt;
+    const confirmed = prior?.reportEpoch === reportEpoch && prior.acknowledgedAt !== null &&
+      previous?.result === receipt.result && previous.exportId === receipt.exportId && sameTuple(previous, receipt);
+    if (receipt.result === 'applied') {
+     // A changed verifiedAt only reports a local read. Resolve a lost response with the original ACK.
+     if (receipt.verifiedAt === null || receipt.verifiedAt > now + 60_000 ||
+         (confirmed && previous.verifiedAt !== null && receipt.verifiedAt < previous.verifiedAt)) {
+      ack.reasonCode = 'INVALID_REQUEST';
+      return unchanged;
+     }
+     if (!confirmed) {
+      const issued = await tx.get<IssuedExport>(`v3:export:${receipt.exportId}`);
+      if (!issued || issued.grantId !== live.grantId || !sameTuple(issued.tuple, receipt) ||
+          issued.expiresAt <= now || receipt.verifiedAt < issued.createdAt - 60_000) {
+       ack.reasonCode = 'INVALID_REQUEST';
+       return unchanged;
+      }
+     }
+    }
+    // An up-to-date client has seen this ACK. A client behind the device revision
+    // may have lost the response and can recover it in this same round trip.
+    returnAck = !confirmed || !('observed' in input) || input.observed?.deviceRevision !== session.deviceRevision;
+    acknowledgedAt = confirmed ? prior.acknowledgedAt! : now;
+    ack.accepted = true; ack.reasonCode = null; ack.acceptedTuple = sessionTuple(session);
+    ack.receivedAt = acknowledgedAt;
+    if (confirmed && sameSequence) return unchanged;
+   } else if (sameSequence) return unchanged;
+
+   const client = 'client' in input ? input.client : (await tx.get<ClientMetadata>('v3:client')) ?? null;
+   const report: ReportedLocal = {
+    reportEpoch, clientReportSeq, receipt, client, acknowledgedAt, receivedAt: now,
+    verificationAge: receipt?.verifiedAt == null ? null : Math.max(0, now - receipt.verifiedAt),
+    cookieState: local?.cookieState ?? receipt!.result,
+    enabledIntent: local?.enabledIntent ?? prior?.enabledIntent ?? true,
+    mode: local?.mode ?? (receipt?.result === 'manual' ? 'manual' : prior?.mode ?? 'automatic'),
+    schoolAccess: local ? local.schoolAccess ?? 'unverified' : prior?.schoolAccess ?? 'unverified',
+   };
+   session.deviceRevision = (session.deviceRevision ?? 0) + 1;
+   await tx.put({ [REPORT]: report, [SESSION]: session,
+    ...(epoch?.grantId === live.grantId ? {} : { [EPOCH]: { epoch: reportEpoch, grantId: live.grantId } }),
+    ...('client' in input && JSON.stringify(prior?.client) !== JSON.stringify(client) ? { 'v3:client': client } : {}),
+   });
+   return { ack: returnAck ? ack : null, changed: true };
   });
  }
 }

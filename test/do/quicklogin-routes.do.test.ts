@@ -1,3 +1,9 @@
+import { CquQuickloginAccountDO } from '../../src/durable-objects/cqu-quicklogin-account';
+import { CquQuickloginDeviceDO } from '../../src/durable-objects/cqu-quicklogin-device';
+import { CquSessionDO } from '../../src/durable-objects/cqu-session';
+import { seedSession, seedCredentials, validStorageState } from './helpers';
+import { parseApiResponse, parseReconcileResponse, parseReceiptAck, parseExportEnvelope, tupleForSnapshot, type Receipt } from '../../shared/quicklogin-protocol-v3';
+
 import { applyD1Migrations, env, runInDurableObject, SELF } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuickloginAccountClient } from "../../src/services/quicklogin/account-client";
@@ -382,4 +388,136 @@ describe('QuickLogin v3 HTTP contracts', () => {
   expect(ticket.status).toBe(403);
   expect(ticket.headers.get('access-control-allow-origin')).toBeNull();
  });
+});
+
+async function syncFixture() {
+  vi.spyOn(CquQuickloginAccountDO.prototype, 'alarm').mockResolvedValue();
+  vi.spyOn(CquQuickloginDeviceDO.prototype, 'alarm').mockResolvedValue();
+  vi.spyOn(CquSessionDO.prototype, 'alarm').mockResolvedValue();
+  const fixture = await createOAuthFixture(env);
+  const install = await authorizeOfficialInstall(fixture, { websiteSession: fixture.websiteSession });
+  const userId = fixture.websiteSession.userId;
+  const authorization = install.request().headers.get('authorization')!;
+  const accounts = new QuickloginAccountClient(env);
+  await accounts.initializeQuickloginPolicy(userId, { migrationId: userId, deviceLimit: 2, masterEnabled: true });
+  const client = { installationId:'http-install', extensionVersion:'0.5.12', buildId:'test', browserVersion:'152' };
+  const root = 'http://localhost:8787/api/v1/cqu/quicklogin';
+  const post = (path: string, data: object) => SELF.fetch(root + path, {
+    method:'POST', headers:extensionHeaders(authorization),
+    body:JSON.stringify({ protocolVersion:3, requestId:crypto.randomUUID(), ...data }),
+  });
+  const registered = await post('/registrations', { registrationId:'http-reg', client, deviceName:'HTTP Chrome' });
+  const { data: { deviceId } } = await registered.json<{data: {deviceId: string}}>();
+  const authority = await accounts.setDeviceEnabled(userId, deviceId, true);
+  const session = env.CQU_SESSION.get(env.CQU_SESSION.idFromName(userId));
+  await seedSession(session, { userId });
+  await seedCredentials(session);
+  const device = env.CQU_QUICKLOGIN_DEVICE.get(env.CQU_QUICKLOGIN_DEVICE.idFromName(userId + ':' + deviceId));
+  await runInDurableObject(device, async (_, state) => {
+    const cookies = validStorageState().cookies.map(c => ({...c, secure:true, httpOnly:true, sameSite:'Lax', expires:-1}));
+    await state.storage.put('session', {...(await state.storage.get<object>('session')), generation:authority.generation,
+      state:'ready', sessionVersion:1, loginAt:Date.now(), lastKeepAliveAt:Date.now(), storageState:JSON.stringify({cookies,origins:[]})});
+  });
+  const send = (name: string, data: object) => post('/devices/' + deviceId + '/' + name, data);
+  const reconcile = (clientReportSeq: number, receipt: Receipt | null, observed: object | null = null) => send('reconcile', {
+    client, observed, reportEpoch:'http-epoch', clientReportSeq,
+    local:{enabledIntent:true, mode:'automatic', cookieState:receipt ? 'applied' : 'missing',receipt},
+  });
+  return { send, reconcile, device, session, accounts, userId, deviceId };
+}
+
+it('counts QuickLogin sync calls through HTTP including nested DO fetches', async () => {
+  const f = await syncFixture();
+  const counters = [vi.spyOn(CquQuickloginAccountDO.prototype,'fetch'), vi.spyOn(CquQuickloginDeviceDO.prototype,'fetch'), vi.spyOn(CquSessionDO.prototype,'fetch')];
+  function measure(label: string) {
+    const counts = counters.map(counter => counter.mock.calls.length);
+    for (const counter of counters) counter.mockClear();
+    expect(counts, label).toEqual(label === 'export' ? [3, 1, 2] : [2, 1, 2]);
+  }
+  const first = parseApiResponse(await (await f.reconcile(1,null)).json(),parseReconcileResponse).data;
+  measure('first');
+  expect(first.snapshot.capabilities.canExport).toBe(true);
+  const expected = tupleForSnapshot(first.snapshot)!;
+  const exported = parseApiResponse(await (await f.send('exports',{expected})).json(),parseExportEnvelope).data;
+  measure('export');
+  const receipt: Receipt = {...expected, exportId:exported.exportId, result:'applied', verifiedAt:Date.now()};
+  const ack = parseApiResponse(await (await f.send('receipts',{receipt,reportEpoch:'http-epoch',clientReportSeq:2})).json(),parseReceiptAck).data;
+  measure('receipt');
+  expect(ack.accepted).toBe(true);
+  const { generation, bindingEpoch, credentialRevision, sessionVersion, deviceRevision } = ack.snapshot.versions;
+  const observed = { generation, bindingEpoch, credentialRevision, sessionVersion, deviceRevision };
+  const issued = () => runInDurableObject(f.device, async (_, state) => state.storage.get('v3:export:' + exported.exportId));
+  const before = await issued();
+  const verifiedAt = Date.now();
+  const poll = parseApiResponse(await (await f.reconcile(3, {...receipt,verifiedAt},observed)).json(),parseReconcileResponse).data;
+  measure('intact');
+  expect(poll.receiptAck).toBeNull();
+  expect(poll.snapshot.reportedLocal).toMatchObject({clientReportSeq:3, acknowledgedAt:ack.receivedAt, receipt:{verifiedAt}});
+  expect(poll.snapshot.presentation.statusCode).toBe('ready');
+  expect(poll.snapshot.versions.accountRevision).toBe(ack.snapshot.versions.accountRevision + 1);
+  expect(await issued()).toEqual(before);
+  // A cloud rotation with the previous receipt still present exercises the full three-request path.
+  await runInDurableObject(f.device, async (_, state) => {
+    await state.storage.put('session', { ...await state.storage.get<object>('session'), sessionVersion:2 });
+  });
+  const rotated = parseApiResponse(await (await f.reconcile(4,receipt,observed)).json(),parseReconcileResponse).data;
+  measure('rotated');
+  expect(rotated.receiptAck?.accepted).toBe(false);
+  const next = tupleForSnapshot(rotated.snapshot)!;
+  expect(next.sessionVersion).toBe(2);
+  const updated = parseApiResponse(await (await f.send('exports',{expected:next})).json(),parseExportEnvelope).data;
+  measure('export');
+  const applied: Receipt = {...next,exportId:updated.exportId,result:'applied',verifiedAt:Date.now()};
+  const accepted = parseApiResponse(await (await f.send('receipts',{receipt:applied,reportEpoch:'http-epoch',clientReportSeq:5})).json(),parseReceiptAck).data;
+  measure('new receipt');
+  expect(accepted.accepted).toBe(true);
+  const account = env.CQU_QUICKLOGIN_ACCOUNT.get(env.CQU_QUICKLOGIN_ACCOUNT.idFromName(f.userId));
+  await runInDurableObject(account, async (_,state) => {
+    expect(await state.storage.get('v3:projection:' + f.deviceId)).toBeUndefined();
+  });
+});
+
+it('recovers an undelivered receipt and a lost ACK, without another export or sequence rollback', async () => {
+  const f = await syncFixture();
+  const first = parseApiResponse(await (await f.reconcile(1,null)).json(),parseReconcileResponse).data;
+  const expected = tupleForSnapshot(first.snapshot)!;
+  const { exportId } = parseApiResponse(await (await f.send('exports',{expected})).json(),parseExportEnvelope).data;
+  const receipt: Receipt = {...expected, exportId, result:'applied', verifiedAt:Date.now()};
+  const calls = vi.spyOn(CquQuickloginDeviceDO.prototype,'fetch');
+  const saved = parseApiResponse(await (await f.reconcile(2,receipt)).json(),parseReconcileResponse).data;
+  expect(saved.receiptAck?.accepted).toBe(true);
+  const retry = parseApiResponse(await (await f.reconcile(3, {...receipt,verifiedAt:Date.now()})).json(),parseReconcileResponse).data;
+  expect(retry.receiptAck).toMatchObject({accepted:true,exportId,clientReportSeq:3,receivedAt:saved.receiptAck!.receivedAt});
+  const late = parseApiResponse(await (await f.reconcile(2,null)).json(),parseReconcileResponse).data;
+  expect(late.snapshot.reportedLocal).toMatchObject({clientReportSeq:3, receipt:{exportId}});
+  expect(calls).toHaveBeenCalledTimes(3);
+});
+
+it.each(['revocation','unbind','credential change','session rotation'] as const)('withholds the export on concurrent %s',async change => {
+  const f = await syncFixture();
+  const first = parseApiResponse(await (await f.reconcile(1,null)).json(),parseReconcileResponse).data;
+  const expected = tupleForSnapshot(first.snapshot)!;
+  const { QuickloginLoginBrokerClient } = await import('../../src/services/quicklogin/login-broker-client');
+  const original = QuickloginLoginBrokerClient.prototype.getBindingSnapshot;
+  const snapshots = vi.spyOn(QuickloginLoginBrokerClient.prototype,'getBindingSnapshot')
+    .mockImplementationOnce(async function(this: InstanceType<typeof QuickloginLoginBrokerClient>, userId) {
+      const before = await original.call(this,userId);
+      if (change === 'revocation') await f.accounts.revokeDevice(f.userId,f.deviceId,Date.now());
+      return before;
+    }).mockImplementationOnce(async function(this: InstanceType<typeof QuickloginLoginBrokerClient>, userId) {
+      const latest = await original.call(this,userId);
+      if (change === 'session rotation') {
+        const id = env.CQU_QUICKLOGIN_DEVICE.idFromName(userId + ':' + f.deviceId);
+        await runInDurableObject(env.CQU_QUICKLOGIN_DEVICE.get(id), async (_, state) => {
+          await state.storage.put('session', { ...await state.storage.get<object>('session'), sessionVersion:2 });
+        });
+      }
+      if (change === 'unbind') return {...latest,state:'unbound' as const};
+      if (change === 'credential change') return {...latest,credentialRevision:latest.credentialRevision+1};
+      return latest;
+    });
+  const response = await f.send('exports',{expected});
+  expect([403,409]).toContain(response.status);
+  expect(await response.json()).toMatchObject({code:change === 'revocation' ? 'DEVICE_REVOKED' : change === 'session rotation' ? 'SESSION_CHANGED' : 'STALE_SNAPSHOT'});
+  expect(snapshots).toHaveBeenCalledTimes(2);
 });

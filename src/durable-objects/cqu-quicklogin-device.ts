@@ -1,3 +1,5 @@
+import type { SnapshotUpdate } from "../services/quicklogin/device-client";
+import { deviceSnapshot } from "../services/quicklogin/snapshot-v3";
 import { DeviceV3Store, V3Error, settleV3Operation, sessionTuple } from "../services/quicklogin/device-v3-store";
 import { sameTuple, type VersionTuple, type ReasonCode } from "../../shared/quicklogin-protocol-v3";
 import { DurableObject } from "cloudflare:workers";
@@ -8,7 +10,7 @@ import {
   sampleCquReloginAt,
 } from "../services/cqu-maintenance-policy";
 import { tgtFromState } from "../services/cqu-node-protocol";
-import { QuickloginAccountClient } from "../services/quicklogin/account-client";
+import { QuickloginAccountClient, QuickloginAccountClientError } from "../services/quicklogin/account-client";
 import {
   digestSsoCookies,
   extractSsoCookies,
@@ -98,6 +100,8 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
         deviceId: string;
         payload?: {
           authority?: DeviceAuthority;
+          update?: SnapshotUpdate;
+          grantId?: string;
           kind?: "status" | "export" | "refresh";
           limit?: number;
           now?: number;
@@ -109,6 +113,19 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
       await this.ensureOwner(body.ownerUserId, body.deviceId);
       let result: unknown;
       const v3 = new DeviceV3Store(this.ctx.storage, this.env, a => this.notify(a));
+      if (body.operation === "v3_snapshot") {
+        const update = body.payload?.update;
+        if (update) await this.consumeRateLimit("status", 30, Date.now());
+        result = await deviceSnapshot(this.env, v3, body.ownerUserId, body.deviceId, update);
+        return Response.json({ result });
+      }
+      if (body.operation === "v3_export") {
+        const grantId = body.payload?.grantId ?? body.payload?.authority?.grantId;
+        if (!grantId || !body.payload?.expected) throw new V3Error("INVALID_REQUEST");
+        await this.consumeRateLimit("export", 12, Date.now());
+        result = await v3.export({ ownerUserId: body.ownerUserId, deviceId: body.deviceId, grantId }, body.payload.expected);
+        return Response.json({ result });
+      }
       if (body.operation.startsWith("v3_")) {
         if (!body.payload?.authority) throw new V3Error("INVALID_REQUEST");
         const a = body.payload.authority;
@@ -116,7 +133,6 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
           case "v3_read": result = await v3.read(a); break;
           case "v3_operation": result = await v3.operation(a, body.payload.input); break;
           case "v3_operation_read": result = await v3.getOperation(a, body.payload.operationId ?? ""); break;
-          case "v3_export": if (!body.payload.expected) throw new V3Error("INVALID_REQUEST"); result = await v3.export(a, body.payload.expected); break;
           case "v3_receipt": result = await v3.receipt(a, body.payload.input); break;
           case "v3_report": result = await v3.report(a, body.payload.input); break;
           default: throw new V3Error("INVALID_REQUEST");
@@ -156,7 +172,7 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
       }
       return Response.json({ result });
     } catch (error) {
-      const code = error instanceof DeviceDoError || error instanceof V3Error
+      const code = error instanceof DeviceDoError || error instanceof V3Error || error instanceof QuickloginAccountClientError
         ? error.code
         : "TEMPORARY_UNAVAILABLE";
       const status = code === "RATE_LIMITED" ? 429 :
