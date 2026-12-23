@@ -15,9 +15,11 @@ import random
 import re
 import urllib.parse
 import time
+from typing import Literal
 from chromium_session import ChromiumSession
 import browser_profile
 from cqu_login_shared import SSO
+from cqu_timetable_shared import TIMETABLE_GET_JS
 import cqu_ticket_browser  # 复用 TICKET_SEMAPHORE / 排队时限
 
 log = logging.getLogger("cqu-data-harvest")
@@ -720,6 +722,12 @@ _WORKSPACE_GETS = {
     "/api/resourceapi/session/list": ("resourceApi", "/session/list"),
 }
 
+_TIMETABLE_RESOURCE_PATHS = {
+    "/api/resourceapi/session/info-detail",
+    "/api/resourceapi/session/list",
+    "/api/resourceapi/department/list",
+}
+
 _WORKSPACE_GET_JS = """async ({ u, api, path }) => {
     const client = document.querySelector('#app')?.__vue__?.$u;
     const base = client?.config?.[api];
@@ -744,7 +752,7 @@ _WORKSPACE_GET_JS = """async ({ u, api, path }) => {
 
 async def run_serial_inpage_gets(
     page, fetch_list: list[dict], trace: StageTrace, fetches: list[dict], *,
-    personal_curriculum=False, uniform=random.uniform, sleep=asyncio.sleep,
+    client: Literal["workspace", "timetable"] | None = None, uniform=random.uniform, sleep=asyncio.sleep,
 ) -> None:
     """Run recipe GETs one at a time, pacing only the gaps between them.
 
@@ -755,23 +763,28 @@ async def run_serial_inpage_gets(
         url = f["url"]
         trace.record("GET_FETCH_START", url=url, resource_type="fetch")
         try:
-            workspace_get = None
-            if personal_curriculum:
-                target = urllib.parse.urlsplit(url)
-                if not target.query and not target.fragment:
-                    workspace_get = _WORKSPACE_GETS.get(target.path)
-            if workspace_get:
+            target = urllib.parse.urlsplit(url)
+            workspace_get = _WORKSPACE_GETS.get(target.path) if client == "workspace" else None
+            if client == "timetable":
+                if (target.path not in _TIMETABLE_RESOURCE_PATHS or target.query or target.fragment):
+                    raise ValueError("Unexpected timetable resource")
+                async with asyncio.timeout(INPAGE_FETCH_TIMEOUT_MS / 1000):
+                    result = await page.evaluate(TIMETABLE_GET_JS, {
+                        "base": f"{target.scheme}://{target.netloc}/api/resourceapi",
+                        "path": target.path.removeprefix("/api/resourceapi"),
+                        "timeout": INPAGE_FETCH_TIMEOUT_MS,
+                    })
+            elif workspace_get and not target.query and not target.fragment:
                 api, path = workspace_get
                 async with asyncio.timeout(INPAGE_FETCH_TIMEOUT_MS / 1000):
                     result = await page.evaluate(_WORKSPACE_GET_JS, {"u": url, "api": api, "path": path})
             else:
+                # Other same-origin reads can use browser cookies only. Do not
+                # attach an application token to arbitrary caller-provided paths.
                 result = await page.evaluate(
                     """async ({ u, t }) => {
-                        let tok = '';
-                        try { tok = (localStorage.getItem('cqu_edu_ACCESS_TOKEN') || '').replace(/^"|"$/g, ''); } catch (e) {}
-                        const headers = { 'Accept': 'application/json' };
-                        if (tok) headers['Authorization'] = 'Bearer ' + tok;
-                        const r = await fetch(u, { credentials: 'include', headers, signal: AbortSignal.timeout(t) });
+                        const r = await fetch(u, { mode: 'same-origin', headers: {Accept: 'application/json'},
+                                                   signal: AbortSignal.timeout(t) });
                         return { status: r.status, body: await r.text() };
                     }""",
                     {"u": url, "t": INPAGE_FETCH_TIMEOUT_MS},
@@ -853,7 +866,7 @@ async def harvest(state: dict, recipe: dict) -> dict:
             await response_collector.settle_pending(work_deadline)
 
             # A capture recipe cannot be rescued by supplemental GETs. Fail at
-            # the browser stage before issuing Bearer requests while the app may
+            # the browser stage before issuing supplemental requests while the app may
             # still be completing its token-index bootstrap.
             prefetch_code = failure_code() if patterns else None
             if prefetch_code is not None:
@@ -877,7 +890,7 @@ async def harvest(state: dict, recipe: dict) -> dict:
             # External timetable pages share /session/list but use a different client.
             await run_serial_inpage_gets(
                 page, fetch_list, trace, fetches,
-                personal_curriculum=urllib.parse.urlsplit(nav_url).path == "/workspace/curriculum",
+                client="workspace" if urllib.parse.urlsplit(nav_url).path == "/workspace/curriculum" else None,
             )
 
             fetch_statuses = [f["status"] for f in fetches]

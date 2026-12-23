@@ -120,7 +120,7 @@ async def fixture_site():
           fetch('/api/my-table-detail', {method:'POST'});
           </script>''', content_type='text/html')
     async def exams(request):
-        assert request.headers['Authorization'] == 'Bearer fixture-token'
+        assert 'Authorization' not in request.headers
         calls.append(request.path)
         return web.json_response({'exams': ['complete']})
 
@@ -144,7 +144,7 @@ async def fixture_site():
 
     async def supplemental(request):
         calls.append(request.path)
-        if request.headers.get('X-Fixture-Client') != 'workspace':
+        if request.headers.get('X-Fixture-Client') not in ('workspace', 'timetable'):
             return web.json_response({}, status=401)
         if request.path.endswith('/session/list'):
             return web.json_response({'sessionVOList': [{'id': '1'}]})
@@ -314,7 +314,7 @@ async def test_workspace_get_never_retries_with_legacy_credentials(fixture_site,
         async def get_status():
             fetches = []
             await harvest.run_serial_inpage_gets(
-                browser, [{'url': url}], harvest.StageTrace(), fetches, personal_curriculum=True,
+                browser, [{'url': url}], harvest.StageTrace(), fetches, client="workspace",
             )
             assert len(fetches) == 1 and fetches[0]['body'] == ''
             return fetches[0]['status']
@@ -331,6 +331,39 @@ async def test_workspace_get_never_retries_with_legacy_credentials(fixture_site,
         monkeypatch.setattr(harvest, 'INPAGE_FETCH_TIMEOUT_MS', 50)
         assert await asyncio.wait_for(get_status(), 2) == 0
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_timetable_resources_use_only_the_page_client(fixture_site, monkeypatch, tmp_path):
+    import cqu_data_harvest as harvest
+    origin, calls = fixture_site
+    monkeypatch.setenv('CQU_CDP_RUNTIME_DIR', str(tmp_path))
+    url = origin + '/api/resourceapi/session/list'
+
+    async with m.ChromiumSession() as browser:
+        await browser.navigate(origin + '/', timeout_s=5)
+        async def read(target=url):
+            output = []
+            await harvest.run_serial_inpage_gets(
+                browser, [{'url': target}], harvest.StageTrace(), output, client="timetable",
+            )
+            return output[0]['status'], output[0]['body']
+
+        assert await read() == (0, '')  # No page client, no credential fallback.
+        fixture = (Path(__file__).parent / 'fixtures/timetable-client.html').read_text().strip()
+        await browser.evaluate(fixture.removeprefix('<script>').removesuffix('</script>'))
+        assert await read() == (200, '{"sessionVOList":[{"id":"1"}]}')
+        await browser.evaluate("""document.body.__vue__.getRequest = () => {
+          throw {response:{status:401, data:'private error'}};
+        }""")
+        assert await read() == (401, '')
+        assert await read(url.replace('127.0.0.1', 'localhost')) == (0, '')
+        assert await read(url + '?other=1') == (0, '')
+        assert await read(origin + '/api/exams') == (0, '')
+        await browser.evaluate("document.body.__vue__.getRequest = () => new Promise(() => {})")
+        monkeypatch.setattr(harvest, 'INPAGE_FETCH_TIMEOUT_MS', 50)
+        assert await asyncio.wait_for(read(), 2) == (0, '')
+    assert calls == ['/api/resourceapi/session/list']
 
 
 @pytest.mark.asyncio

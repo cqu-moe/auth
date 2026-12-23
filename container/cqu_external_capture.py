@@ -270,6 +270,7 @@ async def capture_timetable(page, recipe: dict) -> dict:
         ],
         trace,
         entries,
+        client="timetable",
     )
     session = _current_session(entries)
     if recipe.get("expectedSessionId") and recipe["expectedSessionId"] != session["id"]:
@@ -346,7 +347,7 @@ async def capture_timetable(page, recipe: dict) -> dict:
                     recipe["targetId"], recipe["sourceType"],
                 )
                 current_entries = []
-                await run_serial_inpage_gets(page, [{"method": "GET", "url": page_origin + SESSION_INFO_PATH}], trace, current_entries)
+                await run_serial_inpage_gets(page, [{"method": "GET", "url": page_origin + SESSION_INFO_PATH}], trace, current_entries, client="timetable")
                 current_info = _json_entry(current_entries[0], "CAPTURE_API_REJECTED")
                 if not isinstance(current_info, dict) or current_info.get("curSessionId") != session["id"]:
                     raise ExternalCaptureTransientError("CURRENT_SESSION_CHANGED")

@@ -115,7 +115,6 @@ async def app_page(request):
         async getRequest(path,base){const r=await fetch(base+path);return {status:r.status,data:await r.json()};},
         async postJsonRequest(path,body,base){const r=await fetch(base+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});return {status:r.status,data:await r.json()};}};
       document.querySelector('#directory').__vue__=vm;
-      localStorage.setItem('cqu_edu_ACCESS_TOKEN',JSON.stringify('synthetic-school-token'));
       </script></body></html>'''.replace('__SESSION__', json.dumps(state["pageSession"])))
 
 

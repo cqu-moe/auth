@@ -2,6 +2,7 @@
 """External AllCourseSearch endpoint contract tests (no network or real browser)."""
 import os
 import sys
+from pathlib import Path
 import asyncio
 import json
 import urllib.parse
@@ -17,6 +18,8 @@ from aiohttp.test_utils import AioHTTPTestCase
 import server
 import chromium_session
 import cqu_external_search
+
+TIMETABLE_CLIENT = (Path(__file__).parent / "fixtures/timetable-client.html").read_text()
 
 
 class ExternalSearchTestCase(AioHTTPTestCase):
@@ -347,7 +350,7 @@ async def start_instructor_site(search_status=200, page_delay_ms=0, bootstrap_re
             html = html.replace('<main aria-label="排课管理">', '<template id="delayed-controls"><main aria-label="排课管理">')
             html = html.replace('</main><script>', '</main></template><script>setTimeout(() => { const template = document.getElementById("delayed-controls"); template.replaceWith(template.content);')
             html = html.replace('</script>', '}, ' + str(page_delay_ms) + ');</script>')
-        return __import__("aiohttp", fromlist=["web"]).web.Response(text=html, content_type="text/html")
+        return __import__("aiohttp", fromlist=["web"]).web.Response(text=html + TIMETABLE_CLIENT, content_type="text/html")
 
     async def search(request):
         calls.append({"nameOrCode": request.query.get("nameOrCode"), "limit": request.query.get("limitNum")})

@@ -797,7 +797,7 @@ async def external_search(state: dict, recipe: dict) -> dict:
         if recipe["action"] == "department_list":
             fixed_fetches.append({"method": "GET", "url": DEPARTMENT_LIST_URL})
         entries: list[dict] = []
-        await run_serial_inpage_gets(browser, fixed_fetches, trace, entries)
+        await run_serial_inpage_gets(browser, fixed_fetches, trace, entries, client="timetable")
 
         session = _current_session(entries)
         if recipe["action"] == "department_list":
