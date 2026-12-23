@@ -36,6 +36,7 @@ import {
   BROWSER_INVOCATION_BUDGET_MS,
   CONTAINER_BROWSER_DEADLINE_MS,
   CONTAINER_EXTERNAL_SEARCH_DEADLINE_MS,
+  CONTAINER_COURSE_CATALOG_DEADLINE_MS,
   CONTAINER_HARVEST_DEADLINE_MS,
   remainingBrowserBudget,
   resolveBrowserDeadline,
@@ -94,6 +95,7 @@ import {
   type ExternalSearchRecipe,
 } from "../services/cqu-external-search";
 import {
+  catalogMilestones,
   parseExternalDirectoryRecipe,
   type ExternalDirectoryRecipe,
 } from "../services/cqu-external-directory";
@@ -1420,14 +1422,14 @@ export class CquSessionDO extends DurableObject<Env> {
 
     const sourceSession = structuredClone(sessionState);
     const sourceBindingRevision = await this.ctx.storage.get<number>("bindingRevision");
+    const courseCatalog = kind === "directory" && "kind" in recipe
+      && recipe.kind === "catalog" && recipe.sourceType === "course_catalog";
+    let catalogMs: Record<string, number> | undefined;
     let outcome = "INTERNAL_ERROR";
     try {
-      const budget = this.browserOperationBudget(
-        operationDeadline,
-        kind === "search" || kind === "directory"
-          ? CONTAINER_EXTERNAL_SEARCH_DEADLINE_MS
-          : CONTAINER_HARVEST_DEADLINE_MS
-      );
+      const limit = courseCatalog ? CONTAINER_COURSE_CATALOG_DEADLINE_MS
+        : kind === "capture" ? CONTAINER_HARVEST_DEADLINE_MS : CONTAINER_EXTERNAL_SEARCH_DEADLINE_MS;
+      const budget = this.browserOperationBudget(operationDeadline, limit);
       const requestBody: Record<string, unknown> = {
         state: sourceSession.storageState,
         ...recipe,
@@ -1449,6 +1451,7 @@ export class CquSessionDO extends DurableObject<Env> {
         const fallback = kind === "search" ? "SEARCH_TRANSIENT" : kind === "directory" ? "DIRECTORY_TRANSIENT" : "CAPTURE_TRANSIENT";
         throw new CquSsoError(fallback, `browser /external-${kind} fetch failed`);
       }
+      if (courseCatalog) catalogMs = catalogMilestones(response.headers);
       const body = await response.json<NodeExternalSearchBody | NodeExternalDirectoryBody | NodeExternalCaptureBody>().catch(() => null);
       const classified = kind === "search"
         ? classifyNodeExternalSearchResponse(response.status, body)
@@ -1487,6 +1490,7 @@ export class CquSessionDO extends DurableObject<Env> {
           ts: now,
         }),
         outcome,
+        catalogMs,
       }));
     }
   }

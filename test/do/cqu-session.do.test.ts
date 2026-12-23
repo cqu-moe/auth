@@ -2821,6 +2821,35 @@ describe("external-directory action", () => {
     expect(await readStMintLog(stub)).toHaveLength(1);
   });
 
+  it.each([
+    ["course_catalog", 300_000, 160_000],
+    ["course_catalog", 90_000, 70_000],
+    ["room", 300_000, 70_000],
+  ] as const)("bounds %s work with %i ms remaining and reserves cleanup", async (sourceType, remaining, cap) => {
+    const stub = freshStub(`external-directory-${sourceType}-${remaining}`);
+    await seedSession(stub, { status: "active" });
+    let budget = 0;
+    const logs = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    spyBrowserFetch({
+      "/external-directory": async request => {
+        budget = (await request.json<{ operationTimeoutMs: number }>()).operationTimeoutMs;
+        return Response.json({ ok: false, error: "BROWSER_DEADLINE" }, {
+          status: 503,
+          headers: { "x-cqu-catalog-before": "22000", "x-cqu-catalog-fetch": "private", "x-cqu-catalog-unknown": "4321" },
+        });
+      },
+    });
+    const response = await stub.fetch(`http://do/external-directory?clientId=calendar&source=rpc&deadlineAt=${Date.now() + remaining}`, {
+      method: "POST", body: JSON.stringify({ kind: "catalog", sourceType }),
+    });
+    expect(budget).toBeGreaterThan(cap - 5_000);
+    expect(budget).toBeLessThanOrEqual(cap);
+    const audit = logs.mock.calls.map(([line]) => String(line)).find(line => line.includes('"st_mint"'));
+    expect(audit).toBeDefined();
+    expect(JSON.parse(audit!).catalogMs).toEqual(sourceType === "course_catalog" ? { before: 22000 } : undefined);
+    expect(await response.text()).not.toContain("catalogMs");
+  });
+
   it("rejects malformed fixed recipes before browser dispatch or accounting", async () => {
     const stub = freshStub("external-directory-invalid");
     await seedSession(stub, { status: "active" });
