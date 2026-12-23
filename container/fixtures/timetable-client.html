@@ -1,0 +1,12 @@
+<script>
+  document.body.__vue__ = {
+    sessionId: 'session-current',
+    getSearchList() {},
+    postJsonRequest() {},
+    async getRequest(path, base) {
+      if (base !== location.origin + '/api/resourceapi') throw new Error('unexpected API base');
+      const response = await fetch(base + path, {headers: {'X-Fixture-Client': 'timetable'}});
+      return {status: response.status, data: await response.json()};
+    }
+  };
+</script>

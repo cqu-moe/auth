@@ -3,6 +3,7 @@
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +13,8 @@ from aiohttp import web
 
 import chromium_session
 import cqu_course_teaching
+
+TIMETABLE_CLIENT = (Path(__file__).parent / "fixtures/timetable-client.html").read_text()
 
 
 def catalog_recipe():
@@ -160,7 +163,7 @@ async def start_site(*, catalog_status=200, catalog_envelope=None, class_status=
             html = html.replace("JSON.stringify(classes.map(c => c.id))", "JSON.stringify(['class-1'])")
         if wrong_project_body:
             html = html.replace("JSON.stringify(projects.filter(p => p.id).map(p => p.id))", "JSON.stringify([])")
-        return web.Response(text=html, content_type="text/html")
+        return web.Response(text=html + TIMETABLE_CLIENT, content_type="text/html")
 
     async def session_info(_request):
         return web.json_response({"curSessionId": "session-current"})

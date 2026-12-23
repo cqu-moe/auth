@@ -120,6 +120,7 @@ async def start_directory_site(
     fail_class_id=None,
     flip_session_after_class=False,
     late_vue=False,
+    course_reply=None,
 ):
     instructor_counts = instructor_counts or {}
     loop = asyncio.get_running_loop()
@@ -232,6 +233,12 @@ async def start_directory_site(
             state["session"] = "1060"
         return result
 
+    async def courses(request):
+        api_calls.append("courses")
+        assert dict(request.query) == {"nameOrCode": "%", "pageSize": "10000", "sessionId": "1061"}
+        return web.json_response(course_reply)
+
+    app.router.add_get("/api/timetable/course/info-by-name-or-code", courses)
     app.router.add_get("/tt/AllCourseSchedule", page)
     app.router.add_post("/transport", transport)
     app.router.add_get("/api/resourceapi/session/info-detail", session_info)
@@ -409,3 +416,50 @@ def test_instructor_school_failure_is_all_or_nothing(monkeypatch, tmp_path):
             await site.runner.cleanup()
 
     asyncio.run(run())
+
+
+@pytest.mark.asyncio
+async def test_course_catalog_projects_before_cdp_and_preserves_all_rows(monkeypatch, tmp_path):
+    # The school response is much larger than a CDP message. The public fields fit.
+    rows = [{"id": str(i), "name": "Course", "codeR": "R", "code": "old",
+             "unused": "SECRET" * 750} for i in range(3812)]
+    del rows[0]["codeR"]
+    site = await start_directory_site(course_reply={"ok": True, "status": "success", "data": rows})
+    monkeypatch.setenv("CQU_CDP_RUNTIME_DIR", str(tmp_path))
+    patch_loopback_school(monkeypatch, site, local_timetable=True)
+    try:
+        result = await run_external_directory(site, {
+            "kind": "catalog", "sourceType": "course_catalog", "expectedSessionId": "1061",
+        })
+        assert result["items"][0] == {"id": "0", "name": "Course", "extra": "old"}
+        assert result["items"][1:] == [
+            {"id": str(i), "name": "Course", "extra": "R", "courseCode": "R"}
+            for i in range(1, len(rows))
+        ]
+        assert site.api_calls == ["session-info", "session-list", "courses", "session-info", "session-list"]
+    finally:
+        await site.runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_projected_course_catalog_rejects_bad_envelopes_and_rows(monkeypatch, tmp_path):
+    site = await start_directory_site()
+    monkeypatch.setenv("CQU_CDP_RUNTIME_DIR", str(tmp_path))
+    patch_loopback_school(monkeypatch, site, local_timetable=True)
+    try:
+        async with directory.ChromiumSession() as browser:
+            await browser.navigate(directory.ALL_COURSE_URL, timeout_s=5)
+            req = directory._catalog_request(browser, "course_catalog", "1061")
+            row = {"id": "1", "name": "Course", "codeR": "A"}
+            for invalid in [{"ok": False}, {"code": "failure"}, {"status": "error"},
+                            {"data": [row, None]}, {"data": [row, row]}, {"data": {}}]:
+                reply = {"ok": True, "status": "success", "data": [row], **invalid}
+                await browser.evaluate("""reply => {
+                  document.getElementById('vue-root').__vue__.$parent.getRequest =
+                      async () => ({status: 200, data: reply});
+                }""", reply)
+                value = await directory._fetch(browser, req, asyncio.get_running_loop().time() + 10, 0)
+                with pytest.raises(directory.ExternalDirectoryTransientError):
+                    directory._catalog_result("course_catalog", {"id": "1061", "name": "term"}, value)
+    finally:
+        await site.runner.cleanup()

@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 import urllib.parse
 from unittest.mock import Mock
 
@@ -17,6 +18,8 @@ from posthog_client import POSTHOG_CLIENT_KEY
 
 import chromium_session
 import server
+
+TIMETABLE_CLIENT = (Path(__file__).parent / "fixtures/timetable-client.html").read_text()
 
 
 def fixed_recipe():
@@ -264,7 +267,7 @@ async def start_capture_site(*, table_body=None, search_items=None, table_status
     calls = {"search": [], "table": []}
 
     async def page(_request):
-        return web.Response(text=PAGE_HTML, content_type="text/html")
+        return web.Response(text=PAGE_HTML + TIMETABLE_CLIENT, content_type="text/html")
 
     async def candidates(_request):
         return web.json_response(search_items)
@@ -540,7 +543,7 @@ async def start_instructor_capture_site(*, table_body=None, search_items=None, e
     calls = {"search": [], "table": []}
 
     async def page(_request):
-        return web.Response(text=html if expose_identity else html.replace("option.dataset.value = item.id;", ""), content_type="text/html")
+        return web.Response(text=(html if expose_identity else html.replace("option.dataset.value = item.id;", "")) + TIMETABLE_CLIENT, content_type="text/html")
 
     async def session_info(_request):
         return web.json_response({

@@ -12,6 +12,7 @@ import urllib.parse
 
 import browser_profile
 from chromium_session import ChromiumSession
+from cqu_timetable_shared import TIMETABLE_GET_JS
 from cqu_data_harvest import is_expired_harvest
 from cqu_external_search import (
     ALL_COURSE_URL,
@@ -188,48 +189,6 @@ PAGE_SESSION_JS = """() => {
   };
 }"""
 
-GET_JS = """async ({ path, base, timeout }) => {
-  const cancelFunctions = [];
-  let timer;
-  try {
-    for (const element of document.querySelectorAll('*')) {
-      const seen = new Set();
-      let vm = element.__vue__;
-      while (vm && typeof vm === 'object' && !seen.has(vm)) {
-        seen.add(vm);
-        if (typeof vm.sessionId === 'string' && vm.sessionId
-            && typeof vm.getSearchList === 'function'
-            && typeof vm.postJsonRequest === 'function'
-            && typeof vm.getRequest === 'function') {
-          const request = vm.getRequest(path, base, cancelFunctions);
-          const timeoutRequest = new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('directory get timeout')), timeout);
-          });
-          let response;
-          try {
-            response = await Promise.race([request, timeoutRequest]);
-          } catch (error) {
-            const status = error?.response?.status;
-            if (typeof status === 'number' && status > 0) {
-              return { status, body: JSON.stringify(error.response?.data ?? null) };
-            }
-            throw error;
-          }
-          if (!response || typeof response !== 'object') return { status: 0, body: '' };
-          return { status: response.status, body: JSON.stringify(response.data ?? null) };
-        }
-        vm = vm.$parent;
-      }
-    }
-    return { status: 0, componentMissing: true, body: '' };
-  } finally {
-    if (timer) clearTimeout(timer);
-    for (const cancel of cancelFunctions) {
-      try { if (typeof cancel === 'function') cancel(); } catch (error) {}
-    }
-  }
-}"""
-
 ADMIN_POST_JS = """async ({ path, base, timeout }) => {
   const cancelFunctions = [];
   let timer;
@@ -295,7 +254,8 @@ async def _fetch(page, request: dict, deadline: float, index: int) -> object:
                 "timeout": _remaining_ms(deadline),
             })
         else:
-            entry = await page.evaluate(GET_JS, {
+            entry = await page.evaluate(TIMETABLE_GET_JS, {
+                "courseCatalog": request.get("courseCatalog", False),
                 "path": request["path"],
                 "base": request["base"],
                 "timeout": _remaining_ms(deadline),
@@ -511,9 +471,10 @@ def _catalog_request(page, source_type: str, session_id: str) -> dict:
             "base": TIMETABLE_API_BASE,
         }
     if source_type == "course_catalog":
-        return _get_request(_url(origin, COURSE_CATALOG_PATH, {
+        request = _get_request(_url(origin, COURSE_CATALOG_PATH, {
             "nameOrCode": "%", "pageSize": "10000", "sessionId": session_id,
         }))
+        return {**request, "courseCatalog": True}
     if source_type == "teaching_class":
         return _get_request(_url(origin, TEACHING_CLASS_PATH, {"courseNameOrClassNbr": "", "limitNum": "20000"}))
     return _get_request(DEPARTMENT_LIST_URL)

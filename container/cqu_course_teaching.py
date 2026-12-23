@@ -112,7 +112,7 @@ async def current_session(page, expected=None):
     await run_serial_inpage_gets(page, [
         {'method':'GET', 'url':origin+SESSION_INFO_PATH},
         {'method':'GET', 'url':origin+SESSION_LIST_PATH},
-    ], StageTrace(), entries)
+    ], StageTrace(), entries, client="timetable")
     session = _current_session(entries)
     if expected is not None and expected != session['id']:
         raise ExternalCaptureTransientError('CURRENT_SESSION_CHANGED')

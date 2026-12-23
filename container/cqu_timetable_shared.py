@@ -28,6 +28,64 @@ ERROR_STATUS = {
     "PAGE_PERMISSION_DENIED": 403,
 }
 
+TIMETABLE_GET_JS = """async ({ path, base, timeout, courseCatalog }) => {
+  if (location.origin === 'null' || new URL(base + path).origin !== location.origin) {
+    return { status: 0, body: '' };
+  }
+  const cancelFunctions = [];
+  let timer;
+  try {
+    for (const element of document.querySelectorAll('*')) {
+      const seen = new Set();
+      let vm = element.__vue__;
+      while (vm && typeof vm === 'object' && !seen.has(vm)) {
+        seen.add(vm);
+        if (typeof vm.sessionId === 'string' && vm.sessionId
+            && typeof vm.getSearchList === 'function'
+            && typeof vm.postJsonRequest === 'function'
+            && typeof vm.getRequest === 'function') {
+          const timeoutRequest = new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('directory get timeout')), timeout);
+          });
+          let response;
+          try {
+            const request = vm.getRequest(path, base, cancelFunctions);
+            response = await Promise.race([request, timeoutRequest]);
+          } catch (error) {
+            const status = error?.response?.status;
+            if (typeof status === 'number' && status > 0) {
+              return { status, body: '' };
+            }
+            throw new Error("timetable request failed");
+          }
+          if (!response || typeof response !== 'object') return { status: 0, body: '' };
+          const status = response.status;
+          if (status !== 200) return { status, body: '' };
+          const data = response.data;
+          if (!courseCatalog) return { status, body: JSON.stringify(data ?? null) };
+
+          // Project before CDP serializes the result. Keep invalid rows invalid
+          // and preserve both codes for the existing Python validator.
+          const rows = Array.isArray(data?.data) ? data.data.map(row =>
+            row && typeof row === 'object' && !Array.isArray(row)
+              ? { id: row.id, name: row.name, codeR: row.codeR, code: row.code } : null
+          ) : null;
+          return { status, body: JSON.stringify({
+            ok: data?.ok, status: data?.status, code: data?.code, data: rows
+          }) };
+        }
+        vm = vm.$parent;
+      }
+    }
+    return { status: 0, componentMissing: true, body: '' };
+  } finally {
+    if (timer) clearTimeout(timer);
+    for (const cancel of cancelFunctions) {
+      try { if (typeof cancel === 'function') cancel(); } catch (error) {}
+    }
+  }
+}"""
+
 CLEAR_SELECTED_TARGETS_JS = """async () => {
   const visible = element => !!element && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
   const click = element => {
