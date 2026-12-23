@@ -4,7 +4,7 @@ import asyncio
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -439,6 +439,31 @@ async def test_course_catalog_projects_before_cdp_and_preserves_all_rows(monkeyp
         assert site.api_calls == ["session-info", "session-list", "courses", "session-info", "session-list"]
     finally:
         await site.runner.cleanup()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,profile_ms,remaining_s,expected_ms", [
+    ("course_catalog", 60_000, 70, 60_000),
+    ("course_catalog", 60_000, 24, 24_000),
+    ("course_catalog", 15_000, 70, 15_000),
+    ("room", 60_000, 70, 15_000),
+])
+async def test_catalog_budget_reaches_page_and_cdp(monkeypatch, kind, profile_ms, remaining_s, expected_ms):
+    monkeypatch.setattr(directory.browser_profile, "INPAGE_FETCH_TIMEOUT_MS", profile_ms)
+    browser = directory.ChromiumSession()
+    browser.url = directory.ALL_COURSE_URL
+    browser.cdp = SimpleNamespace(evaluate=AsyncMock(return_value={"status": 200, "body": "[]"}))
+    evaluate = AsyncMock(wraps=browser.evaluate)
+    monkeypatch.setattr(browser, "evaluate", evaluate)
+    request = directory._catalog_request(browser, kind, "1061")
+    deadline = asyncio.get_running_loop().time() + remaining_s
+    await directory._fetch(browser, request, deadline, 0)
+    page_ms = evaluate.await_args.args[1]["timeout"]
+    assert expected_ms - 100 <= page_ms <= expected_ms
+    cdp_seconds = browser.cdp.evaluate.await_args.kwargs.get("timeout", 30)
+    assert cdp_seconds > page_ms / 1000
+    if expected_ms <= 15_000:
+        assert cdp_seconds == 30
 
 
 @pytest.mark.asyncio

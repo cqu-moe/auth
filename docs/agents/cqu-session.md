@@ -29,6 +29,7 @@
 - 个人课表从原始入口 `/workspace/curriculum` 导航。保留页面自动发出的课表与当前学期请求，通过工作台 `$u.request.get` 补读考试、学期列表。SSO 最终可能停在 token-index。
 - 排课管理的搜索、教学班和课表采集只通过页面组件的 `getRequest` 串行读取学期详情、学期列表及院系，目录也使用同一页面客户端。缺少组件、目标不同源、请求异常或超时均按失败处理，401 保留原有状态分类。禁止从本地存储复制令牌、用备用凭据重试或将客户端错误对象传出页面。其他通用 GET 仅使用同源浏览器会话。
 - 课程目录在浏览器内保留 `ok/status/code` 和每行 `id/name/codeR/code`，再将结果传给 Python。完整学校响应可能超过 CDP 单条消息上限，勿把原始大对象传回容器。Python 继续校验响应、行数、字段、重复 ID 和前后学期，畸形行不能过滤后发布。用 `test_cqu_external_directory.py` 的大响应回归验证。
+- 课程目录的学校响应仍需完整下载。仅此批量 GET 使用 `browser_profile.INPAGE_FETCH_TIMEOUT_MS`（默认 15 秒，Cloudflare 60 秒），并受剩余操作时间约束。CDP 等待覆盖页面计时器，外层总预算和清理预留不变。其他目录请求仍限 15 秒。
 - 上线后核对 Schedule 的 `external_directory_state.catalog_run_id` 指向已完成批次，并核对五类目录和当前学期。仅看到学校 HTTP 200 不能证明已发布。
 
 ## 外部共享目录
