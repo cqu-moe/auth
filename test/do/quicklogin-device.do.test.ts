@@ -366,7 +366,7 @@ describe("CquQuickloginDeviceDO", () => {
     expect(await readStorage(stub, "pendingKeepaliveState")).toBeUndefined();
   });
 
-  it("persists a relogin draw once before scheduling it", async () => {
+  it.each(["missing", "early"])("replaces the %s legacy deadline once before scheduling it", async legacy => {
     const currentTime = 1_800_000_000_000;
     vi.spyOn(Date, "now").mockReturnValue(currentTime);
     const { userId, authority } = await setupDevice();
@@ -382,6 +382,7 @@ describe("CquQuickloginDeviceDO", () => {
         state: "ready",
         loginAt: currentTime - 60 * 60_000,
         lastKeepAliveAt: currentTime - 60 * 60_000,
+        reloginAt: legacy === "early" ? currentTime + 4 * 3_600_000 : undefined,
         storageState: JSON.stringify(exportableStorageState("unmigrated")),
       });
     });
@@ -395,7 +396,8 @@ describe("CquQuickloginDeviceDO", () => {
       await (instance as unknown as { alarm(): Promise<void> }).alarm();
     });
     const first = await readStorage<Record<string, unknown>>(stub, "session");
-    expect(first?.reloginAt).toBeTypeOf("number");
+    expect(first?.reloginAt).toBeGreaterThanOrEqual(currentTime + 5 * 3_600_000);
+    expect(first?.reloginAt).toBeLessThan(currentTime + 6 * 3_600_000);
     await expect(
       runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())
     ).resolves.toBe(first?.reloginAt);
@@ -412,7 +414,7 @@ describe("CquQuickloginDeviceDO", () => {
     expect(browser).not.toHaveBeenCalled();
   });
 
-  it("relogs in at the persisted boundary without a CAS probe", async () => {
+  it.each(["fresh", "unchanged"])("handles a %s TGT at the persisted relogin boundary without a CAS probe", async outcome => {
     const currentTime = 1_800_000_000_000;
     vi.spyOn(Date, "now").mockReturnValue(currentTime);
     const { userId, authority } = await setupDevice();
@@ -433,21 +435,27 @@ describe("CquQuickloginDeviceDO", () => {
       await state.storage.put("session", {
         ...session,
         state: "ready",
-        loginAt: currentTime - 60 * 60_000,
+        loginAt: currentTime - 6.5 * 3_600_000,
         reloginAt: currentTime,
-        lastKeepAliveAt: currentTime - 60 * 60_000,
+        lastKeepAliveAt: currentTime - 6.5 * 3_600_000,
         storageState: JSON.stringify(exportableStorageState("before-relogin")),
       });
     });
-    const browser = spyBrowserFetch({});
-    const login = vi.spyOn(
-      QuickloginLoginBrokerClient.prototype,
-      "quickloginLogin"
-    ).mockResolvedValue({
-      kind: "success",
-      bindingEpoch: 0,
-      loginAt: currentTime,
-      storageState: JSON.stringify(exportableStorageState("after-relogin")),
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const seeds: unknown[] = [];
+    const browser = spyBrowserFetch({
+      "/health": () => Response.json({
+        ok: true,
+        bootId: "scheduled-login",
+        browserProfile: "cloudflare",
+        capabilities: ["browser-route-v1", "operation-deadline-v1"],
+      }),
+      "/code-permit": () => Response.json({ ok: true }),
+      "/run": async request => {
+        seeds.push((await request.json<{ seedState: unknown }>()).seedState);
+        const marker = outcome === "fresh" ? "after-relogin" : "before-relogin";
+        return Response.json({ ok: true, state: exportableStorageState(marker) });
+      },
     });
 
     await runInDurableObject(stub, async (instance) => {
@@ -455,15 +463,39 @@ describe("CquQuickloginDeviceDO", () => {
     });
 
     const renewed = await devices.readDeviceSession(userId, authority.deviceId);
-    expect(login).toHaveBeenCalledTimes(1);
-    expect(browser).not.toHaveBeenCalled();
+    const observations = info.mock.calls.filter(([entry]) => entry?.event === "quicklogin.scheduled_relogin");
+    expect(observations).toEqual([[{
+      event: "quicklogin.scheduled_relogin",
+      previousLoginAt: currentTime - 6.5 * 3_600_000,
+      scheduledAt: currentTime,
+      previousVersion: 0,
+      sessionVersion: outcome === "fresh" ? 1 : 0,
+      state: outcome === "fresh" ? "ready" : "temporary_unavailable",
+      tgcChanged: outcome === "fresh",
+    }]]);
+    expect(seeds).toEqual([{ cookies: [], origins: [] }]);
+    expect(browser.mock.calls.map(([input]) => new URL(input.url).pathname))
+      .not.toContain("/service-ticket");
+    if (outcome === "unchanged") {
+      expect(renewed).toMatchObject({
+        state: "temporary_unavailable",
+        sessionVersion: 0,
+        loginAt: currentTime - 6.5 * 3_600_000,
+        reloginAt: currentTime,
+      });
+      expect(renewed.nextAttemptAt).toBeGreaterThan(currentTime);
+      await expect(
+        runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())
+      ).resolves.toBe(renewed.nextAttemptAt);
+      return;
+    }
     expect(renewed).toMatchObject({
       state: "ready",
       sessionVersion: 1,
       loginAt: currentTime,
     });
-    expect(renewed.reloginAt).toBeGreaterThan(currentTime + 4 * 60 * 60_000);
-    expect(renewed.reloginAt).toBeLessThanOrEqual(currentTime + 7 * 60 * 60_000);
+    expect(renewed.reloginAt).toBeGreaterThanOrEqual(currentTime + 6 * 60 * 60_000);
+    expect(renewed.reloginAt).toBeLessThan(currentTime + 7 * 60 * 60_000);
     await expect(
       runInDurableObject(stub, async (_instance, state) => state.storage.getAlarm())
     ).resolves.toBe(renewed.reloginAt);
@@ -646,6 +678,7 @@ describe("CquQuickloginDeviceDO", () => {
       const current = await state.storage.get<Record<string, unknown>>("state");
       await state.storage.put("state", { ...current, userId });
     });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     let runCalls = 0;
     spyBrowserFetch({
       "/health": () => Response.json({
@@ -657,7 +690,7 @@ describe("CquQuickloginDeviceDO", () => {
       "/code-permit": () => Response.json({ ok: true }),
       "/run": () => {
         runCalls += 1;
-        return Response.json({ ok: true, state: exportableStorageState() });
+        return Response.json({ ok: true, state: exportableStorageState(String(runCalls)) });
       },
     });
     const devices = new QuickloginDeviceClient(env);
@@ -694,9 +727,11 @@ describe("CquQuickloginDeviceDO", () => {
       await (instance as unknown as { alarm(): Promise<void> }).alarm();
     });
     expect(runCalls).toBe(2);
+    expect(info.mock.calls.some(([entry]) => entry?.event === "quicklogin.scheduled_relogin")).toBe(false);
     await expect(devices.readDeviceSession(userId, authority.deviceId))
       .resolves.toMatchObject({
         state: "ready",
+        sessionVersion: ready.sessionVersion + 1,
         transientFailures: 0,
         transientStartedAt: null,
         nextAttemptAt: null,

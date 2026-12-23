@@ -89,7 +89,7 @@ it('keeps a refreshing session usable until the seven-hour login boundary', () =
     ...session,
     state: "refreshing",
     lastKeepAliveAt: session.loginAt,
-    reloginAt: session.loginAt + 4 * 60 * 60_000,
+    reloginAt: session.loginAt + 6 * 60 * 60_000,
   })).toBe(session.loginAt + 7 * 60 * 60_000);
   expect(quickloginSessionUsableUntil({ ...session, lastKeepAliveAt: null })).toBeNull();
   expect(quickloginSessionUsableUntil({ ...session, storageState: null })).toBeNull();

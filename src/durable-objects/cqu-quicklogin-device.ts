@@ -4,8 +4,10 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
 import {
   CQU_PROACTIVE_RELOGIN_MS,
+  needsReloginSchedule,
   sampleCquReloginAt,
 } from "../services/cqu-maintenance-policy";
+import { tgtFromState } from "../services/cqu-node-protocol";
 import { QuickloginAccountClient } from "../services/quicklogin/account-client";
 import {
   digestSsoCookies,
@@ -230,7 +232,30 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
       return;
     }
     if (action === "login") {
+      const scheduled = session.state === "ready" && session.reloginAt !== undefined &&
+        session.reloginAt <= Date.now() && session.storageState && session.loginAt !== null;
       await this.performLogin(session, authority);
+      if (scheduled) {
+        // Compare the two persisted sessions, never the container response or a cookie digest.
+        try {
+          const current = await this.ctx.storage.get<StoredDeviceSession>(SESSION_KEY);
+          if (!current || current.generation !== session.generation) return;
+          const before = tgtFromState(session.storageState ? JSON.parse(session.storageState) : null);
+          const after = tgtFromState(current.storageState ? JSON.parse(current.storageState) : null);
+          console.info({
+            event: "quicklogin.scheduled_relogin",
+            previousLoginAt: session.loginAt,
+            scheduledAt: session.reloginAt,
+            previousVersion: session.sessionVersion,
+            sessionVersion: current.sessionVersion,
+            state: current.state,
+            tgcChanged: before && after ? before !== after : null,
+          });
+        } catch {
+          // A diagnostic read must not cause an alarm retry.
+          console.warn({ event: "quicklogin.scheduled_relogin_unobserved" });
+        }
+      }
       return;
     }
   }
@@ -247,10 +272,10 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
   }
 
   private async ensureReloginAt(session: StoredDeviceSession): Promise<StoredDeviceSession> {
-    if (session.loginAt === null || session.reloginAt !== undefined) return session;
+    if (session.loginAt === null || !needsReloginSchedule(session.loginAt, session.reloginAt)) return session;
     return this.ctx.storage.transaction(async (tx) => {
       const current = await tx.get<StoredDeviceSession>(SESSION_KEY);
-      if (!current || current.loginAt === null || current.reloginAt !== undefined ||
+      if (!current || current.loginAt === null || !needsReloginSchedule(current.loginAt, current.reloginAt) ||
           current.state === "disabled" || current.state === "revoked") {
         return current ?? session;
       }
@@ -370,7 +395,7 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
         next.exportDigest = session.exportDigest;
       }
       next.reasonCode = null;
-      if (next.loginAt !== null && next.reloginAt === undefined) {
+      if (next.loginAt !== null && needsReloginSchedule(next.loginAt, next.reloginAt)) {
         next.reloginAt = sampleCquReloginAt(next.loginAt);
       }
       next.deviceRevision = (next.deviceRevision ?? 0) + 1;

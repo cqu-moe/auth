@@ -524,3 +524,37 @@ describe('first enable after school binding', () => {
   expect(after.authorization).toMatchObject({ policy:'enabled', deviceEnabled:true });
  });
 });
+
+it.each(['login_form_seen', 'unverified'] as const)('retry_session after %s preserves non-CAS state and advances only with a new ticket', async schoolAccess => {
+ const t = await setup();
+ const old = JSON.parse(exportableV3StorageState('old'));
+ const waf = { ...old.cookies[0], name: 'waf80S', value: 'test-proof' };
+ old.cookies.push(waf);
+ const storageState = JSON.stringify(old);
+ const loginAt = Date.now() - 13_000_000;
+ await runInDurableObject(t.stub, async (_, state) => {
+  const session = await state.storage.get<object>('session');
+  await state.storage.put('session', { ...session, state: 'ready', sessionVersion: 174, loginAt, lastKeepAliveAt: loginAt, storageState });
+ });
+ const expected = { deviceId: t.device.deviceId, generation: t.authority.generation, bindingEpoch: 0, credentialRevision: 0, sessionVersion: 174 };
+ await t.call('v3_report', { input: { protocolVersion: 3, requestId: 'r', client, observed: null, reportEpoch: t.authority.grantId, clientReportSeq: 1,
+  local: { enabledIntent: true, mode: 'automatic', cookieState: 'missing', receipt: null, schoolAccess } } });
+ const input = { protocolVersion: 3, requestId: 'r', command: 'retry_session', idempotencyKey: 'school-retry', expected };
+ const op = await t.call('v3_operation', { input });
+ expect(op.result.state).toBe('queued');
+ expect((await t.call('v3_operation', { input })).result.operationId).toBe(op.result.operationId);
+ const seeds: unknown[] = [];
+ spyBrowserFetch({
+  '/health': () => Response.json({ ok: true, bootId: 'boot-1', browserProfile: 'cloudflare', capabilities: ['browser-route-v1', 'operation-deadline-v1'] }),
+  '/code-permit': () => Response.json({ ok: true }),
+  '/run': async request => {
+   seeds.push((await request.json<{ seedState: unknown }>()).seedState);
+   return Response.json({ ok: true, state: JSON.parse(exportableV3StorageState('fresh')) });
+  },
+ });
+ await runInDurableObject(t.stub, async (instance, state) => {
+  await (instance as any).performLogin(await state.storage.get('session'), t.authority);
+ });
+ expect(seeds).toEqual([{ cookies: [waf], origins: [] }]);
+ expect((await t.call('v3_read')).result.session.sessionVersion).toBe(175);
+});
