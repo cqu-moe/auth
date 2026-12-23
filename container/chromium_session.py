@@ -410,10 +410,10 @@ class ChromiumSession:
             self.origins.add(origin)
             self._storage.setdefault(origin, {})
 
-    async def evaluate(self, expression, argument=None):
+    async def evaluate(self, expression, argument=None, *, timeout_s=30):
         if argument is not None:
             expression = f"({expression})({json.dumps(argument)})"
-        return await self.cdp.evaluate(expression)
+        return await self.cdp.evaluate(expression, timeout=timeout_s)
 
     async def navigate(self, url, *, timeout_s, wait_until="domcontentloaded"):
         self._navigation.clear()

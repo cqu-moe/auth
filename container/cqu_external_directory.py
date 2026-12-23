@@ -232,11 +232,11 @@ ADMIN_POST_JS = """async ({ path, base, timeout }) => {
 }"""
 
 
-def _remaining_ms(deadline: float) -> int:
+def _remaining_ms(deadline: float, limit_ms: int = INPAGE_FETCH_TIMEOUT_MS) -> int:
     remaining = (deadline - asyncio.get_running_loop().time()) * 1000
     if remaining <= 0:
         raise ExternalDirectoryTransientError("BROWSER_DEADLINE")
-    return max(1, min(INPAGE_FETCH_TIMEOUT_MS, int(remaining)))
+    return max(1, min(limit_ms, int(remaining)))
 
 
 async def _paced_sleep(index: int) -> None:
@@ -254,12 +254,17 @@ async def _fetch(page, request: dict, deadline: float, index: int) -> object:
                 "timeout": _remaining_ms(deadline),
             })
         else:
+            # Projection reduces CDP traffic, but the page still downloads the
+            # full catalog. Keep the outer operation deadline authoritative.
+            catalog = request.get("courseCatalog", False)
+            limit_ms = browser_profile.INPAGE_FETCH_TIMEOUT_MS if catalog else INPAGE_FETCH_TIMEOUT_MS
+            timeout_ms = _remaining_ms(deadline, limit_ms)
             entry = await page.evaluate(TIMETABLE_GET_JS, {
-                "courseCatalog": request.get("courseCatalog", False),
+                "courseCatalog": catalog,
                 "path": request["path"],
                 "base": request["base"],
-                "timeout": _remaining_ms(deadline),
-            })
+                "timeout": timeout_ms,
+            }, timeout_s=max(30, timeout_ms / 1000 + 1))
     except asyncio.CancelledError:
         raise
     except Exception:
