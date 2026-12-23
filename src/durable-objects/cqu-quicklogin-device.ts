@@ -7,6 +7,7 @@ import {
   needsReloginSchedule,
   sampleCquReloginAt,
 } from "../services/cqu-maintenance-policy";
+import { tgtFromState } from "../services/cqu-node-protocol";
 import { QuickloginAccountClient } from "../services/quicklogin/account-client";
 import {
   digestSsoCookies,
@@ -231,7 +232,30 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
       return;
     }
     if (action === "login") {
+      const scheduled = session.state === "ready" && session.reloginAt !== undefined &&
+        session.reloginAt <= Date.now() && session.storageState && session.loginAt !== null;
       await this.performLogin(session, authority);
+      if (scheduled) {
+        // Compare the two persisted sessions, never the container response or a cookie digest.
+        try {
+          const current = await this.ctx.storage.get<StoredDeviceSession>(SESSION_KEY);
+          if (!current || current.generation !== session.generation) return;
+          const before = tgtFromState(session.storageState ? JSON.parse(session.storageState) : null);
+          const after = tgtFromState(current.storageState ? JSON.parse(current.storageState) : null);
+          console.info({
+            event: "quicklogin.scheduled_relogin",
+            previousLoginAt: session.loginAt,
+            scheduledAt: session.reloginAt,
+            previousVersion: session.sessionVersion,
+            sessionVersion: current.sessionVersion,
+            state: current.state,
+            tgcChanged: before && after ? before !== after : null,
+          });
+        } catch {
+          // A diagnostic read must not cause an alarm retry.
+          console.warn({ event: "quicklogin.scheduled_relogin_unobserved" });
+        }
+      }
       return;
     }
   }

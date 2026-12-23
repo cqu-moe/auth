@@ -441,6 +441,7 @@ describe("CquQuickloginDeviceDO", () => {
         storageState: JSON.stringify(exportableStorageState("before-relogin")),
       });
     });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const seeds: unknown[] = [];
     const browser = spyBrowserFetch({
       "/health": () => Response.json({
@@ -462,6 +463,16 @@ describe("CquQuickloginDeviceDO", () => {
     });
 
     const renewed = await devices.readDeviceSession(userId, authority.deviceId);
+    const observations = info.mock.calls.filter(([entry]) => entry?.event === "quicklogin.scheduled_relogin");
+    expect(observations).toEqual([[{
+      event: "quicklogin.scheduled_relogin",
+      previousLoginAt: currentTime - 6.5 * 3_600_000,
+      scheduledAt: currentTime,
+      previousVersion: 0,
+      sessionVersion: outcome === "fresh" ? 1 : 0,
+      state: outcome === "fresh" ? "ready" : "temporary_unavailable",
+      tgcChanged: outcome === "fresh",
+    }]]);
     expect(seeds).toEqual([{ cookies: [], origins: [] }]);
     expect(browser.mock.calls.map(([input]) => new URL(input.url).pathname))
       .not.toContain("/service-ticket");
@@ -667,6 +678,7 @@ describe("CquQuickloginDeviceDO", () => {
       const current = await state.storage.get<Record<string, unknown>>("state");
       await state.storage.put("state", { ...current, userId });
     });
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     let runCalls = 0;
     spyBrowserFetch({
       "/health": () => Response.json({
@@ -715,6 +727,7 @@ describe("CquQuickloginDeviceDO", () => {
       await (instance as unknown as { alarm(): Promise<void> }).alarm();
     });
     expect(runCalls).toBe(2);
+    expect(info.mock.calls.some(([entry]) => entry?.event === "quicklogin.scheduled_relogin")).toBe(false);
     await expect(devices.readDeviceSession(userId, authority.deviceId))
       .resolves.toMatchObject({
         state: "ready",
