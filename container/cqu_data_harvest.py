@@ -2,7 +2,7 @@
 
 my.cqu.edu.cn 全站瑞数化后,后端纯 HTTP POST 课表被 412 专守;唯一过墙是让真前端在
 auth 已登录浏览器里导航 navUrl(页面自动 fire 课表/学期)+ 截获 capture 模式响应 +
-对 fetch[] 跑 in-page GET(同源、读豁免)。本模块是 schedule 取数的通用原语,业务无关。
+对 fetch[] 跑同源 GET。个人课表补充请求由教务工作台自己的客户端认证。
 
 host 红线:navUrl/fetch[].url 解析出的 host 必须精确为直连应用，防 auth
 变开放代理(SSRF)。纯函数(host 校验 / recipe 解析 /
@@ -713,9 +713,38 @@ async def wait_for_harvest_captures(
     )
 
 
+# The workspace now manages its own session. Reuse its client only for the
+# two fixed personal-schedule reads, keeping the caller's URL as the boundary.
+_WORKSPACE_GETS = {
+    "/api/exam/examTask/get-student-exam-list": ("examApi", "/examTask/get-student-exam-list"),
+    "/api/resourceapi/session/list": ("resourceApi", "/session/list"),
+}
+
+_WORKSPACE_GET_JS = """async ({ u, api, path }) => {
+    const client = document.querySelector('#app')?.__vue__?.$u;
+    const base = client?.config?.[api];
+    if (typeof client?.request?.get !== 'function' || typeof base !== 'string'
+        || new URL(u).origin !== location.origin
+        || new URL(base + path, location.origin).href !== u) {
+        return { status: 0, body: '' };
+    }
+    try {
+        const response = await client.request.get(path, {}, base);
+        const status = response?.status;
+        if (!Number.isInteger(status)) return { status: 0, body: '' };
+        const body = status >= 200 && status < 300 ? JSON.stringify(response.data ?? null) : '';
+        return { status, body };
+    } catch (error) {
+        const code = error?.response?.status;
+        const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 0;
+        return { status, body: '' };
+    }
+}"""
+
+
 async def run_serial_inpage_gets(
     page, fetch_list: list[dict], trace: StageTrace, fetches: list[dict], *,
-    uniform=random.uniform, sleep=asyncio.sleep,
+    personal_curriculum=False, uniform=random.uniform, sleep=asyncio.sleep,
 ) -> None:
     """Run recipe GETs one at a time, pacing only the gaps between them.
 
@@ -726,17 +755,27 @@ async def run_serial_inpage_gets(
         url = f["url"]
         trace.record("GET_FETCH_START", url=url, resource_type="fetch")
         try:
-            result = await page.evaluate(
-                """async ({ u, t }) => {
-                    let tok = '';
-                    try { tok = (localStorage.getItem('cqu_edu_ACCESS_TOKEN') || '').replace(/^"|"$/g, ''); } catch (e) {}
-                    const headers = { 'Accept': 'application/json' };
-                    if (tok) headers['Authorization'] = 'Bearer ' + tok;
-                    const r = await fetch(u, { credentials: 'include', headers, signal: AbortSignal.timeout(t) });
-                    return { status: r.status, body: await r.text() };
-                }""",
-                {"u": url, "t": INPAGE_FETCH_TIMEOUT_MS},
-            )
+            workspace_get = None
+            if personal_curriculum:
+                target = urllib.parse.urlsplit(url)
+                if not target.query and not target.fragment:
+                    workspace_get = _WORKSPACE_GETS.get(target.path)
+            if workspace_get:
+                api, path = workspace_get
+                async with asyncio.timeout(INPAGE_FETCH_TIMEOUT_MS / 1000):
+                    result = await page.evaluate(_WORKSPACE_GET_JS, {"u": url, "api": api, "path": path})
+            else:
+                result = await page.evaluate(
+                    """async ({ u, t }) => {
+                        let tok = '';
+                        try { tok = (localStorage.getItem('cqu_edu_ACCESS_TOKEN') || '').replace(/^"|"$/g, ''); } catch (e) {}
+                        const headers = { 'Accept': 'application/json' };
+                        if (tok) headers['Authorization'] = 'Bearer ' + tok;
+                        const r = await fetch(u, { credentials: 'include', headers, signal: AbortSignal.timeout(t) });
+                        return { status: r.status, body: await r.text() };
+                    }""",
+                    {"u": url, "t": INPAGE_FETCH_TIMEOUT_MS},
+                )
             fetches.append({
                 "url": url,
                 "status": result["status"],
@@ -834,7 +873,12 @@ async def harvest(state: dict, recipe: dict) -> dict:
                     code=prefetch_code,
                 )
 
-            await run_serial_inpage_gets(page, fetch_list, trace, fetches)
+            # Use the requested entry point: SSO can leave the page at token-index.
+            # External timetable pages share /session/list but use a different client.
+            await run_serial_inpage_gets(
+                page, fetch_list, trace, fetches,
+                personal_curriculum=urllib.parse.urlsplit(nav_url).path == "/workspace/curriculum",
+            )
 
             fetch_statuses = [f["status"] for f in fetches]
             page_content = "" if captured else await page.content()
