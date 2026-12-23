@@ -1166,21 +1166,33 @@ async def external_directory_handler(request: web.Request) -> web.Response:
     except BrowserBusyError:
         mark_business_outcome("failure", "BROWSER_BUSY")
         return web.json_response({"ok": False, "error": "BROWSER_BUSY"}, status=503)
+    # Internal cumulative checkpoints survive cancellation. Never log page data.
+    started = time.monotonic()
+    timings = {}
+
+    def mark(step: str) -> None:
+        if recipe.get("sourceType") == "course_catalog":
+            timings[f"X-Cqu-Catalog-{step}"] = str(round((time.monotonic() - started) * 1000))
+
+    def reply(payload: dict, status: int = 200) -> web.Response:
+        mark("total")
+        return web.json_response(payload, status=status, headers=timings)
+
     try:
         result = await run_bounded(
-            cqu_external_directory.external_directory(body["state"], recipe, operation_timeout_ms),
+            cqu_external_directory.external_directory(body["state"], recipe, operation_timeout_ms, mark=mark),
             operation_timeout_ms,
         )
         typed = cqu_external_directory.sanitize_external_directory_result(result)
         mark_business_outcome("success")
-        return web.json_response({"ok": True, **typed})
+        return reply({"ok": True, **typed})
     except BrowserDeadlineExceeded:
         mark_business_outcome("failure", "BROWSER_DEADLINE")
-        return web.json_response({"ok": False, "error": "BROWSER_DEADLINE"}, status=503)
+        return reply({"ok": False, "error": "BROWSER_DEADLINE"}, status=503)
     except cqu_external_directory.ExternalDirectoryTransientError as error:
         code = error.code
         mark_business_outcome("failure", code)
-        return web.json_response({"ok": False, "error": code}, status=cqu_external_directory.ERROR_STATUS[code])
+        return reply({"ok": False, "error": code}, status=cqu_external_directory.ERROR_STATUS[code])
     except Exception as error:
         safe_capture_exception(
             request.app.get(POSTHOG_CLIENT_KEY),
@@ -1188,7 +1200,7 @@ async def external_directory_handler(request: web.Request) -> web.Response:
             {"operation": "external_directory", "error_code": "DIRECTORY_TRANSIENT"},
         )
         mark_business_outcome("failure", "DIRECTORY_TRANSIENT")
-        return web.json_response({"ok": False, "error": "DIRECTORY_TRANSIENT"}, status=503)
+        return reply({"ok": False, "error": "DIRECTORY_TRANSIENT"}, status=503)
     finally:
         release_browser_job(job_acquired)
 

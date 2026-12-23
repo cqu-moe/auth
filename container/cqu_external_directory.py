@@ -9,6 +9,7 @@ import json
 import re
 import random
 import urllib.parse
+from collections.abc import Callable
 
 import browser_profile
 from chromium_session import ChromiumSession
@@ -665,13 +666,17 @@ def sanitize_external_directory_result(value: object) -> dict:
     raise ExternalDirectoryTransientError("SCHEMA_INVALID")
 
 
-async def external_directory(state: dict, recipe: dict, operation_timeout_ms: int | None = None) -> dict:
+async def external_directory(
+    state: dict, recipe: dict, operation_timeout_ms: int | None = None,
+    *, mark: Callable[[str], None] = lambda _step: None,
+) -> dict:
     """Run one fixed directory action in the user's hydrated school browser."""
     deadline = asyncio.get_running_loop().time() + (
         (operation_timeout_ms or 90_000) / 1000
     )
     browser = ChromiumSession(seed_state=state)
     async with browser:
+        mark("browser")
         try:
             await browser.navigate(
                 ALL_COURSE_URL,
@@ -680,18 +685,23 @@ async def external_directory(state: dict, recipe: dict, operation_timeout_ms: in
             )
         except Exception:
             raise ExternalDirectoryTransientError("APP_READY_TIMEOUT") from None
+        mark("navigate")
         if is_expired_harvest({}, await browser.content(), browser.url):
             raise ExternalDirectoryTransientError("TGT_EXPIRED")
         await wait_for_external_app(browser)
+        mark("app")
         await _wait_for_directory_page(browser, deadline)
+        mark("component")
 
         request_counter = {"value": 0}
         session = await _guard_session(
             browser, deadline, recipe.get("expectedSessionId", ""), request_counter
         )
+        mark("before")
         if recipe["kind"] == "catalog":
             request = _catalog_request(browser, recipe["sourceType"], session["id"])
             value = await _fetch(browser, request, deadline, _next_index(request_counter))
+            mark("fetch")
             department_name_ids = None
             if (recipe["sourceType"] == "admin_class" and isinstance(value, list)
                     and any(not row.get("departmentId") for row in value if isinstance(row, dict))):
@@ -709,5 +719,7 @@ async def external_directory(state: dict, recipe: dict, operation_timeout_ms: in
                 }, deadline, _next_index(request_counter)))
             result = _instructor_result(session, recipe["classIds"], batches)
 
+        mark("normalize")
         await _guard_session(browser, deadline, session["id"], request_counter)
+        mark("after")
         return result

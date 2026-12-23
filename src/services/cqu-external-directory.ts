@@ -79,6 +79,17 @@ export type CquExternalDirectoryResult =
       }>;
     };
 
+/** Only completed, bounded millisecond checkpoints from the internal container.
+ * Never forward raw headers or add diagnostics to the directory RPC result. */
+export function catalogMilestones(headers: Headers): Record<string, number> {
+  const ms: Record<string, number> = {};
+  for (const name of ["browser", "navigate", "app", "component", "before", "fetch", "normalize", "after", "total"]) {
+    const raw = headers.get(`x-cqu-catalog-${name}`);
+    if (raw && /^\d{1,6}$/.test(raw)) ms[name] = Number(raw);
+  }
+  return ms;
+}
+
 export const DIRECTORY_ITEM_CAPS = {
   department: 20_000,
   room: 10_000,

@@ -55,7 +55,7 @@ class ExternalDirectoryEndpointTestCase(AioHTTPTestCase):
     async def test_cap_size_internal_reply_is_rejected_without_truncation(self):
         rows = [{"id": str(index), "name": f"class-{index}", "extra": ""} for index in range(20_000)]
 
-        async def fake_directory(_state, _recipe, _timeout):
+        async def fake_directory(_state, _recipe, _timeout, *, mark):
             return {
                 "contractVersion": 1,
                 "kind": "catalog",
@@ -76,10 +76,25 @@ class ExternalDirectoryEndpointTestCase(AioHTTPTestCase):
         assert await response.json() == {"ok": False, "error": "SCHEMA_INVALID"}
         assert "class-19999" not in text and "truncated" not in text.lower()
 
+    async def test_course_deadline_retains_only_completed_milestones(self):
+        async def slow_catalog(_state, _recipe, _timeout, mark):
+            mark("before")
+            await asyncio.Event().wait()
+
+        server.cqu_external_directory.external_directory = slow_catalog
+        response = await self.client.post("/external-directory", json={
+            "state": {}, "kind": "catalog", "sourceType": "course_catalog",
+            "operationTimeoutMs": 50,
+        })
+        assert response.status == 503
+        assert await response.json() == {"ok": False, "error": "BROWSER_DEADLINE"}
+        assert 0 <= int(response.headers["X-Cqu-Catalog-before"]) <= int(response.headers["X-Cqu-Catalog-total"])
+        assert "X-Cqu-Catalog-fetch" not in response.headers
+
     async def test_operation_deadline_returns_non_200(self):
         cleaned = asyncio.Event()
 
-        async def blocked(_state, _recipe, _timeout):
+        async def blocked(_state, _recipe, _timeout, *, mark):
             try:
                 await asyncio.Event().wait()
             finally:
@@ -94,6 +109,7 @@ class ExternalDirectoryEndpointTestCase(AioHTTPTestCase):
         })
         assert response.status == 503
         assert await response.json() == {"ok": False, "error": "BROWSER_DEADLINE"}
+        assert "X-Cqu-Catalog-total" not in response.headers
         assert await asyncio.wait_for(cleaned.wait(), timeout=2)
 
 
@@ -428,9 +444,11 @@ async def test_course_catalog_projects_before_cdp_and_preserves_all_rows(monkeyp
     monkeypatch.setenv("CQU_CDP_RUNTIME_DIR", str(tmp_path))
     patch_loopback_school(monkeypatch, site, local_timetable=True)
     try:
-        result = await run_external_directory(site, {
+        milestones = []
+        result = await directory.external_directory({"cookies": [], "origins": []}, {
             "kind": "catalog", "sourceType": "course_catalog", "expectedSessionId": "1061",
-        })
+        }, 160_000, mark=milestones.append)
+        assert milestones == ["browser", "navigate", "app", "component", "before", "fetch", "normalize", "after"]
         assert result["items"][0] == {"id": "0", "name": "Course", "extra": "old"}
         assert result["items"][1:] == [
             {"id": str(i), "name": "Course", "extra": "R", "courseCode": "R"}

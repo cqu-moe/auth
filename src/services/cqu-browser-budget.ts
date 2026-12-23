@@ -12,6 +12,9 @@ export const CONTAINER_HARVEST_DEADLINE_MS = 380_000;
 /** 外部搜索保持在浏览器 API 单请求上限内，并预留 DO/浏览器清理时间。 */
 export const CONTAINER_EXTERNAL_SEARCH_DEADLINE_MS = 90_000;
 
+/** Weekly full catalog only. Startup, the large GET and two term checks share this cap. */
+export const CONTAINER_COURSE_CATALOG_DEADLINE_MS = 180_000;
+
 /** DO 在截止时间前预留的处理/清理余量。 */
 export const BROWSER_CLEANUP_MARGIN_MS = 20_000;
 
