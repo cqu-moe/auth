@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -112,6 +113,8 @@ async def fixture_site():
         calls.append(request.path)
         return web.Response(text="ticket consumed")
     async def curriculum(_request):
+        if 'workspace' in _request.query:
+            raise web.HTTPFound('/workspace/token-index')
         return web.Response(text='''<script>
           localStorage.setItem('cqu_edu_ACCESS_TOKEN','"fixture-token"');
           fetch('/api/my-table-detail', {method:'POST'});
@@ -120,10 +123,41 @@ async def fixture_site():
         assert request.headers['Authorization'] == 'Bearer fixture-token'
         calls.append(request.path)
         return web.json_response({'exams': ['complete']})
+
+    async def workspace(_request):
+        # No legacy localStorage token. Only the page client can make these GETs.
+        return web.Response(text="""<div id="app"></div><script>
+          document.querySelector('#app').__vue__ = { $u: {
+            config: { examApi: '/api/exam', resourceApi: location.origin + '/api/resourceapi' },
+            request: { async get(path, params, base) {
+              const r = await fetch(base + path, {headers: {'X-Fixture-Client': 'workspace'}});
+              if (!r.ok) throw { response: {status: r.status, data: 'private error'} };
+              return {status: r.status, data: await r.json(), headers: {private: true}};
+            }}
+          }};
+          fetch('/api/my-table-detail', {method: 'POST'});
+          fetch('/api/resourceapi/session/info-detail');
+        </script>""", content_type='text/html')
+
+    async def session_info(_request):
+        return web.json_response({'curSessionId': '1'})
+
+    async def supplemental(request):
+        calls.append(request.path)
+        if request.headers.get('X-Fixture-Client') != 'workspace':
+            return web.json_response({}, status=401)
+        if request.path.endswith('/session/list'):
+            return web.json_response({'sessionVOList': [{'id': '1'}]})
+        return web.json_response({'status': 'success', 'data': {'content': [{'seatNum': 8}]}})
+
     async def identity(request):
         return web.json_response({'ua': request.headers['User-Agent']})
     app.add_routes([web.get('/', page), web.get('/api/my-table-detail', table),
                     web.post('/api/my-table-detail', table), web.get('/workspace/curriculum', curriculum),
+                    web.get('/workspace/token-index', workspace),
+                    web.get('/api/resourceapi/session/info-detail', session_info),
+                    web.get('/api/exam/examTask/get-student-exam-list', supplemental),
+                    web.get('/api/resourceapi/session/list', supplemental),
                     web.get('/api/exams', exams), web.get('/identity', identity),
                     web.get('/login', redirect), web.get('/callback', callback)])
     runner = web.AppRunner(app)
@@ -243,6 +277,60 @@ async def test_real_harvest_captures_organic_post_then_supplemental_get(fixture_
     assert calls == ['/api/my-table-detail', '/api/exams']
     assert result['state']['origins'][0]['origin'] == origin
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_personal_harvest_uses_workspace_client_without_stored_token(fixture_site, monkeypatch, tmp_path):
+    import cqu_data_harvest as harvest
+    origin, calls = fixture_site
+    monkeypatch.setenv('CQU_CDP_RUNTIME_DIR', str(tmp_path))
+    monkeypatch.setattr(m, 'is_school_origin', lambda value: value == origin)
+    monkeypatch.setattr(harvest, 'classify_harvest_host', lambda url: 'direct' if url.startswith(origin + '/') else None)
+    paths = ['/api/exam/examTask/get-student-exam-list', '/api/resourceapi/session/list']
+    result = await harvest.harvest({'cookies': [], 'origins': []}, {
+        'navUrl': origin + '/workspace/curriculum?workspace=1',
+        'capture': ['my-table-detail', 'session/info-detail'],
+        'fetch': [{'url': origin + path} for path in paths],
+    })
+    assert calls == ['/api/my-table-detail', *paths]
+    assert [f['url'] for f in result['fetches']] == [origin + path for path in paths]
+    assert [f['status'] for f in result['fetches']] == [200, 200]
+    assert [json.loads(f['body']) for f in result['fetches']] == [
+        {'status': 'success', 'data': {'content': [{'seatNum': 8}]}},
+        {'sessionVOList': [{'id': '1'}]},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_workspace_get_never_retries_with_legacy_credentials(fixture_site, monkeypatch, tmp_path):
+    import cqu_data_harvest as harvest
+    origin, calls = fixture_site
+    monkeypatch.setenv('CQU_CDP_RUNTIME_DIR', str(tmp_path))
+    url = origin + '/api/resourceapi/session/list'
+    async with m.ChromiumSession() as browser:
+        await browser.navigate(origin + '/', timeout_s=5)
+        await browser.evaluate("""document.body.id = 'app'""")
+
+        async def get_status():
+            fetches = []
+            await harvest.run_serial_inpage_gets(
+                browser, [{'url': url}], harvest.StageTrace(), fetches, personal_curriculum=True,
+            )
+            assert len(fetches) == 1 and fetches[0]['body'] == ''
+            return fetches[0]['status']
+
+        assert await get_status() == 0  # Missing page client.
+        await browser.evaluate("""document.body.__vue__ = { $u: {
+          config: {resourceApi: 'https://wrong.invalid/api/resourceapi'},
+          request: {get() { throw { response: {status: 401, data: 'private error'} }; }}
+        }}""")
+        assert await get_status() == 0  # Wrong base must not reach get().
+        await browser.evaluate("document.body.__vue__.$u.config.resourceApi = '/api/resourceapi'")
+        assert await get_status() == 401
+        await browser.evaluate("document.body.__vue__.$u.request.get = () => new Promise(() => {})")
+        monkeypatch.setattr(harvest, 'INPAGE_FETCH_TIMEOUT_MS', 50)
+        assert await asyncio.wait_for(get_status(), 2) == 0
+    assert calls == []
 
 
 @pytest.mark.asyncio
