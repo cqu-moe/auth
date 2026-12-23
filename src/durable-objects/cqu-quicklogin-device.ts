@@ -4,6 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
 import {
   CQU_PROACTIVE_RELOGIN_MS,
+  needsReloginSchedule,
   sampleCquReloginAt,
 } from "../services/cqu-maintenance-policy";
 import { QuickloginAccountClient } from "../services/quicklogin/account-client";
@@ -247,10 +248,10 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
   }
 
   private async ensureReloginAt(session: StoredDeviceSession): Promise<StoredDeviceSession> {
-    if (session.loginAt === null || session.reloginAt !== undefined) return session;
+    if (session.loginAt === null || !needsReloginSchedule(session.loginAt, session.reloginAt)) return session;
     return this.ctx.storage.transaction(async (tx) => {
       const current = await tx.get<StoredDeviceSession>(SESSION_KEY);
-      if (!current || current.loginAt === null || current.reloginAt !== undefined ||
+      if (!current || current.loginAt === null || !needsReloginSchedule(current.loginAt, current.reloginAt) ||
           current.state === "disabled" || current.state === "revoked") {
         return current ?? session;
       }
@@ -370,7 +371,7 @@ export class CquQuickloginDeviceDO extends DurableObject<Env> {
         next.exportDigest = session.exportDigest;
       }
       next.reasonCode = null;
-      if (next.loginAt !== null && next.reloginAt === undefined) {
+      if (next.loginAt !== null && needsReloginSchedule(next.loginAt, next.reloginAt)) {
         next.reloginAt = sampleCquReloginAt(next.loginAt);
       }
       next.deviceRevision = (next.deviceRevision ?? 0) + 1;

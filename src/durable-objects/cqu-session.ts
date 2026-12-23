@@ -111,7 +111,7 @@ import type {
 import { quickloginBrowserRoute } from "../services/quicklogin/browser-routing";
 import { QuickloginAccountClient } from "../services/quicklogin/account-client";
 import { quickloginDeviceModeEnabled } from "../services/quicklogin/mode";
-import { CQU_PROACTIVE_RELOGIN_MS as PROACTIVE_RELOGIN_MS, sampleCquReloginAt } from "../services/cqu-maintenance-policy";
+import { CQU_PROACTIVE_RELOGIN_MS as PROACTIVE_RELOGIN_MS, needsReloginSchedule, sampleCquReloginAt } from "../services/cqu-maintenance-policy";
 import type { CquServiceId } from "../../shared/cqu-service-scopes";
 
 const RETRY_INTERVAL_MS = 60 * 1000;
@@ -245,6 +245,19 @@ interface ContainerRunResult {
   error?: string;
 }
 
+// Both login paths must mint a new TGT. A service ticket alone can come from an old TGT.
+function prepareCasLogin(studentId: string, password: string, session: string, previous: CquStorageState | null) {
+  const previousTgt = tgtFromState(previous);
+  const runBody: Record<string, unknown> = {
+    studentId, password, session, service: DUMMY_SERVICE, method: "mail",
+  };
+  if (previous) runBody.seedState = freshCasLoginSeed(previous);
+  return {
+    runBody,
+    reusesTgt: (next: CquStorageState) => !!previousTgt && tgtFromState(next) === previousTgt,
+  };
+}
+
 // 暂存的绑定码 TTL: 绑定确认码实测后端有效期约 10min(邮件正文写的"2分钟"不准),
 // 暂存兜底必须比它活得更久, 否则迟到/重连的浏览器回放到的是已被后端作废的码;
 // 取 12min 留 ~2min 余量覆盖时钟漂移与 WS 重连窗口。
@@ -326,10 +339,10 @@ export class CquSessionDO extends DurableObject<Env> {
     if (!this.state) {
       this.state = (await this.ctx.storage.get<SessionState>("state")) ?? null;
     }
-    if (this.state && this.state.loginAt > 0 && this.state.reloginAt === undefined) {
+    if (this.state && this.state.loginAt > 0 && needsReloginSchedule(this.state.loginAt, this.state.reloginAt)) {
       this.state = await this.ctx.storage.transaction(async (tx) => {
         const state = (await tx.get<SessionState>("state")) ?? null;
-        if (state && state.loginAt > 0 && state.reloginAt === undefined) {
+        if (state && state.loginAt > 0 && needsReloginSchedule(state.loginAt, state.reloginAt)) {
           state.reloginAt = sampleCquReloginAt(state.loginAt);
           await tx.put("state", state);
         }
@@ -514,7 +527,7 @@ export class CquSessionDO extends DurableObject<Env> {
               && !(await tx.get("bindingOutbox"))
               && !(await tx.get("bindingTransition"))
               && !(await tx.get("codePermitPending"))) {
-              if (state.loginAt > 0 && state.reloginAt === undefined) {
+              if (state.loginAt > 0 && needsReloginSchedule(state.loginAt, state.reloginAt)) {
                 state.reloginAt = sampleCquReloginAt(state.loginAt);
                 await tx.put("state", state);
               }
@@ -2046,16 +2059,9 @@ export class CquSessionDO extends DurableObject<Env> {
       const deadline = resolveBrowserDeadline(undefined, now);
       const remainingMs = remainingBrowserBudget(deadline, Date.now());
       runAbort = new AbortController();
-      const runBody: Record<string, unknown> = {
-        studentId: this.state.studentId,
-        password,
-        service: DUMMY_SERVICE,
-        method: "mail",
-        session: token,
-      };
-      if (input.seedState) {
-        runBody.seedState = JSON.parse(input.seedState);
-      }
+      const { runBody, reusesTgt } = prepareCasLogin(
+        this.state.studentId, password, token, input.seedState ? JSON.parse(input.seedState) : null
+      );
       if (loginRoute.backend === "cloudflare") {
         runBody.operationTimeoutMs = Math.max(
           1,
@@ -2096,7 +2102,8 @@ export class CquSessionDO extends DurableObject<Env> {
         !response.ok ||
         !result?.ok ||
         !result.state ||
-        !hasValidTgt(result.state)
+        !hasValidTgt(result.state) ||
+        reusesTgt(result.state)
       ) {
         return { kind: "temporary_unavailable", reasonCode: failure.reasonCode, retryAfterMs: await this.deferQuickloginRetry(binding.epoch) };
       }
@@ -3145,7 +3152,7 @@ export class CquSessionDO extends DurableObject<Env> {
     reservation?: { token: string; route: BrowserRoute }
   ): Promise<"in_flight" | "ok" | "failed"> {
     const state = this.state!;
-    const previousTgt = tgtFromState(state.storageState);
+    const previousState = state.storageState;
     // deadline 只在操作链入口 resolve 一次:alarm 链由 alarm() 传入;首登(init)链
     // 在此 resolve。内部函数不得再次重新取得 13 分钟预算。
     let operationDeadline =
@@ -3238,16 +3245,7 @@ export class CquSessionDO extends DurableObject<Env> {
         runAbort.signal,
         AbortSignal.timeout(remainingMs),
       ]);
-      const runBody: Record<string, unknown> = {
-        studentId: state.studentId,
-        password,
-        service: DUMMY_SERVICE,
-        method: "mail",
-        session: token,
-      };
-      if (state.storageState) {
-        runBody.seedState = freshCasLoginSeed(state.storageState);
-      }
+      const { runBody, reusesTgt } = prepareCasLogin(state.studentId, password, token, previousState);
       if (loginRoute.backend === "cloudflare") {
         runBody.operationTimeoutMs = runTimeoutMs;
       }
@@ -3286,7 +3284,7 @@ export class CquSessionDO extends DurableObject<Env> {
         return "failed";
       }
 
-      if (previousTgt && tgtFromState(result.state) === previousTgt) {
+      if (reusesTgt(result.state)) {
         console.warn({ evt: "cqu.login.tgt_not_refreshed" });
         this.lastLoginFailReason = "transient";
         await this.failLogin(failEvent, token);

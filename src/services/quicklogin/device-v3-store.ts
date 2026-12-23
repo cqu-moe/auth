@@ -157,12 +157,6 @@ export class DeviceV3Store {
    if (operation.state === 'queued' && input.command !== 'set_enabled') {
     delete session.pendingKeepaliveMint;
     await tx.delete('pendingKeepaliveState');
-    // A portal that returned to CAS rejected this version. Seeding the browser
-    // with it can issue another service ticket without replacing the old TGC.
-    if (input.command === 'retry_session' && (await tx.get<ReportedLocal>(REPORT))?.schoolAccess === 'login_form_seen') {
-     session.storageState = null;
-     session.exportDigest = null;
-    }
     session.operationId = operation.operationId; session.leaseToken = stored.leaseToken; session.reasonCode = null; session.state = session.storageState ? 'refreshing' : 'preparing'; session.nextAttemptAt = null; session.deviceRevision = (session.deviceRevision ?? 0) + 1;
     await tx.put(SESSION, session); await tx.setAlarm(now);
    }

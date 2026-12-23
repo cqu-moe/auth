@@ -96,26 +96,42 @@ describe("confirmed CAS expiry recovery", () => {
     });
   });
 
-  it("QuickLogin keeps the full seed and may successfully reuse its TGT", async () => {
-    const stub = freshStub("quicklogin-reuse-tgt");
+  it.each(["new", "unchanged"])("QuickLogin strips CAS credentials and checks the %s TGT before resetting login age", async outcome => {
+    const stub = freshStub("quicklogin-fresh-tgt");
     await seedSession(stub);
     await seedCredentials(stub);
     await runInDurableObject(stub, async (instance, ctx) => {
       const previous = await ctx.storage.get("state");
       const seed = validStorageState();
+      const waf = { name: "waf80S", value: "proof", domain: "sso.cqu.edu.cn", path: "/" };
+      seed.cookies.push(waf, { ...seed.cookies[0], domain: ".cqu.edu.cn" });
+      seed.origins = [{ origin: "https://sso.cqu.edu.cn", localStorage: [{ name: "proof", value: "kept" }] }];
+      const returned = validStorageState();
+      if (outcome === "new") returned.cookies[0].value = "new-device-ticket";
       let sentSeed: unknown;
       spyBrowserFetch({
         "/health": () => Response.json({ ok: true, bootId: "boot-1", browserProfile: "cloudflare", capabilities: ["browser-route-v1", "operation-deadline-v1"] }),
         "/code-permit": () => Response.json({ ok: true }),
         "/run": async (request) => {
           sentSeed = (await request.json<{ seedState: unknown }>()).seedState;
-          return Response.json({ ok: true, state: seed });
+          return Response.json({ ok: true, state: returned });
         },
       });
-      const result = await (instance as unknown as SessionTarget).quickloginLogin({ ownerUserId: "u1", deviceId: "reuse-device", generation: 1, seedState: JSON.stringify(seed) });
-      expect(result.kind).toBe("success");
-      expect(sentSeed).toEqual(seed);
-      expect(JSON.parse(result.storageState!)).toEqual(seed);
+      const result = await (instance as unknown as SessionTarget).quickloginLogin({
+        ownerUserId: "u1", deviceId: "renew-device", generation: 1, seedState: JSON.stringify(seed),
+      });
+      expect(sentSeed).toEqual({ cookies: [waf], origins: seed.origins });
+      if (outcome === "new") {
+        expect(result.kind).toBe("success");
+        expect(JSON.parse(result.storageState!)).toEqual(returned);
+      } else {
+        expect(result.kind).toBe("temporary_unavailable");
+        expect(result).not.toHaveProperty("loginAt");
+        expect(result).not.toHaveProperty("storageState");
+        expect(await ctx.storage.get<number>("reloginRetryAt")).toBeGreaterThan(Date.now());
+      }
+      expect(await ctx.storage.get("quickloginLogin:renew-device")).toBeUndefined();
+      expect(await ctx.storage.get("codeLease")).toBeUndefined();
       expect(await ctx.storage.get("state")).toEqual(previous);
     });
   });
@@ -220,7 +236,7 @@ describe("confirmed CAS expiry recovery", () => {
     async (hasEarlierAlarm) => {
       const stub = freshStub("harvest-refresh-maintenance");
       const reloginAt = Date.now() + 2 * 60 * 60_000;
-      await seedSession(stub, { reloginAt });
+      await seedSession(stub, { loginAt: reloginAt - 6.5 * 3_600_000, reloginAt });
     await runInDurableObject(stub, async (instance, ctx) => {
       const target = instance as unknown as SessionTarget;
       const refreshed = validStorageState();

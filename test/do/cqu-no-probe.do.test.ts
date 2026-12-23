@@ -49,7 +49,7 @@ describe("account maintenance without periodic probes", () => {
   it("makes no school call before the persisted relogin deadline", async () => {
     const stub = freshStub("before-relogin");
     const loginAt = Date.now() - 3 * 60 * 60_000;
-    const reloginAt = loginAt + 5 * 60 * 60_000;
+    const reloginAt = loginAt + 6 * 60 * 60_000;
     await seedSession(stub, { loginAt });
     await persistReloginAt(stub, reloginAt);
     const before = await readStorage<StoredSession>(stub, "state");
@@ -62,13 +62,14 @@ describe("account maintenance without periodic probes", () => {
     expect(await readAlarm(stub)).toBe(reloginAt);
   });
 
-  it("migrates a legacy session once and keeps the drawn deadline after recreation", async () => {
+  it.each(["missing", "early"])("migrates the %s deadline once and keeps it after recreation", async old => {
     const stub = freshStub("relogin-migration");
     const loginAt = Date.now() - 3 * 60 * 60_000;
     await seedSession(stub, { loginAt });
     await runInDurableObject(stub, async (_instance, state) => {
       const legacy = (await state.storage.get<StoredSession>("state"))!;
-      delete legacy.reloginAt;
+      if (old === "missing") delete legacy.reloginAt;
+      else legacy.reloginAt = loginAt + 5 * 3_600_000;
       await state.storage.put("state", legacy);
     });
     const browser = spyBrowserFetch({});
@@ -77,7 +78,7 @@ describe("account maintenance without periodic probes", () => {
 
     const migrated = await readStorage<StoredSession>(stub, "state");
     expect(migrated?.reloginAt).toBeGreaterThanOrEqual(
-      loginAt + 4 * 60 * 60_000
+      loginAt + 6 * 60 * 60_000
     );
     expect(migrated?.reloginAt).toBeLessThan(
       loginAt + 7 * 60 * 60_000
@@ -112,7 +113,7 @@ describe("account maintenance without periodic probes", () => {
       loginAt,
       extra: { "quickloginLogin:device-a": lock },
     });
-    await persistReloginAt(stub, loginAt + 5 * 60 * 60_000);
+    await persistReloginAt(stub, loginAt + 6 * 60 * 60_000);
     const browser = spyBrowserFetch({});
 
     await driveAlarm(stub);
