@@ -23,6 +23,13 @@ const member = {
   createdAt: "2026-09-12T00:00:00.000Z",
 };
 
+const anotherMember = {
+  ...member,
+  id: "user-b",
+  name: "另一个用户",
+  email: "user-b@example.com",
+};
+
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   // jsdom has no layout; keep the real Radix focus lifecycle (as MenuSelect.test does).
@@ -45,6 +52,14 @@ function element<T extends Element>(selector: string, root: ParentNode = documen
   const found = root.querySelector<T>(selector);
   if (!found) throw new Error(`missing element: ${selector}`);
   return found;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
 }
 
 async function chooseRole(label: string) {
@@ -120,24 +135,180 @@ it("cancels without sending the role change", async () => {
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
-it("bans and unbans with the v1 banned body instead of a legacy action", async () => {
+it.each([false, true])("keeps role PATCH loading out of ban buttons (banned: %s)", async (banned) => {
+  const patch = deferred<Response>();
   mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path.startsWith("/admin/users?")) return Response.json({ data: [member], pagination: { page: 1, limit: 20, total: 1, totalPages: 1 } });
+    if (path.startsWith("/admin/users?")) {
+      return Response.json({
+        data: [{ ...member, banned }],
+        pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+      });
+    }
     if (path === `/admin/users/${member.id}` && init?.method === "PATCH") {
-      return Response.json({ data: { id: member.id, banned: JSON.parse(String(init.body)).banned } });
+      return patch.promise;
     }
     throw new Error(`unexpected admin path: ${path}`);
   });
   await renderUi(createElement(UsersSection));
   await settleUi();
 
-  const banButton = [...document.querySelectorAll("button")].find((node) => node.textContent?.includes("封禁"));
-  if (!banButton) throw new Error("missing ban button");
-  await click(banButton);
+  await chooseRole("管理员");
+  const dialog = element<HTMLElement>('[role="dialog"]');
+  const confirm = [...dialog.querySelectorAll("button")].find((node) => node.textContent?.includes("确认变更"));
+  if (!confirm) throw new Error("missing confirm button");
+  await click(confirm);
+
+  const mobile = element<HTMLElement>('[class~="lg:hidden"]');
+  const desktop = element<HTMLElement>('[class~="lg:block"]');
+  for (const root of [mobile, desktop]) {
+    const banButton = element<HTMLButtonElement>("button[aria-busy]", root);
+    expect(banButton.textContent).toBe(banned ? "解封" : "封禁");
+    expect(banButton.getAttribute("aria-busy")).toBe("false");
+    expect(banButton.disabled).toBe(true);
+  }
+  const roleSelects = document.querySelectorAll<HTMLButtonElement>('[aria-label="测试用户 的角色"]');
+  expect(roleSelects).toHaveLength(2);
+  expect([...roleSelects].every((select) => select.disabled)).toBe(true);
+  expect(document.body.textContent).not.toContain("正在封禁");
+  expect(document.body.textContent).not.toContain("正在解封");
+
+  patch.resolve(Response.json({ data: { id: member.id, role: "admin" } }));
+  await settleUi();
+
+  expect(element<HTMLButtonElement>("button[aria-busy]", mobile).disabled).toBe(false);
+  expect(element<HTMLButtonElement>("button[aria-busy]", desktop).disabled).toBe(false);
+});
+
+it("keeps loading isolated while different users are banned concurrently", async () => {
+  const firstPatch = deferred<Response>();
+  const secondPatch = deferred<Response>();
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/admin/users?")) {
+      return Response.json({
+        data: [member, anotherMember],
+        pagination: { page: 1, limit: 20, total: 2, totalPages: 1 },
+      });
+    }
+    if (path === `/admin/users/${member.id}` && init?.method === "PATCH") return firstPatch.promise;
+    if (path === `/admin/users/${anotherMember.id}` && init?.method === "PATCH") return secondPatch.promise;
+    throw new Error(`unexpected admin path: ${path}`);
+  });
+  await renderUi(createElement(UsersSection));
+  await settleUi();
+
+  const mobile = element<HTMLElement>('[class~="lg:hidden"]');
+  const rows = [...mobile.querySelectorAll<HTMLElement>("[data-admin-user]")];
+  const firstBan = element<HTMLButtonElement>("button[aria-busy]", rows[0]!);
+  const secondBan = element<HTMLButtonElement>("button[aria-busy]", rows[1]!);
+  await click(firstBan);
+
+  expect(firstBan.textContent).toBe("正在封禁…");
+  expect(firstBan.getAttribute("aria-busy")).toBe("true");
+  expect(firstBan.disabled).toBe(true);
+  expect(secondBan.textContent).toBe("封禁");
+  expect(secondBan.disabled).toBe(false);
+  const roleSelects = [...mobile.querySelectorAll<HTMLButtonElement>('[role="combobox"]')];
+  expect(roleSelects[0]?.disabled).toBe(true);
+  expect(roleSelects[1]?.disabled).toBe(false);
+
+  await click(secondBan);
+  expect(firstBan.textContent).toBe("正在封禁…");
+  expect(secondBan.textContent).toBe("正在封禁…");
 
   const patches = mocks.adminFetch.mock.calls.filter(([, init]) => init?.method === "PATCH");
-  expect(patches).toHaveLength(1);
-  expect(patches[0]?.[0]).toBe(`/admin/users/${member.id}`);
+  expect(patches).toHaveLength(2);
   expect(JSON.parse(String(patches[0]?.[1]?.body))).toEqual({ banned: true });
-  expect(JSON.stringify(patches[0]?.[1]?.body)).not.toContain("action");
+  expect(JSON.parse(String(patches[1]?.[1]?.body))).toEqual({ banned: true });
+
+  secondPatch.resolve(Response.json({ data: { id: anotherMember.id, banned: true } }));
+  await settleUi();
+  expect(firstBan.textContent).toBe("正在封禁…");
+  expect(firstBan.getAttribute("aria-busy")).toBe("true");
+  expect(secondBan.getAttribute("aria-busy")).toBe("false");
+
+  firstPatch.resolve(Response.json({ data: { id: member.id, banned: true } }));
+  await settleUi();
+  expect(firstBan.getAttribute("aria-busy")).toBe("false");
+  expect(secondBan.getAttribute("aria-busy")).toBe("false");
+});
+
+it("bans and unbans with the v1 banned body and action-specific loading", async () => {
+  const banPatch = deferred<Response>();
+  const unbanPatch = deferred<Response>();
+  let banned = false;
+  let patchCount = 0;
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path.startsWith("/admin/users?")) {
+      return Response.json({
+        data: [{ ...member, banned }],
+        pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
+      });
+    }
+    if (path === `/admin/users/${member.id}` && init?.method === "PATCH") {
+      const body = JSON.parse(String(init.body)) as { banned: boolean };
+      banned = body.banned;
+      patchCount += 1;
+      return patchCount === 1 ? banPatch.promise : unbanPatch.promise;
+    }
+    throw new Error(`unexpected admin path: ${path}`);
+  });
+  await renderUi(createElement(UsersSection));
+  await settleUi();
+
+  const row = element<HTMLElement>("[data-admin-user]");
+  const banButton = element<HTMLButtonElement>("button[aria-busy]", row);
+  await click(banButton);
+  expect(banButton.textContent).toBe("正在封禁…");
+  expect(banButton.getAttribute("aria-busy")).toBe("true");
+
+  banPatch.resolve(Response.json({ data: { id: member.id, banned: true } }));
+  await settleUi();
+  expect(banButton.textContent).toBe("解封");
+
+  await click(banButton);
+  expect(banButton.textContent).toBe("正在解封…");
+  expect(banButton.getAttribute("aria-busy")).toBe("true");
+  unbanPatch.resolve(Response.json({ data: { id: member.id, banned: false } }));
+  await settleUi();
+  expect(banButton.textContent).toBe("封禁");
+
+  const patches = mocks.adminFetch.mock.calls.filter(([, init]) => init?.method === "PATCH");
+  expect(patches.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { banned: true },
+    { banned: false },
+  ]);
+});
+
+it("adds 44px mobile touch classes without applying them to desktop controls", async () => {
+  mocks.adminFetch.mockImplementation(async (path: string) => {
+    if (path.startsWith("/admin/users?")) {
+      return Response.json({
+        data: [member],
+        pagination: { page: 1, limit: 20, total: 21, totalPages: 2 },
+      });
+    }
+    throw new Error(`unexpected admin path: ${path}`);
+  });
+  await renderUi(createElement(UsersSection));
+  await settleUi();
+
+  const mobile = element<HTMLElement>('[class~="lg:hidden"]');
+  const desktop = element<HTMLElement>('[class~="lg:block"]');
+  const mobileButtons = [...mobile.querySelectorAll("button")];
+  expect(mobileButtons).toHaveLength(5);
+  for (const button of mobileButtons) {
+    expect(button.classList.contains("max-lg:min-h-11")).toBe(true);
+  }
+  for (const button of mobileButtons.filter((node) => node.getAttribute("role") !== "combobox")) {
+    expect(button.classList.contains("max-lg:min-w-11")).toBe(true);
+  }
+  for (const button of desktop.querySelectorAll("button")) {
+    expect(button.classList.contains("max-lg:min-h-11")).toBe(false);
+    expect(button.classList.contains("max-lg:min-w-11")).toBe(false);
+  }
+  for (const label of ["上一页", "下一页"]) {
+    const button = [...document.querySelectorAll("button")].find((node) => node.textContent === label);
+    expect(button?.classList.contains("max-lg:min-h-11")).toBe(true);
+    expect(button?.classList.contains("max-lg:min-w-11")).toBe(true);
+  }
 });

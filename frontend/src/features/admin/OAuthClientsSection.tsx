@@ -507,6 +507,7 @@ function OAuthClientEditor({
     <Modal
       onClose={onClose}
       title={isEdit ? "编辑 OAuth 客户端" : "新建 OAuth 客户端"}
+      error={error}
       description={isEdit && client ? `Client ID：${client.client_id}` : "配置回调、授权类型与 CQU 服务权限。"}
       footer={
         <>
@@ -538,12 +539,6 @@ function OAuthClientEditor({
       }
     >
       <div className="space-y-5">
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
         {initLoading ? (
           <OAuthClientEditorSkeleton isEdit={isEdit} />
         ) : initError ? (
@@ -592,7 +587,7 @@ function OAuthClientEditor({
               />
             </div>
 
-            <fieldset>
+            <fieldset className="min-w-0">
               <legend className="mb-1.5 text-xs font-medium text-foreground">授权类型 (grant_types)</legend>
               <div className="space-y-1.5">
                 {GRANT_TYPE_OPTIONS.map((opt) => (
@@ -716,7 +711,7 @@ function OAuthClientEditor({
               </div>
             )}
 
-            <fieldset className="border-t border-border pt-4">
+            <fieldset className="min-w-0 border-t border-border pt-4">
               <legend className="mb-2 text-xs font-medium text-foreground">CQU 服务权限</legend>
               <div className="space-y-1">
                 {CQU_SERVICES.map((service) => (

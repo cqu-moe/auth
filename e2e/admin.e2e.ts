@@ -40,10 +40,33 @@ test('strong ordinary administrators retain allowed actions but cannot acquire s
 
   await userRow(fixture, admin.user.email).getByRole('button', '权益').click();
   await screen.getByRole('checkbox', /^通知存档访问/).check();
+  if (process.env.AUTH_E2E_MOBILE) {
+    await screen.getByRole('button', '显示权益标识').click();
+    await expect(screen.getByText('feed', { exact: true })).toBeVisible();
+    await expect(screen.getByText('access', { exact: true })).toBeVisible();
+    await screen.getByRole('button', '隐藏权益标识').click();
+    expect(await browser.evaluate(() => {
+      const body = document.querySelector('.admin-dialog-body');
+      const dialog = body?.closest('[role="dialog"]');
+      if (!body || !dialog || dialog.scrollHeight > dialog.clientHeight + 1) return false;
+      body.scrollTop = body.scrollHeight;
+      return body.scrollTop > 0 && ![...body.querySelectorAll('code')]
+        .some(code => code.textContent === 'access' && code.getClientRects().length > 0);
+    })).toBe(true);
+  }
   const deniedSave = browser.waitForResponse(new RegExp(`/api/v1/admin/users/${admin.user.id}/entitlements$`));
   await screen.getByRole('button', '保存', { exact: true }).click();
   expect((await deniedSave).status).toBe(403);
   await expect(screen.getByText('需要 superAdmin 权限')).toBeVisible();
+  if (process.env.AUTH_E2E_MOBILE) {
+    // An alert above the scrolled body can have a layout box but still be clipped.
+    expect(await browser.evaluate(() => {
+      const alert = document.querySelector('[role="dialog"] [role="alert"]');
+      if (!alert) return false;
+      const box = alert.getBoundingClientRect();
+      return alert.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    })).toBe(true);
+  }
   await screen.getByRole('button', '取消', { exact: true }).click();
   const clientBefore = await request('/api/v1/admin/oauth-clients');
   expect(clientBefore.status).toBe(200);
@@ -133,6 +156,16 @@ test('managed invitations apply saved presets at real registration and revoked i
   authSecuritySecrets.managedInvitation = revoked.code;
   await protectArtifacts([revoked.code]);
   const row = screen.getByRole('row').filter({ hasText: 'E2E 通知权益' }).filter({ hasText: '可使用' });
+  await expect(row.getByRole('button', '复制链接')).toBeVisible();
+  if (process.env.AUTH_E2E_MOBILE) {
+    await expect(row.getByText('到期', { exact: true })).toBeVisible();
+    expect(await browser.evaluate(() => {
+      const table = document.querySelector('.admin-invitations table');
+      if (!table) return false;
+      const rect = table.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && table.scrollWidth <= table.clientWidth + 1;
+    })).toBe(true);
+  }
   await row.getByRole('button', '撤销').click();
   await expect(screen.getByRole('row').filter({ hasText: 'E2E 通知权益' }).getByText('已撤销')).toBeVisible();
   await expect(screen.getByText('注册链接已生成')).toHaveCount(0);

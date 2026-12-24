@@ -88,6 +88,25 @@ afterEach(async () => {
   await cleanupUi();
 });
 
+it("shows failed saves and a successful retry beside the dialog actions without losing edits", async () => {
+  const user = {
+    id: "user-a", name: "测试用户", email: "user-a@example.com", role: "user",
+    banned: false, createdAt: "2026-09-12T00:00:00.000Z",
+  };
+  await renderUi(createElement(EntitlementPanel, { user, canEditQuota: false, onClose: vi.fn() }));
+  const enabled = checkbox(document, "通知存档访问");
+  await click(enabled);
+  mocks.adminFetch.mockResolvedValueOnce(new Response(null, { status: 500 }));
+  await click(button(document, "保存"));
+  const actions = document.querySelector(".admin-dialog-actions");
+  expect(actions?.querySelector('[role="alert"]')?.textContent).toContain("保存失败");
+  expect(enabled.checked).toBe(true);
+  expect(document.querySelector('.admin-dialog-body [role="alert"]')).toBeNull();
+  await click(button(document, "保存"));
+  expect(actions?.querySelector('[role="alert"]')).toBeNull();
+  expect(actions?.querySelector('[role="status"]')?.textContent).toBe("已保存");
+});
+
 describe("admin QuickLogin quota integration", () => {
   it("keeps an optional numeric entitlement editable after clearing and rejects an empty save", async () => {
     mocks.adminFetch.mockImplementation(async (path: string) => {

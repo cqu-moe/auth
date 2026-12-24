@@ -7,13 +7,8 @@ import {
   Switch,
   Input,
   PageState,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@cqu-moe/ui";
+import { InvitationRow, InvitationTable } from "./InvitationTable";
 import MenuSelect from "../../components/MenuSelect";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
 import type { EntitlementPreset, RegistrationInvitation } from "../../lib/api/types";
@@ -286,66 +281,41 @@ export function InvitationsSection() {
       {invitations.length === 0 ? (
         <PageState state="empty" title="暂无注册邀请" description="生成邀请码后，会显示在这里。" />
       ) : (
-        <div className="admin-invitations">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="text-left">邀请码</TableHead>
-                <TableHead className="text-left">状态</TableHead>
-                <TableHead className="text-left">权益</TableHead>
-                <TableHead className="text-left">过期时间</TableHead>
-                <TableHead className="text-left">使用情况</TableHead>
-                <TableHead className="text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {invitations.map((invitation) => {
-                const meta = statusBadge[invitation.status];
-                const registrationUrl = `${window.location.origin}/register?code=${encodeURIComponent(invitation.code)}`;
-                return (
-                  <TableRow key={invitation.code}>
-                    <TableCell>
-                      <span className="font-mono font-semibold tracking-wider text-foreground">
-                        {invitation.code}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <span className={`badge ${meta.variant}`}>{meta.label}</span>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <span className="invite-label" aria-hidden="true">权益</span>
-                      {invitation.preset ?? "默认"}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      <span className="invite-label" aria-hidden="true">到期</span>
-                      {new Date(invitation.expiresAt).toLocaleString("zh-CN")}
-                    </TableCell>
-                    <TableCell className={`text-xs text-muted-foreground ${invitation.usedByUserId || invitation.claimedByEmail ? "" : "invite-empty"}`}>
-                      <span className="invite-label" aria-hidden="true">{invitation.usedByUserId ? "用户 ID" : "使用人"}</span>
-                      {invitation.usedByUserId ?? invitation.claimedByEmail ?? "—"}
-                    </TableCell>
-                    <TableCell className={invitation.status === "used" || invitation.status === "revoked" ? "invite-empty" : undefined}>
-                      <div className="flex flex-wrap items-center justify-end gap-2">
-                        {(invitation.status === "active" || invitation.status === "in_use") && (
-                          <CopyButton value={registrationUrl} label="复制链接" />
-                        )}
-                        {(invitation.status === "active" || invitation.status === "expired") && (
-                          <Button type="button" size="sm" variant="outline"
-                            className="text-destructive hover:text-destructive"
-                            onClick={() => revokeInvitation(invitation.code)}
-                            disabled={refreshing || revoking !== null}
-                            aria-busy={revoking === invitation.code}>
-                            {revoking === invitation.code ? "撤销中…" : "撤销"}
-                          </Button>
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
+        <InvitationTable>
+          {invitations.map((invitation) => {
+            const { code, status } = invitation;
+            const meta = statusBadge[status];
+            const canCopy = status === "active" || status === "in_use";
+            const canRevoke = status === "active" || status === "expired";
+            return (
+              <InvitationRow
+                key={code}
+                code={<span className="font-mono font-semibold tracking-wider">{code}</span>}
+                status={<span className={`badge ${meta.variant}`}>{meta.label}</span>}
+                preset={invitation.preset ?? "默认"}
+                expires={new Date(invitation.expiresAt).toLocaleString("zh-CN")}
+                user={invitation.usedByUserId ?? invitation.claimedByEmail}
+                userLabel={invitation.usedByUserId ? "用户 ID" : "使用人"}
+                actions={(canCopy || canRevoke) && (
+                  <>
+                    {canCopy && (
+                      <CopyButton value={`${window.location.origin}/register?code=${encodeURIComponent(code)}`} label="复制链接" />
+                    )}
+                    {canRevoke && (
+                      <Button type="button" size="sm" variant="outline"
+                        className="text-destructive hover:text-destructive"
+                        onClick={() => revokeInvitation(code)}
+                        disabled={refreshing || revoking !== null}
+                        aria-busy={revoking === code}>
+                        {revoking === code ? "撤销中…" : "撤销"}
+                      </Button>
+                    )}
+                  </>
+                )}
+              />
+            );
+          })}
+        </InvitationTable>
       )}
     </div>
   );

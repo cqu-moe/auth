@@ -12,6 +12,7 @@ import {
 } from "@cqu-moe/ui";
 import { CAPABILITIES, type Subsystem } from "../../../../shared/capabilities";
 import { SUBSYSTEM_LABELS } from "../../components/entitlement-form";
+import { InvitationRow, InvitationTable } from "./InvitationTable";
 import { FieldLabel } from "./ui";
 
 const TABLE_ROWS = Array.from({ length: 6 }, (_, index) => index);
@@ -183,47 +184,22 @@ export function InvitationsSkeleton() {
         <Button type="button" disabled><TicketPlus aria-hidden="true" />生成邀请</Button>
       </div>
 
-      <div className="admin-invitations">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="text-left">邀请码</TableHead>
-              <TableHead className="text-left">状态</TableHead>
-              <TableHead className="text-left">权益</TableHead>
-              <TableHead className="text-left">过期时间</TableHead>
-              <TableHead className="text-left">使用情况</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {TABLE_ROWS.map((row) => (
-              <TableRow key={row}>
-                <TableCell>
-                  <Bone className="h-6 w-28" />
-                </TableCell>
-                <TableCell>
-                  <Bone className="h-6 w-16 rounded-full" />
-                </TableCell>
-                <TableCell>
-                  <Bone className="h-4 w-16" />
-                </TableCell>
-                <TableCell>
-                  <Bone className="h-4 w-36" />
-                </TableCell>
-                <TableCell>
-                  <Bone className="h-4 w-24" />
-                </TableCell>
-                <TableCell>
-                  <div className="flex items-center justify-end gap-2">
-                    <Button type="button" variant="outline" size="xs" disabled><Copy aria-hidden="true" />复制链接</Button>
-                    <Button type="button" variant="outline" size="sm" disabled>撤销</Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <InvitationTable>
+        {TABLE_ROWS.map((row) => (
+          <InvitationRow
+            key={row}
+            code={<Bone className="h-6 w-28" />}
+            status={<Bone className="h-6 w-16 rounded-full" />}
+            preset={<Bone className="h-4 w-16" />}
+            expires={<Bone className="h-4 w-36" />}
+            user={<Bone className="h-4 w-24" />}
+            actions={<>
+              <Button type="button" variant="outline" size="xs" disabled><Copy aria-hidden="true" />复制链接</Button>
+              <Button type="button" variant="outline" size="sm" disabled>撤销</Button>
+            </>}
+          />
+        ))}
+      </InvitationTable>
     </LoadingSurface>
   );
 }

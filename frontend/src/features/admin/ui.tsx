@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import {
   Button,
@@ -14,6 +14,7 @@ import {
   Switch,
 } from "@cqu-moe/ui";
 import SharedCopyButton from "../../components/CopyButton";
+import "./admin.css";
 
 export function AdminLoadError({ title, error, refreshing, onRetry }: {
   title: string;
@@ -145,6 +146,8 @@ export function Modal({
   onClose,
   title,
   description,
+  error,
+  success,
   children,
   footer,
   maxWidth = "max-w-xl",
@@ -152,11 +155,18 @@ export function Modal({
   onClose: () => void;
   title: string;
   description?: string;
+  error?: string;
+  success?: string;
   children: ReactNode;
   footer?: ReactNode;
   maxWidth?: string;
 }) {
   const returnFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // Short screens scroll the whole dialog, including the action bar.
+    feedback.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error, success]);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className={`admin-dialog ${maxWidth}`} onCloseAutoFocus={(event) => {
@@ -166,11 +176,24 @@ export function Modal({
         }
       }}>
         <DialogHeader className="admin-dialog-header">
-          <DialogTitle>{title}</DialogTitle>
+          <DialogTitle className="max-sm:pr-10">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <div className="admin-dialog-body">{children}</div>
-        {footer && <DialogFooter className="admin-dialog-footer">{footer}</DialogFooter>}
+        {footer && (
+          <div className="admin-dialog-actions">
+            {(error || success) && (
+              <p
+                ref={feedback}
+                role={error ? "alert" : "status"}
+                className={`mb-2 text-sm ${error ? "text-destructive" : "text-success"}`}
+              >
+                {error || success}
+              </p>
+            )}
+            <DialogFooter className="admin-dialog-footer">{footer}</DialogFooter>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

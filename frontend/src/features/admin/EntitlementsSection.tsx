@@ -80,6 +80,7 @@ function PresetEditor({
       onClose={onClose}
       title={isEdit ? `编辑预设「${name}」` : "新建预设"}
       description="勾选可用功能，标有「无限」的数量可留空。"
+      error={error}
       footer={
         <>
           <Button variant="outline" onClick={onClose} disabled={saving}>
@@ -100,12 +101,6 @@ function PresetEditor({
       }
     >
       <div className="space-y-5">
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
         {!isEdit && (
           <div>
             <FieldLabel htmlFor="preset-name" hint="例如学生、助教、特邀教师">预设名称</FieldLabel>
