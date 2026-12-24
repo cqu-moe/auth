@@ -3,6 +3,16 @@ import { createRoot, type Root } from "react-dom/client";
 
 const mounted: Array<{ container: HTMLElement; root: Root }> = [];
 
+export function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((complete, fail) => {
+    resolve = complete;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 export async function renderUi(node: ReactNode): Promise<HTMLElement> {
   const container = document.createElement("div");
   document.body.append(container);

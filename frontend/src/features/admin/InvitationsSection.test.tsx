@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanupUi, click, renderUi } from "../../lib/api/quicklogin.testbots";
+import { cleanupUi, click, deferred, renderUi, settleUi } from "../../lib/api/quicklogin.testbots";
 import { adminFetch } from "../../lib/api/admin";
 import { InvitationsSection } from "./InvitationsSection";
 
@@ -20,8 +20,135 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await cleanupUi();
+  Reflect.deleteProperty(navigator, "clipboard");
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+});
+
+function button(root: ParentNode, label: string) {
+  const match = [...root.querySelectorAll("button")].find(el => el.textContent === label);
+  if (!match) throw new Error(`Missing action: ${label}`);
+  return match;
+}
+
+const otherInvite = { ...invite, code: "OTHER", registrationUrl: "https://example.org/register?code=OTHER" };
+
+async function renderInvitations(
+  request: (method: string, path: string) => Response | Promise<Response>,
+  settings: (method: string) => Response | Promise<Response> = () => Response.json({ data: { invitationRequired: false } }),
+) {
+  vi.mocked(adminFetch).mockImplementation(async (path, init) => {
+    const method = init?.method ?? "GET";
+    if (path === "/admin/registration-settings") return settings(method);
+    if (path === "/admin/entitlement-presets") return Response.json({ data: [] });
+    if (path.startsWith("/admin/registration-invitations")) return request(method, path);
+    throw new Error(path);
+  });
+  return renderUi(createElement(InvitationsSection));
+}
+
+it("does not roll back a policy save or reload presets when invitations change", async () => {
+  const save = deferred<Response>();
+  const stalePolicy = deferred<Response>();
+  let policyReads = 0;
+  let created = false;
+  const root = await renderInvitations(method => {
+    if (method === "POST") {
+      created = true;
+      return Response.json({ data: invite }, { status: 201 });
+    }
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    return Response.json({ data: created ? [invite] : [] });
+  }, method => {
+    if (method === "PUT") return save.promise;
+    if (++policyReads > 1) return stalePolicy.promise;
+    return Response.json({ data: { invitationRequired: false } });
+  });
+
+  const policy = () => root.querySelector('[role="switch"]')!;
+  expect(policy().getAttribute("aria-checked")).toBe("false");
+  await click(policy());
+  await click(button(root, "生成邀请"));
+  save.resolve(Response.json({ data: { invitationRequired: true } }));
+  await settleUi();
+  stalePolicy.resolve(Response.json({ data: { invitationRequired: false } }));
+  await settleUi();
+  expect(policy().getAttribute("aria-checked")).toBe("true");
+  await click(button(root, "撤销"));
+  expect(policy().getAttribute("aria-checked")).toBe("true");
+  expect(policyReads).toBe(1);
+  expect(vi.mocked(adminFetch).mock.calls.filter(([path]) => path === "/admin/entitlement-presets")).toHaveLength(1);
+});
+
+it("keeps a failed policy change visible while invitations refresh and allows a retry", async () => {
+  let attempts = 0;
+  const root = await renderInvitations(method => method === "POST"
+    ? Response.json({ data: invite }, { status: 201 })
+    : Response.json({ data: [invite] }), method => {
+    if (method === "GET") return Response.json({ data: { invitationRequired: false } });
+    if (++attempts === 1) return new Response(null, { status: 503 });
+    return Response.json({ data: { invitationRequired: true } });
+  });
+  const policy = root.querySelector('[role="switch"]')!;
+  await click(policy);
+  await click(button(root, "生成邀请"));
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain("保存注册政策失败");
+  expect(policy.getAttribute("aria-checked")).toBe("false");
+  await click(policy);
+  expect(policy.getAttribute("aria-checked")).toBe("true");
+  expect(root.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each([200, 503])("ignores a late %i list response from a revocation overlapping creation", async status => {
+  const post = deferred<Response>();
+  const oldList = deferred<Response>();
+  const revoked = { ...otherInvite, status: "revoked" };
+  let reads = 0;
+  const root = await renderInvitations(method => {
+    if (method === "POST") return post.promise;
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    reads++;
+    if (reads === 1) return Response.json({ data: [otherInvite] });
+    if (reads === 2) return oldList.promise;
+    return Response.json({ data: [invite, revoked] });
+  });
+  await click(button(root, "生成邀请"));
+  await click(button(root, "撤销"));
+  expect(reads).toBe(2);
+  post.resolve(Response.json({ data: invite }, { status: 201 }));
+  await settleUi();
+  expect(reads).toBe(3);
+  oldList.resolve(Response.json({ data: [revoked] }, { status }));
+  await settleUi();
+  expect(root.querySelector<HTMLInputElement>('[aria-label="注册链接"]')?.value).toBe(invite.registrationUrl);
+  expect(root.querySelectorAll('[aria-label="复制链接"]')).toHaveLength(2);
+  expect(root.querySelector("tbody")?.textContent).toContain("已撤销");
+  expect(root.textContent).not.toContain("加载注册邀请失败");
+});
+
+it.each(["completed", "pending"])("resets a %s clipboard write when a new invite replaces the first", async stage => {
+  const pending = deferred<void>();
+  const writeText = vi.fn(() => stage === "pending" ? pending.promise : Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const invites: typeof invite[] = [];
+  const root = await renderInvitations(method => {
+    if (method === "POST") {
+      invites.unshift(invites.length ? otherInvite : invite);
+      return Response.json({ data: invites[0] }, { status: 201 });
+    }
+    return Response.json({ data: invites });
+  });
+  await click(button(root, "生成邀请"));
+  await click(button(root, "复制链接"));
+  expect(writeText).toHaveBeenCalledWith(invite.registrationUrl);
+  if (stage === "completed") expect(root.textContent).toContain("已复制");
+  await click(button(root, "生成邀请"));
+  pending.resolve();
+  await settleUi();
+  expect(root.querySelector<HTMLInputElement>('[aria-label="注册链接"]')?.value).toBe(otherInvite.registrationUrl);
+  expect(root.textContent).not.toContain("已复制");
+  await click(button(root, "复制链接"));
+  expect(writeText).toHaveBeenLastCalledWith(otherInvite.registrationUrl);
 });
 
 async function setup(
@@ -32,15 +159,13 @@ async function setup(
 ) {
   let created = false;
   let deleted = false;
-  vi.mocked(adminFetch).mockImplementation(async (path, init) => {
-    if (path === "/admin/registration-settings") return Response.json({ data: {} });
-    if (path === "/admin/entitlement-presets") return Response.json({ data: [] });
-    if (path === `/admin/registration-invitations/${revokeCode}` && init?.method === "DELETE") {
+  const root = await renderInvitations((method, path) => {
+    if (path === `/admin/registration-invitations/${revokeCode}` && method === "DELETE") {
       deleted = deleteStatus === 204;
       return new Response(null, { status: deleteStatus });
     }
     if (path !== "/admin/registration-invitations") throw new Error(path);
-    if (init?.method === "POST") {
+    if (method === "POST") {
       created = true;
       return Response.json({ data: invite }, { status: 201 });
     }
@@ -48,23 +173,17 @@ async function setup(
     const data = created ? [
       { ...invite, status: deleted ? createdStatus : "active" },
       {
-        ...invite,
-        code: "OTHER",
+        ...otherInvite,
         status: revokeCode === "OTHER" && deleted ? "revoked" : "active",
       },
     ] : [];
     return Response.json({ data }, { status: deleted ? refreshStatus : 200 });
   });
-  const root = await renderUi(createElement(InvitationsSection));
-  const generate = [...root.querySelectorAll("button")].find(el => el.textContent === "生成邀请");
-  if (!generate) throw new Error("Missing create invitation action");
-  await click(generate);
+  await click(button(root, "生成邀请"));
   expect(root.querySelector('[aria-label="注册链接"]')).toBeTruthy();
   const [row, other] = root.querySelectorAll("tbody tr");
   const target = revokeCode === invite.code ? row : other;
-  const revoke = [...target.querySelectorAll("button")].find(el => el.textContent === "撤销");
-  if (!revoke) throw new Error("Missing revoke action");
-  await click(revoke);
+  await click(button(target, "撤销"));
   return { root, row, other };
 }
 
@@ -106,20 +225,14 @@ it.each(["revoked", "used", "expired"] as const)(
 
 it("keeps the created link when the first list refresh fails", async () => {
   let created = false;
-  vi.mocked(adminFetch).mockImplementation(async (path, init) => {
-    if (path === "/admin/registration-settings") return Response.json({ data: {} });
-    if (path === "/admin/entitlement-presets") return Response.json({ data: [] });
-    if (path !== "/admin/registration-invitations") throw new Error(path);
-    if (init?.method === "POST") {
+  const root = await renderInvitations(method => {
+    if (method === "POST") {
       created = true;
       return Response.json({ data: invite }, { status: 201 });
     }
     return Response.json({ data: [] }, { status: created ? 503 : 200 });
   });
-  const root = await renderUi(createElement(InvitationsSection));
-  const generate = [...root.querySelectorAll("button")].find(el => el.textContent === "生成邀请");
-  if (!generate) throw new Error("Missing create invitation action");
-  await click(generate);
+  await click(button(root, "生成邀请"));
 
   expect(root.textContent).toContain("加载注册邀请失败");
   expect(root.querySelector<HTMLInputElement>('[aria-label="注册链接"]')?.value).toBe(invite.registrationUrl);

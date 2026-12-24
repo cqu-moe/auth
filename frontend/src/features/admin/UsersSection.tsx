@@ -371,6 +371,7 @@ export function UsersSection() {
       )}
       {entitlementUser && (
         <EntitlementPanel
+          key={entitlementUser.id}
           user={entitlementUser}
           canEditQuota={canEditQuota}
           onClose={() => setEntitlementUser(null)}
@@ -391,6 +392,8 @@ export function EntitlementPanel({
 }) {
   // A full replacement is safe only after reading the latest post-write snapshot.
   const [form, setForm] = useState<EntitlementForm | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [confirmedDeviceLimit, setConfirmedDeviceLimit] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(true);
   const [saving, setSaving] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
@@ -402,6 +405,8 @@ export function EntitlementPanel({
   const load = useCallback(async () => {
     setRefreshing(true);
     setForm(null);
+    // A quota write confirmed after this read starts takes precedence over its snapshot.
+    setConfirmedDeviceLimit(null);
     setError("");
     try {
       const [res, presetsRes] = await Promise.all([
@@ -412,6 +417,7 @@ export function EntitlementPanel({
         const data = (await res.json()) as { data: EntitlementRow[] };
         if (!Array.isArray(data.data)) throw new Error("Invalid entitlements response");
         setForm(formFromItems(data.data));
+        setHasLoaded(true);
       } else {
         setError(await adminErrorMessage(res, "加载权益失败"));
       }
@@ -457,7 +463,7 @@ export function EntitlementPanel({
         }),
       });
       if (res.ok) {
-        setSuccess("已保存");
+        setSuccess("普通权益已保存");
         await load();
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
@@ -509,7 +515,9 @@ export function EntitlementPanel({
       success={form ? success : undefined}
       footer={
         <>
-            <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">保存会替换该用户的整组权益。</p>
+            <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">
+              {canEditQuota ? "保存会替换普通权益，设备额度需单独确认。" : "保存会替换该用户的普通权益。"}
+            </p>
             <Button variant="outline" onClick={onClose} disabled={saving}>
               取消
             </Button>
@@ -530,7 +538,7 @@ export function EntitlementPanel({
     >
       <div className="space-y-5">
         {refreshing ? (
-          <UserEntitlementsSkeleton canEditQuota={canEditQuota} />
+          <UserEntitlementsSkeleton canEditQuota={canEditQuota && !hasLoaded} />
         ) : !form ? (
           <PageState
             state="error"
@@ -580,7 +588,10 @@ export function EntitlementPanel({
 
             <div className="border-t border-border pt-4">
               <EntitlementMatrix
-                form={form}
+                form={confirmedDeviceLimit === null ? form : {
+                  ...form,
+                  "cqu.quicklogin_device_limit": { quota: String(confirmedDeviceLimit) },
+                }}
                 onChange={(next) => {
                   setSuccess("");
                   setError("");
@@ -592,16 +603,10 @@ export function EntitlementPanel({
                   : []}
               />
             </div>
-            {canEditQuota && (
-              <QuotaEditor
-                userId={user.id}
-                onSaved={(deviceLimit) => setForm((current) => current && ({
-                  ...current,
-                  "cqu.quicklogin_device_limit": { quota: String(deviceLimit) },
-                }))}
-              />
-            )}
           </fieldset>
+        )}
+        {canEditQuota && hasLoaded && (
+          <QuotaEditor userId={user.id} onSaved={setConfirmedDeviceLimit} />
         )}
       </div>
     </Modal>

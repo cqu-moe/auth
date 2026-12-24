@@ -1,10 +1,9 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { TicketPlus } from "lucide-react";
 import {
   Alert,
   AlertDescription,
   Button,
-  Switch,
   Input,
   PageState,
 } from "@cqu-moe/ui";
@@ -43,6 +42,16 @@ function canCopyInvitation(status: InvitationStatus) {
   return status === "active" || status === "in_use";
 }
 
+async function readInvitationOptions() {
+  const [policy, presets] = await Promise.all([
+    adminFetch("/admin/registration-settings"),
+    adminFetch("/admin/entitlement-presets"),
+  ]);
+  const settings = policy.ok ? await policy.json() as { data: { invitationRequired?: boolean } } : null;
+  const choices = presets.ok ? await presets.json() as { data: EntitlementPreset[] } : null;
+  return { required: settings?.data.invitationRequired, presets: choices?.data ?? [] };
+}
+
 export function InvitationsSection() {
   const [invitations, setInvitations] = useState<UiInvitation[]>([]);
   const [created, setCreated] = useState<Pick<CreatedRegistrationInvitation, "code" | "registrationUrl"> | null>(null);
@@ -52,58 +61,57 @@ export function InvitationsSection() {
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   const [error, setError] = useState("");
-  // 注册政策:是否强制邀请码;savingPolicy 期间禁用开关防连点。
+  const listRequest = useRef(0);
   const [invitationRequired, setInvitationRequired] = useState(true);
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState("");
   // 生成邀请时可选的权益预设("" = 跟随全局默认权益)。
   const [presets, setPresets] = useState<EntitlementPreset[]>([]);
   const [createPreset, setCreatePreset] = useState("");
 
-  const fetchInvitations = useCallback(async () => {
+  const fetchInvitations = useCallback(async (scope: "initial" | "list" = "list") => {
+    const request = ++listRequest.current;
     setRefreshing(true);
     setError("");
     try {
-      const [res, settingsRes, presetsRes] = await Promise.all([
+      const [res, options] = await Promise.all([
         adminFetch("/admin/registration-invitations"),
-        adminFetch("/admin/registration-settings"),
-        adminFetch("/admin/entitlement-presets"),
+        scope === "initial" ? readInvitationOptions() : null,
       ]);
       if (!res.ok) {
-        setError(await adminErrorMessage(res, "加载注册邀请失败"));
+        const message = await adminErrorMessage(res, "加载注册邀请失败");
+        if (request === listRequest.current) setError(message);
         return;
       }
       const body = (await res.json()) as { data: UiInvitation[] };
+      if (request !== listRequest.current) return;
       setInvitations(current => {
         // 撤销不可逆。延迟到达的列表也不能把已撤销的链接重新开放给复制。
         const revoked = new Set(current.filter(item => item.status === "revoked").map(item => item.code));
         return (body.data ?? []).map(item => revoked.has(item.code) ? { ...item, status: "revoked" } : item);
       });
       setHasLoaded(true);
-      if (settingsRes.ok) {
-        const settings = (await settingsRes.json()) as { data: { invitationRequired?: boolean } };
-        if (typeof settings.data.invitationRequired === "boolean") {
-          setInvitationRequired(settings.data.invitationRequired);
-        }
-      }
-      if (presetsRes.ok) {
-        const data = (await presetsRes.json()) as { data: EntitlementPreset[] };
-        setPresets(data.data ?? []);
+      if (options) {
+        if (typeof options.required === "boolean") setInvitationRequired(options.required);
+        setPresets(options.presets);
       }
     } catch {
-      setError("网络错误，请稍后重试");
+      if (request === listRequest.current) setError("网络错误，请稍后重试");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === listRequest.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    void fetchInvitations();
+    void fetchInvitations("initial");
   }, [fetchInvitations]);
 
   const togglePolicy = async (required: boolean) => {
     setSavingPolicy(true);
-    setError("");
+    setPolicyError("");
     try {
       const res = await adminFetch("/admin/registration-settings", {
         method: "PUT",
@@ -113,12 +121,12 @@ export function InvitationsSection() {
       if (res.ok) {
         setInvitationRequired(required);
       } else if (res.status === 403) {
-        setError("需要 superAdmin 权限");
+        setPolicyError("需要 superAdmin 权限");
       } else {
-        setError(await adminErrorMessage(res, "保存注册政策失败"));
+        setPolicyError(await adminErrorMessage(res, "保存注册政策失败"));
       }
     } catch {
-      setError("网络错误，请稍后重试");
+      setPolicyError("网络错误，请稍后重试");
     } finally {
       setSavingPolicy(false);
     }
@@ -190,7 +198,7 @@ export function InvitationsSection() {
         title="加载注册邀请失败"
         error={error}
         refreshing={refreshing}
-        onRetry={() => { setLoading(true); void fetchInvitations(); }}
+        onRetry={() => { setLoading(true); void fetchInvitations("initial"); }}
       />
     );
   }
@@ -198,37 +206,19 @@ export function InvitationsSection() {
   return (
     <div className="space-y-5" aria-busy={refreshing}>
       <div className="border-b border-border pb-5">
-        {refreshing || savingPolicy ? (
-          <div className="flex items-center justify-between gap-3 py-1">
-            <span>
-              <span className="text-sm text-foreground">强制邀请码注册</span>
-              <span className="block text-xs text-muted-foreground">
-                {invitationRequired
-                  ? "注册时必须填写有效的邀请码。"
-                  : "开放注册，未填邀请码时使用默认权益。"}
-              </span>
-            </span>
-            <Switch
-              checked={invitationRequired}
-              disabled
-              aria-label="强制邀请码注册"
-            />
-          </div>
-        ) : (
-          <Toggle
-            checked={invitationRequired}
-            onChange={(v) => void togglePolicy(v)}
-            label="强制邀请码注册"
-            hint={
-              invitationRequired
-                ? "注册时必须填写有效的邀请码。"
-                : "开放注册，未填邀请码时使用默认权益。"
-            }
-          />
-        )}
+        <Toggle
+          checked={invitationRequired}
+          disabled={savingPolicy}
+          onChange={togglePolicy}
+          label="强制邀请码注册"
+          hint={invitationRequired
+            ? "注册时必须填写有效的邀请码。"
+            : "开放注册，未填邀请码时使用默认权益。"}
+        />
         {savingPolicy && (
-          <p className="mt-1 text-xs text-muted-foreground">保存中…</p>
+          <p role="status" className="mt-1 text-xs text-muted-foreground">保存中…</p>
         )}
+        {policyError && <p role="alert" className="mt-1 text-sm text-destructive">{policyError}</p>}
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -267,7 +257,7 @@ export function InvitationsSection() {
       )}
 
       {canCopyCreated && (
-        <div className="rounded-lg border border-link/40 bg-link/10 p-4">
+        <div key={created.code} className="rounded-lg border border-link/40 bg-link/10 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-foreground">注册链接已生成</p>

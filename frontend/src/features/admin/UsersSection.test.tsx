@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanupUi,
   click,
+  deferred,
   renderUi,
   setInputValue,
   settleUi,
@@ -33,14 +34,6 @@ function button(root: ParentNode, name: string): HTMLButtonElement {
     .find((element) => element.textContent?.includes(name));
   if (!(found instanceof HTMLButtonElement)) throw new Error(`missing button: ${name}`);
   return found;
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
 }
 
 function checkbox(root: ParentNode, label: string): HTMLInputElement {
@@ -104,9 +97,9 @@ it("shows failed saves and a successful retry beside the dialog actions without 
   expect(document.querySelector('.admin-dialog-body [role="alert"]')).toBeNull();
   await click(button(document, "保存"));
   expect(actions?.querySelector('[role="alert"]')).toBeNull();
-  expect(actions?.querySelector('[role="status"]')?.textContent).toBe("已保存");
+  expect(actions?.querySelector('[role="status"]')?.textContent).toBe("普通权益已保存");
   await click(checkbox(document, "通知存档访问"));
-  expect([...actions!.querySelectorAll('[role="status"]')].map(node => node.textContent)).not.toContain("已保存");
+  expect([...actions!.querySelectorAll('[role="status"]')].map(node => node.textContent)).not.toContain("普通权益已保存");
 });
 
 it.each([
@@ -131,7 +124,7 @@ it.each([
   if (method === "PUT") await click(checkbox(document, "通知存档访问"));
   await click(button(document, method === "PUT" ? "保存" : "套用"));
   const dialog = document.querySelector('[role="dialog"]')!;
-  const result = method === "PUT" ? "已保存" : "已套用预设「通知存档」";
+  const result = method === "PUT" ? "普通权益已保存" : "已套用预设「通知存档」";
   expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(`${result}，刷新权益失败`);
   expect(button(dialog, "保存").disabled).toBe(true);
   expect(dialog.querySelector('input[type="checkbox"]')).toBeNull();
@@ -143,6 +136,77 @@ it.each([
 });
 
 describe("admin QuickLogin quota integration", () => {
+  async function editQuota() {
+    const user = {
+      id: "user-a", name: "测试用户", email: "user-a@example.com", role: "user",
+      banned: false, createdAt: "2026-09-12T00:00:00.000Z",
+    };
+    await renderUi(createElement(EntitlementPanel, { user, canEditQuota: true, onClose: vi.fn() }));
+    const input = document.querySelector<HTMLInputElement>("#quicklogin-device-limit");
+    if (!input?.form) throw new Error("missing quota form");
+    await setInputValue(input, "3");
+    return input;
+  }
+
+  it.each(["draft", "preview"])("keeps the quota %s across a save, failed reload and retry", async stage => {
+    const input = await editQuota();
+    if (stage === "preview") await submit(input.form!);
+    const reload = deferred<Response>();
+    mocks.adminFetch.mockResolvedValueOnce(Response.json({ data: {} })).mockReturnValueOnce(reload.promise);
+    await click(button(document.querySelector(".admin-dialog-actions")!, "保存"));
+    expect(document.contains(input)).toBe(true);
+    reload.resolve(new Response(null, { status: 503 }));
+    await settleUi();
+    expect(input.isConnected).toBe(true);
+    await click(button(document, "重新查询"));
+    expect(document.querySelector<HTMLInputElement>("#quicklogin-device-limit")?.value).toBe("3");
+    if (stage === "preview") {
+      await click(button(document, "确认保存额度"));
+      expect(mocks.applyQuickloginQuota).toHaveBeenCalledWith("user-a", expect.objectContaining({ token: "preview-token" }));
+    }
+  });
+
+  it("preserves a quota preview when a preset is applied to ordinary entitlements", async () => {
+    mocks.adminFetch.mockImplementation(async (path: string) => path === "/admin/entitlement-presets"
+      ? Response.json({ data: [{ name: "通知存档", items: [] }] })
+      : Response.json({ data: [] }));
+    const input = await editQuota();
+    await submit(input.form!);
+    await click(button(document, "套用"));
+    expect(document.body.textContent).toContain("已套用预设「通知存档」");
+    expect(document.querySelector<HTMLInputElement>("#quicklogin-device-limit")?.value).toBe("3");
+    expect(button(document, "确认保存额度").disabled).toBe(false);
+    expect(mocks.applyQuickloginQuota).not.toHaveBeenCalled();
+  });
+
+  it.each(["success", "failure"])("keeps quota apply %s visible when entitlements reload concurrently", async outcome => {
+    const apply = deferred<{ deviceLimit: number }>();
+    const reload = deferred<Response>();
+    mocks.applyQuickloginQuota.mockReturnValueOnce(apply.promise);
+    const input = await editQuota();
+    await submit(input.form!);
+    await click(button(document, "确认保存额度"));
+    mocks.adminFetch.mockResolvedValueOnce(Response.json({ data: {} })).mockReturnValueOnce(reload.promise);
+    const actions = document.querySelector(".admin-dialog-actions")!;
+    await click(button(actions, "保存"));
+    if (outcome === "success") {
+      apply.resolve({ deviceLimit: 3 });
+      await settleUi();
+    }
+    reload.resolve(Response.json({ data: [{ subsystem: "cqu", capability: "quicklogin_device_limit", value: "5" }] }));
+    await settleUi();
+    if (outcome === "failure") {
+      apply.reject(new Error("设备额度保存失败"));
+      await settleUi();
+      expect(document.querySelector("#quicklogin-quota-error")?.textContent).toBe("设备额度保存失败");
+      expect(button(document, "重新保存").disabled).toBe(false);
+    } else {
+      expect(document.body.textContent).toContain("设备额度已保存");
+      expect(document.querySelector('[aria-label="快捷登录设备额度当前值"]')?.textContent).toContain("3 台");
+    }
+    expect(actions.querySelector('[role="status"]')?.textContent).toBe("普通权益已保存");
+  });
+
   it("keeps an optional numeric entitlement editable after clearing and rejects an empty save", async () => {
     mocks.adminFetch.mockImplementation(async (path: string) => {
       if (path.endsWith("/entitlements")) {
@@ -205,27 +269,8 @@ describe("admin QuickLogin quota integration", () => {
       devices: never[];
     }>();
     mocks.applyQuickloginQuota.mockReturnValue(apply.promise);
-    await renderUi(createElement(EntitlementPanel, {
-      user: {
-        id: "user-a",
-        name: "测试用户",
-        email: "user-a@example.com",
-        role: "user",
-        banned: false,
-        createdAt: "2026-09-12T00:00:00.000Z",
-      },
-      canEditQuota: true,
-      onClose: () => undefined,
-    }));
-    // 权益面板渲染在共享 Dialog 的传送门里，内容挂载到 document.body。
-    const input = document.querySelector("#quicklogin-device-limit");
-    const form = document.querySelector("form");
-    if (!(input instanceof HTMLInputElement) || !(form instanceof HTMLFormElement)) {
-      throw new Error("missing quota form");
-    }
-
-    await setInputValue(input, "3");
-    await submit(form);
+    const input = await editQuota();
+    await submit(input.form!);
     await click(button(document, "确认保存额度"));
     const calendarSync = checkbox(document, "日历同步");
     await click(calendarSync);

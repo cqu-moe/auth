@@ -287,15 +287,16 @@ test('saved user entitlements and device quota affect only the intended account 
   await restore(fixture, admin.cookies);
   await userRow(fixture, member.user.email).getByRole('button', '权益').click();
   await screen.getByRole('checkbox', /^通知存档访问/).check();
+  await screen.getByLabel('设备数').fill('2');
+  await screen.getByRole('button', '预览调整').click();
+  await expect(screen.getByText('不会停用设备')).toBeVisible();
   await screen.getByRole('button', '保存', { exact: true }).click();
-  await expect(screen.getByRole('dialog').getByRole('status').filter({ hasText: /^已保存$/ })).toBeVisible();
+  await expect(screen.getByRole('dialog').getByRole('status').filter({ hasText: /^普通权益已保存$/ })).toBeVisible();
   const granted = await request(`/api/v1/admin/users/${member.user.id}/entitlements`);
   expect(granted.body.data.map(({ subsystem, capability, value }: { subsystem: string; capability: string; value: string }) => ({ subsystem, capability, value })))
     .toEqual([{ subsystem: 'feed', capability: 'access', value: '1' }]);
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, member.cookies)).body.caps.feed.access).toBe(true);
 
-  await screen.getByLabel('设备数').fill('2');
-  await screen.getByRole('button', '预览调整').click();
   await expect(screen.getByText('不会停用设备')).toBeVisible();
   await screen.getByRole('button', '确认保存额度').click();
   await expect(screen.getByText('设备额度已保存')).toBeVisible();
@@ -318,7 +319,7 @@ test('saved user entitlements and device quota affect only the intended account 
   expect({ status: bypass.status, code: bypass.body.code }).toEqual({ status: 409, code: 'QUICKLOGIN_PREVIEW_REQUIRED' });
   await screen.getByRole('checkbox', /^通知存档访问/).uncheck();
   await screen.getByRole('button', '保存', { exact: true }).click();
-  await expect(screen.getByRole('dialog').getByRole('status').filter({ hasText: /^已保存$/ })).toBeVisible();
+  await expect(screen.getByRole('dialog').getByRole('status').filter({ hasText: /^普通权益已保存$/ })).toBeVisible();
   expect((await request('/api/v1/cqu/quicklogin', 'PUT', { enabled: false }, member.cookies)).body.data.masterEnabled).toBe(false);
   await screen.getByLabel('设备数').fill('0');
   await screen.getByRole('button', '预览调整').click();
