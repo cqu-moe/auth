@@ -5,12 +5,20 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CopyButton from "./CopyButton";
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ""; });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, "clipboard");
+  Reflect.deleteProperty(document, "execCommand");
+  document.body.innerHTML = "";
+});
 
 describe("CopyButton", () => {
   it.each([false, true])("reports clipboard failure without leaving a temporary field (compact=%s)", async compact => {
     const writeText = vi.fn().mockRejectedValue(new Error("blocked"));
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const execCommand = vi.fn(() => { throw new Error("unsupported"); });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
     const container = document.body.appendChild(document.createElement("div"));
     const root = createRoot(container);
     await act(async () => root.render(createElement(CopyButton, { text: "local-code", compact })));
@@ -20,7 +28,64 @@ describe("CopyButton", () => {
     expect(button.getAttribute("aria-label")).toBe("复制失败");
     expect(document.querySelector("textarea")).toBeNull();
     expect(document.activeElement).toBe(button);
+    expect(execCommand).toHaveBeenCalledWith("copy");
     act(() => root.unmount());
+  });
+
+  it.each([false, true])("uses the fallback and restores focus after clipboard API failure (compact=%s)", async compact => {
+    const writeText = vi.fn().mockRejectedValue(new Error("blocked"));
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(CopyButton, { text: "local-code", compact })));
+    const button = container.querySelector("button")!;
+    button.focus();
+    await act(async () => button.click());
+    expect(writeText).toHaveBeenCalledWith("local-code");
+    expect(execCommand).toHaveBeenCalledWith("copy");
+    expect(button.getAttribute("aria-label")).toBe("已复制");
+    expect(button.textContent).toContain("已复制");
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    act(() => root.unmount());
+  });
+
+  it("does not run the fallback after a successful clipboard write", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const execCommand = vi.fn(() => { throw new Error("fallback must not run"); });
+    Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(CopyButton, { text: "local-code" })));
+    const button = container.querySelector("button")!;
+    await act(async () => button.click());
+    expect(button.getAttribute("aria-label")).toBe("已复制");
+    expect(execCommand).not.toHaveBeenCalled();
+    act(() => root.unmount());
+  });
+
+  it("restarts the feedback timer when copying again", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(CopyButton, { text: "local-code" })));
+    const button = container.querySelector("button")!;
+    await act(async () => button.click());
+    act(() => vi.advanceTimersByTime(1500));
+    expect(button.textContent).toContain("已复制");
+
+    await act(async () => button.click());
+    act(() => vi.advanceTimersByTime(1500));
+    expect(button.textContent).toContain("已复制");
+    act(() => vi.advanceTimersByTime(500));
+    expect(button.textContent).toContain("复制");
+    act(() => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it.each([false, true])("copies with iconOnly=%s, resets its label, and clears its timer on unmount", async (iconOnly) => {

@@ -30,6 +30,14 @@ it("explains the QuickLogin device scope without showing the raw scope name", ()
   expect(container.textContent).not.toContain("cqu:quicklogin:device");
 });
 
+it("explains openid as an account identifier provided to the app", () => {
+  act(() => root.render(createElement(OAuthPermissions, { scopes: ["openid"] })));
+
+  expect(container.textContent).toContain("身份验证");
+  expect(container.textContent).toContain("确认你的登录身份，并向应用提供用于识别你的账号 ID");
+  expect(container.textContent).not.toContain("确认你已登录 CQU Moe");
+});
+
 it("shows school-specific consent text and preserves the fallback for other scopes", () => {
   act(() => root.render(createElement(OAuthPermissions, {
     scopes: ["cqu:ticket:jxpj", "cqu:ticket:library", "custom"],

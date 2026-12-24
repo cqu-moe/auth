@@ -639,6 +639,8 @@ test('recovery codes are delivered once, then only the remaining count is readab
   const page = surface().page();
   // Validate the copied contents inside the page without touching the machine clipboard.
   await page.evaluate(() => {
+    // Never let an incorrect export pass via the browser's legacy clipboard fallback.
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       writeText: async (value: string) => {
         const expected = Array.from(document.querySelectorAll('section code'), node => node.textContent).join('\n');

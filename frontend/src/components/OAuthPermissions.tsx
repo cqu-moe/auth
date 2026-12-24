@@ -16,7 +16,7 @@ const schoolDescriptions: Record<CquServiceId, string> = {
 };
 
 const SCOPE_MAP: Record<string, ScopeInfo> = {
-  openid: { label: "身份验证", description: "确认你已登录 CQU Moe" },
+  openid: { label: "身份验证", description: "确认你的登录身份，并向应用提供用于识别你的账号 ID" },
   profile: { label: "个人资料", description: "读取昵称等基本信息" },
   email: { label: "邮箱地址", description: "读取你的登录邮箱" },
   offline_access: { label: "离线访问", description: "即使你不在线，应用也能继续访问已授权的内容" },
