@@ -8,6 +8,7 @@ import {
   deleteBinding,
   getBinding,
 } from "../lib/api/cqu";
+import { clearBindProgress, progressStorage } from "../lib/cqu-bind-progress";
 import { openBindingEvents } from "../lib/api/binding-events";
 import Layout from "../components/Layout";
 import AccountProfileSection from "../components/AccountProfileSection";
@@ -33,14 +34,20 @@ interface BindingView {
   action?: keyof typeof bindingActions | "manualLogin" | "retry";
 }
 
+function loginInProgress({ bindStatus, sessionStatus }: BindingSnapshot) {
+  return (bindStatus === "active" || bindStatus === "pending") && "status" in sessionStatus
+    && (sessionStatus.status === "binding" || sessionStatus.status === "relogging");
+}
+
 // A plugin link can request a specific login flow only for an active binding.
-function bindingView({ bindStatus, sessionStatus, address }: BindingSnapshot, hint: string | null): BindingView {
+function bindingView(snapshot: BindingSnapshot, hint: string | null): BindingView {
+  const { bindStatus, sessionStatus, address } = snapshot;
   if (bindStatus === "deleting") return { label: "解绑中", variant: "muted" };
   if (bindStatus === "revoked") return { label: "已停用", variant: "warning" };
   if ("error" in sessionStatus) return { label: "状态未知", variant: "muted", action: "retry" };
   if (bindStatus === "unbound") return { label: "未绑定", variant: "muted", action: "bind" };
 
-  const inProgress = sessionStatus.status === "binding" || sessionStatus.status === "relogging";
+  const inProgress = loginInProgress(snapshot);
   if (bindStatus === "pending") {
     return {
       label: inProgress ? "正在登录" : "等待完成绑定",
@@ -55,7 +62,7 @@ function bindingView({ bindStatus, sessionStatus, address }: BindingSnapshot, hi
   return { label: "需要重新登录", variant: "warning", action: hint === "verify" ? "verify" : "repair" };
 }
 
-const bindingManagementClassName = "min-h-11 justify-start";
+const bindingManagementClassName = "max-lg:h-11 justify-start";
 
 type WsState = "idle" | "connecting" | "open" | "closed" | "error" | "failed";
 
@@ -243,81 +250,95 @@ function LiveCodeSection() {
   );
 }
 
-function CquBindingSection({ requestedAction }: { requestedAction: string | null }) {
-  const [status, setStatus] = useState<BindingSnapshot | null>(null);
-  const [statusLoading, setStatusLoading] = useState(true);
-  const [statusError, setStatusError] = useState(false);
-  const [unbindLoading, setUnbindLoading] = useState(false);
-  const [actionError, setActionError] = useState("");
-  const [actionSuccess, setActionSuccess] = useState("");
+const LOGIN_POLL_INTERVAL = 3000;
+const MAX_LOGIN_POLLS = 10;
 
-  const fetchStatus = async () => {
-    setStatusLoading(true);
-    try {
-      setStatus(await getBinding());
-      setStatusError(false);
-    } catch {
-      setStatusError(true);
-    } finally {
-      setStatusLoading(false);
-    }
-  };
+type BindingState =
+  | { phase: "loading" | "checking-unbind" | "unbinding" | "unknown" }
+  | { phase: "ready"; snapshot: BindingSnapshot; polls: number; success?: string; error?: string };
+
+function CquBindingSection({ requestedAction }: { requestedAction: string | null }) {
+  const { data: session } = authClient.useSession();
+  const [state, setState] = useState<BindingState>({ phase: "loading" });
+  const retry = () => setState({ phase: "loading" });
 
   useEffect(() => {
-    void fetchStatus();
-  }, []);
+    if (state.phase === "unbinding" || state.phase === "unknown") return;
+    const polling = state.phase === "ready";
+    if (polling && (!loginInProgress(state.snapshot) || state.polls >= MAX_LOGIN_POLLS)) return;
 
-  const handleUnbind = async () => {
-    if (
-      !confirm(
-        "解除学校账号绑定？\n\nCQU Moe 将删除已保存的学校登录信息，已授权的应用将无法再通过它访问学校服务。"
-      )
-    )
-      return;
+    // One read at a time. Leaving this state also invalidates reads started before DELETE.
+    const controller = new AbortController();
+    const read = async () => {
+      try {
+        const snapshot = await getBinding(controller.signal);
+        if (controller.signal.aborted) return;
+        const stillBound = snapshot.bindStatus !== "unbound" && snapshot.bindStatus !== "deleting";
+        setState({
+          phase: "ready", snapshot, polls: polling ? state.polls + 1 : 0,
+          error: state.phase === "checking-unbind" && stillBound ? "绑定尚未解除，请重试。" : undefined,
+        });
+      } catch {
+        if (!controller.signal.aborted) setState({ phase: "unknown" });
+      }
+    };
+    const timer = polling ? window.setTimeout(read, LOGIN_POLL_INTERVAL) : undefined;
+    if (!polling) void read();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [state]);
 
-    setActionError("");
-    setActionSuccess("");
-    setUnbindLoading(true);
-
-    try {
-      await deleteBinding();
-      setActionSuccess("已解除学校账号绑定");
-      await fetchStatus();
-    } catch {
-      setActionError("请求失败，请检查网络连接后重试");
-    } finally {
-      setUnbindLoading(false);
-    }
-  };
-
-  if (statusLoading && !status) {
-    return (
-      <SettingsCard title="账号绑定">
-        <CquBindingSkeleton />
-      </SettingsCard>
-    );
-  }
-
-  if (statusError && !status) {
+  if (state.phase === "unknown") {
     return (
       <SettingsCard title="账号绑定">
         <div className="space-y-4">
           <Alert variant="destructive">
             <AlertDescription>获取学校账号状态失败，请重新查询。</AlertDescription>
           </Alert>
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => void fetchStatus()}>
-            重新查询
-          </Button>
+          <Button type="button" variant="outline" className="min-h-11" onClick={retry}>重新查询</Button>
         </div>
       </SettingsCard>
     );
   }
 
-  if (!status) return null;
+  if (state.phase !== "ready") {
+    return (
+      <SettingsCard title="账号绑定">
+        {state.phase === "unbinding" ? <p role="status">正在解除绑定…</p> : <CquBindingSkeleton />}
+      </SettingsCard>
+    );
+  }
+
+  const { snapshot: status, success: actionSuccess, error: actionError } = state;
+  const handleUnbind = async () => {
+    const pending = status.bindStatus === "pending";
+    if (!confirm(pending
+      ? "取消本次绑定？已生成的密保邮箱将失效。如果你已在学校设置该邮箱，请先更换。"
+      : "解除学校账号绑定？\n\nCQU Moe 将删除已保存的学校登录信息，已授权的应用将无法再通过它访问学校服务。"
+    )) return;
+
+    setState({ phase: "unbinding" });
+    try {
+      await deleteBinding();
+    } catch {
+      // The server may already have disabled access while cleanup is pending.
+      setState({ phase: "checking-unbind" });
+      return;
+    }
+    const storage = progressStorage();
+    if (storage && session?.user.id) clearBindProgress(storage, session.user.id);
+    setState({
+      phase: "ready", polls: 0,
+      snapshot: { bindStatus: "unbound", sessionStatus: { status: "unbound" } },
+      success: pending ? "已取消本次绑定" : "已解除学校账号绑定",
+    });
+  };
 
   const studentId = "studentId" in status.sessionStatus ? status.sessionStatus.studentId : undefined;
   const sessionBadge = bindingView(status, requestedAction);
-  const action = statusError ? "retry" : sessionBadge.action;
+  const action = sessionBadge.action;
   const primary = action && action !== "retry" && action !== "manualLogin" ? bindingActions[action] : null;
   const recoveryLink = primary && (
     <Button asChild data-cqu-action className="min-h-11 w-full sm:w-auto">
@@ -333,13 +354,18 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
       {action === "retry" && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>
-            {statusError ? "无法刷新学校账号状态，仍显示上次结果。" : "学校登录状态查询失败，请重新查询。"}
-            <Button type="button" variant="outline" className="ml-3 min-h-11"
-              disabled={statusLoading} onClick={() => void fetchStatus()}>
+            学校登录状态查询失败，请重新查询。
+            <Button type="button" variant="outline" className="ml-3 min-h-11" onClick={retry}>
               重新查询
             </Button>
           </AlertDescription>
         </Alert>
+      )}
+      {state.polls >= MAX_LOGIN_POLLS && loginInProgress(status) && (
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <span role="status" className="text-sm">登录时间较长，已暂停自动查询。</span>
+          <Button type="button" variant="outline" className="min-h-11" onClick={retry}>重新查询</Button>
+        </div>
       )}
       {actionError && (
         <Alert variant="destructive" className="mb-4">
@@ -347,7 +373,7 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
         </Alert>
       )}
       {actionSuccess && (
-        <Alert className="mb-4 border-success/40 bg-success/10 text-success">
+        <Alert role="status" className="mb-4 border-success/40 bg-success/10 text-success">
           <AlertDescription className="text-success">{actionSuccess}</AlertDescription>
         </Alert>
       )}
@@ -355,9 +381,8 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
       {status.bindStatus === "deleting" ? (
         <div className="space-y-4">
           <Alert><AlertDescription>解绑尚未完成，学校访问已停用。</AlertDescription></Alert>
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => void handleUnbind()}
-            disabled={unbindLoading || statusLoading || statusError} aria-busy={unbindLoading}>
-            {unbindLoading ? "正在解除…" : "重试解绑"}
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => void handleUnbind()}>
+            重试解绑
           </Button>
         </div>
       ) : status.bindStatus === "unbound" ? (
@@ -368,7 +393,7 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
           {recoveryLink}
         </div>
       ) : (
-        <div className="school-binding divide-y divide-border" aria-busy={statusLoading}>
+        <div className="school-binding divide-y divide-border">
           <div className="pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -384,9 +409,13 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
             {recoveryLink && <div className="mt-4">{recoveryLink}</div>}
           </div>
 
-          {status.bindStatus === "pending" && status.address && (
+          {status.bindStatus === "pending" && (
             <div className="pb-4">
-              <BindingAddress address={status.address} />
+              {status.address && <BindingAddress address={status.address} />}
+              <Button type="button" variant="ghost" className="mt-2 min-h-11 text-destructive"
+                onClick={() => void handleUnbind()}>
+                取消本次绑定
+              </Button>
             </div>
           )}
 
@@ -419,11 +448,9 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
                 size="sm"
                 className={`${bindingManagementClassName} text-destructive hover:text-destructive`}
                 onClick={() => void handleUnbind()}
-                disabled={unbindLoading || statusLoading || statusError}
-                aria-busy={unbindLoading}
               >
                 <Unlink aria-hidden="true" />
-                <span aria-live="polite" aria-atomic="true">{unbindLoading ? "正在解除…" : "解除绑定"}</span>
+                解除绑定
               </Button>
             </div>
           </details>}

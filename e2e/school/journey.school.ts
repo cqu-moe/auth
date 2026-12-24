@@ -1,4 +1,5 @@
 import { selectEmail } from "../auth-fixture";
+import { checkTouchTargets } from '../touch-targets';
 import { test, beforeEach, afterEach, surfaceOf } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 import type { TestFixtures } from 'e2e';
@@ -92,6 +93,19 @@ test('school binding persists and returns an allowed business directory through 
   const snapshot = await browser.evaluate(async () => (await (await fetch('/api/v1/cqu/binding')).json()).data);
   expect(snapshot.bindStatus).toBe('active');
   expect(snapshot.sessionStatus.status).toBe('active');
+  if (process.env.AUTH_E2E_MOBILE) {
+    await app.open('/settings/cqu');
+    await screen.getByText('密保邮箱与绑定管理', { exact: true }).click();
+    const page = surfaceOf(authWebEngine)!.page();
+    await checkTouchTargets(page, {
+      实时验证码: page.getByRole('button', { name: '实时验证码' }),
+      绑定管理: page.getByText('密保邮箱与绑定管理', { exact: true }),
+      复制: page.getByRole('button', { name: '复制到剪贴板' }),
+      更换密保邮箱: page.getByRole('link', { name: /更换密保邮箱/ }),
+      重新登录: page.getByRole('link', { name: '重新登录学校账号' }),
+      解除绑定: page.getByRole('button', { name: '解除绑定' }),
+    });
+  }
   expect(await control('/directory')).toEqual({contractVersion:1,kind:'catalog',sourceType:'course_catalog',
     session:{id:'202610',name:'2099-2100秋'},items:[{id:'31',name:'合成电路',extra:'SYN101',courseCode:'SYN101'}]});
   expect(await control('/directory',{recipe:{sourceType:'admin_class'}})).toEqual({contractVersion:1,kind:'catalog',sourceType:'admin_class',

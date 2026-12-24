@@ -103,6 +103,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.useRealTimers();
   container.remove();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -193,7 +194,7 @@ it("does not offer another binding flow when an active account receives cqu=bind
   expect(container.querySelectorAll('a[href="/cqu/bind?repair=1"]')).toHaveLength(1);
 });
 
-it.each([undefined, "bind", "repair", "verify"] as const)("only resumes a pending binding with an address, entry=%s", async (hint) => {
+it.each([undefined, "bind", "repair", "verify"] as const)("offers resume and cancellation for a pending binding, entry=%s", async (hint) => {
   vi.mocked(fetch).mockImplementation(async () => bindingResponse("pending", "idle", { address: "token@cquotp.com" }));
   await renderSettings(hint ? `/settings?cqu=${hint}` : "/settings/cqu");
 
@@ -202,8 +203,56 @@ it.each([undefined, "bind", "repair", "verify"] as const)("only resumes a pendin
   expect(container.querySelectorAll('a[href="/cqu/bind"]')).toHaveLength(1);
   expect(container.querySelector('a[href="/cqu/bind?repair=1"]')).toBeNull();
   expect(container.querySelector("details")).toBeNull();
-  expect(actionButton("解除绑定")).toBeUndefined();
+  expect(actionButton("取消本次绑定")).toBeTruthy();
   expect(container.textContent).not.toContain("实时验证码");
+});
+
+it.each(["pending", "active"] as const)("uses the confirmed DELETE result for %s even if reads fail", async kind => {
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+  vi.stubGlobal("confirm", confirm);
+  let deletes = 0;
+  vi.mocked(fetch).mockImplementation(async (_, init) => {
+    if (init?.method === "DELETE") {
+      deletes++;
+      return new Response(null, { status: 204 });
+    }
+    if (deletes) return new Response(null, { status: 503 });
+    return bindingResponse(kind, kind === "active" ? "active" : "idle", { address: "token@cquotp.com" });
+  });
+  await renderSettings();
+  const progress = "cqu-bind-progress:current-user";
+  sessionStorage.setItem(progress, "pending");
+  const label = kind === "pending" ? "取消本次绑定" : "解除绑定";
+  await act(async () => { actionButton(label)?.click(); });
+  expect(deletes).toBe(0);
+  expect(sessionStorage.getItem(progress)).toBe("pending");
+  expect(container.textContent).toContain("token@cquotp.com");
+  await act(async () => { actionButton(label)?.click(); });
+  expect(deletes).toBe(1);
+  expect(sessionStorage.getItem(progress)).toBeNull();
+  expect(recoveryLink()?.textContent).toContain("绑定学校账号");
+  expect(container.textContent).toContain(kind === "pending" ? "已取消本次绑定" : "已解除学校账号绑定");
+  expect(container.textContent).not.toMatch(/已登录|实时验证码|token@|继续绑定|重新登录学校账号/);
+});
+
+it.each([true, false])("reconciles a failed DELETE with the server, status available=%s", async available => {
+  vi.stubGlobal("confirm", () => true);
+  let deleted = false;
+  let queried = false;
+  vi.mocked(fetch).mockImplementation(async (_, init) => {
+    if (init?.method === "DELETE") {
+      deleted = true;
+      return Response.json({ code: "UNBIND_FAILED", detail: "解绑尚未完成" }, { status: 503 });
+    }
+    if (!deleted) return bindingResponse();
+    queried = true;
+    return available ? bindingResponse("deleting") : new Response(null, { status: 503 });
+  });
+  await renderSettings();
+  await act(async () => { actionButton("解除绑定")?.click(); });
+  expect(queried).toBe(true);
+  expect(actionButton(available ? "重试解绑" : "重新查询")).toBeTruthy();
+  expect(container.textContent).not.toMatch(/已登录|实时验证码|token@|重新登录学校账号|已解除学校账号绑定/);
 });
 
 it("opens the email setup step when resuming a first binding from an old repair link", async () => {
@@ -245,7 +294,6 @@ it("requires a new query after the binding request fails before offering repair"
   expect(recoveryLink()).toBeNull();
   const retry = actionButton("重新查询");
   expect(retry).toBeTruthy();
-  expect(retry?.className).toContain("min-h-11");
 
   available = true;
   await act(async () => {
@@ -267,12 +315,52 @@ it("treats a failed session query as unknown instead of an expired active sessio
   expect(container.textContent).not.toContain("需要重新登录");
 });
 
-it.each(["binding", "relogging"] as const)("does not repair an active session while %s", async (session) => {
-  vi.mocked(fetch).mockImplementation(async () => bindingResponse("active", session));
+it.each([["binding", "active"], ["relogging", "expired"]])("rechecks %s until %s and then stops", async (session, next) => {
+  vi.useFakeTimers();
+  let reads = 0;
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("active", ++reads === 1 ? session : next));
   await renderSettings("/settings?cqu=repair");
   expect(container.textContent).toContain("正在登录");
   expect(recoveryLink()).toBeNull();
   expect(container.querySelector('a[href="/cqu/bind?repair=1"]')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(container.textContent).toContain(next === "active" ? "已登录" : "需要重新登录");
+  expect(recoveryLink()?.getAttribute("href")).toBe("/cqu/bind?repair=1");
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(reads).toBe(2);
+});
+
+it("bounds login polling, lets the user retry and cancels an outstanding read on unbind", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("confirm", () => true);
+  let reads = 0;
+  let finishRead: ((response: Response) => void) | undefined;
+  let hold = false;
+  vi.mocked(fetch).mockImplementation(async (_, init) => {
+    if (init?.method === "DELETE") return new Response(null, { status: 204 });
+    reads++;
+    if (hold) return new Promise<Response>(resolve => { finishRead = resolve; });
+    return bindingResponse("active", "relogging");
+  });
+  await renderSettings();
+  // Flush React effects between reads so the next poll can be scheduled.
+  for (let i = 0; i < 20 && !actionButton("重新查询"); i++) {
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+  }
+  expect(actionButton("重新查询")).toBeTruthy();
+  const count = reads;
+  expect(count).toBeGreaterThan(1);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(reads).toBe(count);
+  await act(async () => { actionButton("重新查询")?.click(); });
+  expect(reads).toBe(count + 1);
+  hold = true;
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(finishRead).toBeDefined();
+  await act(async () => { actionButton("解除绑定")?.click(); });
+  await act(async () => { finishRead?.(bindingResponse()); });
+  expect(recoveryLink()?.textContent).toContain("绑定学校账号");
+  expect(container.textContent).not.toContain("已登录");
 });
 
 it("does not offer repair for a revoked binding", async () => {
@@ -281,22 +369,6 @@ it("does not offer repair for a revoked binding", async () => {
   expect(recoveryLink()).toBeNull();
   expect(container.querySelector('a[href="/cqu/bind?repair=1"]')).toBeNull();
   expect(actionButton("解除绑定")).toBeTruthy();
-});
-
-it("keeps explicit 44px target classes independent of global school-binding CSS", async () => {
-  await renderSettings();
-  const targets = Array.from(container.querySelectorAll<HTMLElement>(
-    ".school-binding > button, .school-binding > div > button, .school-binding summary, .school-binding [role='group'] > a, .school-binding [role='group'] > button",
-  ));
-  expect(targets.length).toBeGreaterThan(2);
-  for (const target of targets) {
-    expect(target.className).toContain("min-h-11");
-  }
-  const managementActions = container.querySelectorAll(".school-binding [role='group'] > a, .school-binding [role='group'] > button");
-  expect(managementActions).toHaveLength(3);
-  for (const action of managementActions) {
-    expect(action.className).toContain("justify-start");
-  }
 });
 
 it.each([

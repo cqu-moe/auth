@@ -1,4 +1,5 @@
 import { selectEmail } from './auth-fixture';
+import { checkTouchTargets } from './touch-targets';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
 import { administrator, newMember, restore, request, setRole, userAction, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
@@ -229,6 +230,18 @@ test('administrator ban and unban change real access while self ban is rejected'
   const admin = await administrator(fixture);
   const member = await newMember(fixture);
   await restore(fixture, admin.cookies);
+  if (process.env.AUTH_E2E_MOBILE) {
+    const page = surface().page();
+    const row = page.locator('[data-admin-user]').filter({ hasText: member.user.email });
+    await userRow(fixture, member.user.email).getByRole('button', '更多').click();
+    await checkTouchTargets(page, {
+      角色: row.getByRole('combobox'),
+      权益: row.getByRole('button', { name: '权益' }),
+      更多: row.getByRole('button', { name: '更多' }),
+      重置认证: row.getByRole('button', { name: '重置认证' }),
+      封禁: row.getByRole('button', { name: '封禁' }),
+    });
+  }
   await userAction(fixture, member.user.email, '封禁');
   await expect(userRow(fixture, member.user.email)).toContainText('已封禁');
   await browser.reload();

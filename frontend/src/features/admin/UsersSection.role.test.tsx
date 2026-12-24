@@ -232,6 +232,51 @@ it("keeps loading isolated while different users are banned concurrently", async
   expect(secondBan.getAttribute("aria-busy")).toBe("false");
 });
 
+it.each(["success", "failure"])("ignores a stale list %s after concurrent bans", async (outcome) => {
+  const members = [member, anotherMember];
+  const list = (bannedCount: number) => Response.json({
+    data: members.map((user, index) => ({ ...user, banned: index < bannedCount })),
+    pagination: { page: 1, total: 2, totalPages: 1 },
+  });
+  const firstPatch = deferred<Response>();
+  const secondPatch = deferred<Response>();
+  const stale = deferred<Response>();
+  mocks.adminFetch.mockResolvedValueOnce(list(0))
+    .mockReturnValueOnce(firstPatch.promise)
+    .mockReturnValueOnce(secondPatch.promise)
+    .mockReturnValueOnce(stale.promise)
+    .mockResolvedValueOnce(list(2));
+  const root = await renderUi(createElement(UsersSection));
+  const rows = [...root.querySelectorAll<HTMLElement>("[data-admin-user]")];
+  for (const row of rows) await click(element("button[aria-busy]", row));
+  firstPatch.resolve(Response.json({ data: { banned: true } }));
+  await settleUi();
+  secondPatch.resolve(Response.json({ data: { banned: true } }));
+  await settleUi();
+  expect(rows.map(row => row.textContent?.includes("已封禁"))).toEqual([true, true]);
+  stale.resolve(outcome === "success" ? list(1) : new Response(null, { status: 503 }));
+  await settleUi();
+  expect(rows.map(row => row.textContent?.includes("已封禁"))).toEqual([true, true]);
+  expect(root.textContent).not.toContain("加载用户列表失败");
+});
+
+it("refreshes the current page when a previous page's mutation finishes", async () => {
+  const patch = deferred<Response>();
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") return patch.promise;
+    const page = path.includes("page=2") ? 2 : 1;
+    return Response.json({ data: [page === 1 ? member : anotherMember], pagination: { page, total: 21, totalPages: 2 } });
+  });
+  const root = await renderUi(createElement(UsersSection));
+  await click(element("[data-admin-user] button[aria-busy]", root));
+  await click([...root.querySelectorAll("button")].find(b => b.textContent === "下一页")!);
+  expect(root.textContent).toContain(anotherMember.name);
+  patch.resolve(Response.json({ data: { banned: true } }));
+  await settleUi();
+  expect(root.textContent).toContain(anotherMember.name);
+  expect(root.textContent).toContain("2 / 2");
+});
+
 it("bans and unbans with the v1 banned body and action-specific loading", async () => {
   const banPatch = deferred<Response>();
   const unbanPatch = deferred<Response>();
@@ -277,38 +322,4 @@ it("bans and unbans with the v1 banned body and action-specific loading", async 
     { banned: true },
     { banned: false },
   ]);
-});
-
-it("adds 44px mobile touch classes without applying them to desktop controls", async () => {
-  mocks.adminFetch.mockImplementation(async (path: string) => {
-    if (path.startsWith("/admin/users?")) {
-      return Response.json({
-        data: [member],
-        pagination: { page: 1, limit: 20, total: 21, totalPages: 2 },
-      });
-    }
-    throw new Error(`unexpected admin path: ${path}`);
-  });
-  await renderUi(createElement(UsersSection));
-  await settleUi();
-
-  const mobile = element<HTMLElement>('[class~="lg:hidden"]');
-  const desktop = element<HTMLElement>('[class~="lg:block"]');
-  const mobileButtons = [...mobile.querySelectorAll("button")];
-  expect(mobileButtons).toHaveLength(5);
-  for (const button of mobileButtons) {
-    expect(button.classList.contains("max-lg:min-h-11")).toBe(true);
-  }
-  for (const button of mobileButtons.filter((node) => node.getAttribute("role") !== "combobox")) {
-    expect(button.classList.contains("max-lg:min-w-11")).toBe(true);
-  }
-  for (const button of desktop.querySelectorAll("button")) {
-    expect(button.classList.contains("max-lg:min-h-11")).toBe(false);
-    expect(button.classList.contains("max-lg:min-w-11")).toBe(false);
-  }
-  for (const label of ["上一页", "下一页"]) {
-    const button = [...document.querySelectorAll("button")].find((node) => node.textContent === label);
-    expect(button?.classList.contains("max-lg:min-h-11")).toBe(true);
-    expect(button?.classList.contains("max-lg:min-w-11")).toBe(true);
-  }
 });

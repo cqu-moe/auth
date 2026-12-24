@@ -3,7 +3,7 @@ import { AccountRecovery } from "./AccountRecovery";
 // 表单态/矩阵实现见 components/EntitlementFields。保存为整组替换(full replace):
 // 仅把勾选的 flag 与非空 quota 发给 PUT,未勾/空缺省即「false / 无限」。
 // 预设从 GET /admin/entitlement-presets 读(管理台「权益预设」页可编辑)。
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Ban, ChevronDown, ShieldCheck } from "lucide-react";
 import {
   ActionButton,
@@ -56,7 +56,7 @@ interface UsersResponse {
 type UserAction = "role" | "banned";
 type UserActionLoading = Partial<Record<string, UserAction>>;
 
-const MOBILE_TOUCH_TARGET_CLASS = "max-lg:min-h-11 max-lg:min-w-11";
+const MOBILE_TOUCH_TARGET_CLASS = "max-lg:h-11 max-lg:min-w-11";
 
 // 角色的展示元数据:权限说明。值与 shared/user-roles.ts 的 USER_ROLE_OPTIONS 对齐。
 const ROLE_META: Record<string, { hint: string }> = {
@@ -92,13 +92,18 @@ export function UsersSection() {
   const [entitlementUser, setEntitlementUser] = useState<User | null>(null);
   const [roleChange, setRoleChange] = useState<{ user: User; role: string } | null>(null);
 
-  const fetchUsers = useCallback(async (page = 1) => {
+  // Mutations can finish after navigation. Always refresh the most recently requested page.
+  const listRequest = useRef({ page: 1 });
+  const fetchUsers = useCallback(async (page = listRequest.current.page) => {
+    const request = { page };
+    listRequest.current = request;
     setRefreshing(true);
     setError("");
     try {
       const res = await adminFetch(`/admin/users?page=${page}&limit=20`);
-      if (res.ok) {
-        const data = await res.json() as UsersResponse;
+      const data: UsersResponse | null = res.ok ? await res.json() : null;
+      if (listRequest.current !== request) return;
+      if (data) {
         setUsers(data.data);
         setPagination({ page, total: data.pagination.total, totalPages: data.pagination.totalPages });
         setHasLoaded(true);
@@ -106,10 +111,12 @@ export function UsersSection() {
         setError("加载用户列表失败");
       }
     } catch {
-      setError("网络错误，请稍后重试");
+      if (listRequest.current === request) setError("网络错误，请稍后重试");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (listRequest.current === request) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -131,7 +138,7 @@ export function UsersSection() {
         body: JSON.stringify(payload),
       });
       if (res.ok) {
-        await fetchUsers(pagination.page);
+        await fetchUsers();
       } else if (res.status === 409) {
         setError(await adminErrorMessage(res, "操作失败，请稍后重试"));
       } else {
@@ -195,8 +202,8 @@ export function UsersSection() {
         onChange={value => { if (value !== user.role) setRoleChange({ user, role: value }); }}
         disabled={disabled}
         aria-label={`${user.name} 的角色`}
-        size="sm"
-        className={mobile ? "min-w-0 flex-1 max-lg:min-h-11 px-2" : undefined}
+        size={mobile ? "default" : "sm"}
+        className={mobile ? "min-w-0 flex-1 min-h-11 px-2" : undefined}
       />
     );
     const entitlement = (
@@ -382,10 +389,9 @@ export function EntitlementPanel({
   canEditQuota: boolean;
   onClose: () => void;
 }) {
-  const [form, setForm] = useState<EntitlementForm>({});
-  const [initLoading, setInitLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  // A full replacement is safe only after reading the latest post-write snapshot.
+  const [form, setForm] = useState<EntitlementForm | null>(null);
+  const [refreshing, setRefreshing] = useState(true);
   const [saving, setSaving] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
   const [presets, setPresets] = useState<EntitlementPreset[]>([]);
@@ -395,6 +401,7 @@ export function EntitlementPanel({
 
   const load = useCallback(async () => {
     setRefreshing(true);
+    setForm(null);
     setError("");
     try {
       const [res, presetsRes] = await Promise.all([
@@ -403,8 +410,8 @@ export function EntitlementPanel({
       ]);
       if (res.ok) {
         const data = (await res.json()) as { data: EntitlementRow[] };
-        setForm(formFromItems(data.data ?? []));
-        setLoaded(true);
+        if (!Array.isArray(data.data)) throw new Error("Invalid entitlements response");
+        setForm(formFromItems(data.data));
       } else {
         setError(await adminErrorMessage(res, "加载权益失败"));
       }
@@ -419,7 +426,6 @@ export function EntitlementPanel({
     } catch {
       setError("网络错误，请稍后重试");
     } finally {
-      setInitLoading(false);
       setRefreshing(false);
     }
   }, [user.id]);
@@ -429,6 +435,7 @@ export function EntitlementPanel({
   }, [load]);
 
   const handleSave = async () => {
+    if (!form || refreshing || saving || applyingPreset) return;
     setError("");
     setSuccess("");
     const invalid = validateEntitlementForm(form);
@@ -465,7 +472,7 @@ export function EntitlementPanel({
   };
 
   const handleApplyPreset = async () => {
-    if (!preset) return;
+    if (!form || refreshing || saving || applyingPreset || !preset) return;
     setError("");
     setSuccess("");
     setApplyingPreset(true);
@@ -498,8 +505,8 @@ export function EntitlementPanel({
       onClose={onClose}
       title="用户权益"
       description={`${user.name} · ${user.email}`}
-      error={loaded ? error : undefined}
-      success={success}
+      error={form ? error : undefined}
+      success={form ? success : undefined}
       footer={
         <>
             <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">保存会替换该用户的整组权益。</p>
@@ -509,7 +516,7 @@ export function EntitlementPanel({
             <ActionButton
               type="button"
               onClick={handleSave}
-              disabled={!loaded || refreshing || applyingPreset}
+              disabled={!form || refreshing || applyingPreset}
               state={saving ? "loading" : "idle"}
               labels={{
                 idle: "保存",
@@ -522,30 +529,22 @@ export function EntitlementPanel({
       }
     >
       <div className="space-y-5">
-        {initLoading ? (
+        {refreshing ? (
           <UserEntitlementsSkeleton canEditQuota={canEditQuota} />
-        ) : error && !loaded ? (
+        ) : !form ? (
           <PageState
             state="error"
-            title="加载权益失败"
-            description={error}
+            title={success ? `${success}，刷新权益失败` : "加载权益失败"}
+            description={success ? "请重新查询最新权益，无需重复提交。" : error}
             action={
-              <Button
-                disabled={refreshing}
-                onClick={() => {
-                  setInitLoading(true);
-                  void load();
-                }}
-              >
-                重试
-              </Button>
+              <Button onClick={() => void load()}>{success ? "重新查询" : "重试"}</Button>
             }
           />
         ) : (
           <fieldset
             className="min-w-0 space-y-5"
-            aria-busy={refreshing}
-            disabled={refreshing}
+            aria-busy={saving || applyingPreset}
+            disabled={saving || applyingPreset}
           >
             {presets.length > 0 && (
               <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3 sm:flex-row sm:items-end">
@@ -582,7 +581,11 @@ export function EntitlementPanel({
             <div className="border-t border-border pt-4">
               <EntitlementMatrix
                 form={form}
-                onChange={setForm}
+                onChange={(next) => {
+                  setSuccess("");
+                  setError("");
+                  setForm(next);
+                }}
                 quickloginPolicyReadOnly
                 inheritedKeys={canAccessAdmin(user.role)
                   ? ["feed.admin"]
@@ -592,7 +595,7 @@ export function EntitlementPanel({
             {canEditQuota && (
               <QuotaEditor
                 userId={user.id}
-                onSaved={(deviceLimit) => setForm((current) => ({
+                onSaved={(deviceLimit) => setForm((current) => current && ({
                   ...current,
                   "cqu.quicklogin_device_limit": { quota: String(deviceLimit) },
                 }))}

@@ -39,9 +39,13 @@ const statusBadge: Record<InvitationStatus, { label: string; variant: string }> 
   revoked: { label: "已撤销", variant: "badge-destructive" },
 };
 
+function canCopyInvitation(status: InvitationStatus) {
+  return status === "active" || status === "in_use";
+}
+
 export function InvitationsSection() {
   const [invitations, setInvitations] = useState<UiInvitation[]>([]);
-  const [created, setCreated] = useState<CreatedRegistrationInvitation | null>(null);
+  const [created, setCreated] = useState<Pick<CreatedRegistrationInvitation, "code" | "registrationUrl"> | null>(null);
   const [loading, setLoading] = useState(true);
   const [hasLoaded, setHasLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -134,7 +138,10 @@ export function InvitationsSection() {
         return;
       }
       const body = (await res.json()) as { data: CreatedRegistrationInvitation };
-      setCreated(body.data);
+      // POST is authoritative even when the following list read fails.
+      const { code, registrationUrl } = body.data;
+      setCreated({ code, registrationUrl });
+      setInvitations(current => [body.data, ...current.filter(item => item.code !== code)]);
       await fetchInvitations();
     } catch {
       setError("网络错误，请稍后重试");
@@ -166,6 +173,10 @@ export function InvitationsSection() {
       setRevoking(null);
     }
   };
+
+  const canCopyCreated = created && invitations.some(item =>
+    item.code === created.code && canCopyInvitation(item.status)
+  );
 
   if (loading) {
     return (
@@ -255,7 +266,7 @@ export function InvitationsSection() {
         </Alert>
       )}
 
-      {created && (
+      {canCopyCreated && (
         <div className="rounded-lg border border-link/40 bg-link/10 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -285,7 +296,7 @@ export function InvitationsSection() {
           {invitations.map((invitation) => {
             const { code, status } = invitation;
             const meta = statusBadge[status];
-            const canCopy = status === "active" || status === "in_use";
+            const canCopy = canCopyInvitation(status);
             const canRevoke = status === "active" || status === "expired";
             return (
               <InvitationRow

@@ -23,6 +23,7 @@ import {
   bindScreen,
   clearBindProgress,
   parseBindingSnapshot,
+  progressStorage,
   readBindProgress,
   writeBindProgress,
   type BindingSnapshot,
@@ -65,14 +66,6 @@ async function fetchBindingSnapshot(signal: AbortSignal): Promise<BindingSnapsho
   } catch (error) {
     if (error instanceof ApiError) throw new BindingRequestError(error.status);
     throw error;
-  }
-}
-
-function progressStorage(): Storage | null {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return null;
   }
 }
 

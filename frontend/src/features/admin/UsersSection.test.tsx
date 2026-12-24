@@ -105,6 +105,41 @@ it("shows failed saves and a successful retry beside the dialog actions without 
   await click(button(document, "保存"));
   expect(actions?.querySelector('[role="alert"]')).toBeNull();
   expect(actions?.querySelector('[role="status"]')?.textContent).toBe("已保存");
+  await click(checkbox(document, "通知存档访问"));
+  expect([...actions!.querySelectorAll('[role="status"]')].map(node => node.textContent)).not.toContain("已保存");
+});
+
+it.each([
+  ["PATCH", 503], ["PUT", 503], ["PATCH", 200],
+] as const)("blocks stale edits after %s succeeds and refresh returns invalid data (%i)", async (method, status) => {
+  const user = { id: "user-a", name: "测试用户", email: "user-a@example.com", role: "user",
+    banned: false, createdAt: "2026-09-12T00:00:00.000Z" };
+  const feed = { subsystem: "feed", capability: "access", value: "1" };
+  let reads = 0;
+  const writes: string[] = [];
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (path === "/admin/entitlement-presets") return Response.json({ data: [{ name: "通知存档", items: [feed] }] });
+    if (init?.method === "PATCH" || init?.method === "PUT") {
+      writes.push(init.method);
+      return Response.json({ data: {} });
+    }
+    reads++;
+    if (reads === 2) return Response.json({}, { status });
+    return Response.json({ data: reads === 1 ? [] : [feed] });
+  });
+  await renderUi(createElement(EntitlementPanel, { user, canEditQuota: false, onClose: vi.fn() }));
+  if (method === "PUT") await click(checkbox(document, "通知存档访问"));
+  await click(button(document, method === "PUT" ? "保存" : "套用"));
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const result = method === "PUT" ? "已保存" : "已套用预设「通知存档」";
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(`${result}，刷新权益失败`);
+  expect(button(dialog, "保存").disabled).toBe(true);
+  expect(dialog.querySelector('input[type="checkbox"]')).toBeNull();
+  expect(dialog.querySelector('[aria-label="选择要套用的预设"]')).toBeNull();
+  await click(button(dialog, "重新查询"));
+  expect(writes).toEqual([method]);
+  expect(checkbox(dialog, "通知存档访问").checked).toBe(true);
+  expect(button(dialog, "保存").disabled).toBe(false);
 });
 
 describe("admin QuickLogin quota integration", () => {
