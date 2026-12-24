@@ -104,8 +104,13 @@ export default function Login() {
           });
           return;
         }
+        if (error.status === 429) {
+          setError(String(error.code) === "PASSWORD_RATE_LIMITED" && error.message
+            ? error.message
+            : "登录尝试过于频繁，请稍后重试。");
+          return;
+        }
         setError(error.code === "INVALID_EMAIL_OR_PASSWORD" ? "邮箱或密码不正确，请检查后重试。"
-          : error.status === 429 ? "登录尝试过于频繁，请稍后重试。"
           : error.message ?? "登录失败，请检查邮箱和密码");
         return;
       }

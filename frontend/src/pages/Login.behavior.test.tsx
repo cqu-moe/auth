@@ -56,6 +56,18 @@ async function submit(ui: HTMLElement) {
 }
 
 describe("password login safety verification", () => {
+  it.each([
+    ["PASSWORD_RATE_LIMITED", "密码提交次数过多，请在 60 秒后重试", "密码提交次数过多，请在 60 秒后重试"],
+    ["TOO_MANY_REQUESTS", "Too Many Requests", "登录尝试过于频繁，请稍后重试。"],
+  ])("shows the appropriate retry guidance for %s", async (code, message, expected) => {
+    authClient.signIn.email.mockResolvedValueOnce({ error: { status: 429, code, message } });
+    const ui = await renderLogin();
+    await submit(ui);
+    await act(async () => widgets[0].callback("fresh-token"));
+    expect(ui.querySelector("#login-error")?.textContent).toBe(expected);
+    expect(ui.querySelector("#password")?.getAttribute("aria-describedby")).toBe("login-error");
+  });
+
   it("waits for a slow challenge, announces manual interaction, and submits one captured form once", async () => {
     const ui = await renderLogin();
     expect(widgets[0].appearance).toBe("interaction-only");
