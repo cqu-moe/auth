@@ -14,6 +14,7 @@ vi.mock("../components/Layout", () => ({
 
 vi.mock("../components/AccountProfileSection", () => ({ default: () => <span>账户信息</span> }));
 vi.mock("../components/PasskeySettings", () => ({ default: () => null }));
+vi.mock("../lib/api/binding-events", () => ({ openBindingEvents: () => ({ close: vi.fn() }) }));
 const quickloginProps = vi.hoisted(() => vi.fn());
 vi.mock("../components/quicklogin/QuickloginSettings", () => ({
   default: (props: unknown) => { quickloginProps(props); return null; },
@@ -33,14 +34,18 @@ vi.mock("../lib/posthog", () => ({ syncPostHogIdentity: vi.fn(), syncPostHogRepl
 let container: HTMLDivElement;
 let root: Root;
 
-function bindingResponse(bindStatus: "active" | "unbound" | "deleting" = "active", session = "active") {
+function bindingResponse(
+  bindStatus: "active" | "unbound" | "deleting" | "pending" | "revoked" = "active",
+  session = "active",
+  options: { address?: string; studentId?: string; sessionError?: boolean } = {},
+) {
   return new Response(JSON.stringify({
     data: {
-      address: bindStatus === "active" ? "token@cquotp.com" : undefined,
+      address: options.address ?? (bindStatus === "active" ? "token@cquotp.com" : undefined),
       bindStatus,
-      sessionStatus: bindStatus === "active"
-        ? { status: session, studentId: "20260001" }
-        : { status: "idle" },
+      sessionStatus: options.sessionError
+        ? { error: true }
+        : { status: session, studentId: options.studentId ?? "20260001" },
     },
   }), {
     status: 200,
@@ -62,6 +67,15 @@ async function renderSettings(path = "/settings/cqu") {
 function actionLink(label: string) {
   return Array.from(container.querySelectorAll("a"))
     .find((link) => link.textContent?.includes(label));
+}
+
+function recoveryLink() {
+  return container.querySelector<HTMLAnchorElement>("[data-cqu-action]");
+}
+
+function actionButton(label: string) {
+  return Array.from(container.querySelectorAll("button"))
+    .find((button) => button.textContent?.includes(label));
 }
 
 beforeEach(() => {
@@ -137,6 +151,7 @@ describe("CQU binding settings actions", () => {
     await renderSettings();
     expect(container.textContent).toContain("重试解绑");
     expect(container.textContent).not.toMatch(/已登录|重新登录学校账号|实时验证码/);
+    expect(recoveryLink()).toBeNull();
   });
 
   it("keeps the binding when the user cancels the destructive action", async () => {
@@ -157,14 +172,132 @@ describe("CQU binding settings actions", () => {
   });
 });
 
-it.each([["bind", "/cqu/bind"], ["repair", "/cqu/bind?repair=1"], ["verify", "/cqu/bind?repair=1"]])("routes cqu=%s to an explicit recovery link without mutating", async (hint, target) => {
+it.each([
+  ["bind", "unbound", "/cqu/bind", "绑定学校账号"],
+  ["repair", "active", "/cqu/bind?repair=1", "重新登录学校账号"],
+  ["verify", "active", "/cqu/bind?repair=1", "完成学校验证"],
+] as const)("routes cqu=%s through one snapshot-approved recovery link without mutating", async (hint, bindStatus, target, label) => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse(bindStatus));
   await renderSettings(`/settings?cqu=${hint}`);
-  const link = container.querySelector('[data-cqu-action]');
+  const link = recoveryLink();
   expect(link?.getAttribute("href")).toBe(target);
+  expect(link?.textContent).toContain(label);
   expect(container.querySelectorAll(`a[href="${target}"]`)).toHaveLength(1);
   expect(vi.mocked(fetch).mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
 });
 
+it("does not offer another binding flow when an active account receives cqu=bind", async () => {
+  await renderSettings("/settings?cqu=bind");
+  expect(recoveryLink()).toBeNull();
+  expect(container.textContent).not.toContain("绑定学校账号");
+  expect(container.querySelectorAll('a[href="/cqu/bind?repair=1"]')).toHaveLength(1);
+});
+
+it.each([undefined, "bind", "repair", "verify"] as const)("only resumes a pending binding with an address, entry=%s", async (hint) => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("pending", "idle", { address: "token@cquotp.com" }));
+  await renderSettings(hint ? `/settings?cqu=${hint}` : "/settings/cqu");
+
+  expect(recoveryLink()?.textContent).toContain("继续绑定");
+  expect(recoveryLink()?.getAttribute("href")).toBe("/cqu/bind");
+  expect(container.querySelectorAll('a[href="/cqu/bind"]')).toHaveLength(1);
+  expect(container.querySelector('a[href="/cqu/bind?repair=1"]')).toBeNull();
+  expect(container.querySelector("details")).toBeNull();
+  expect(actionButton("解除绑定")).toBeUndefined();
+  expect(container.textContent).not.toContain("实时验证码");
+});
+
+it("opens the email setup step when resuming a first binding from an old repair link", async () => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("pending", "idle", { address: "token@cquotp.com" }));
+  await renderSettings("/settings/cqu?cqu=repair");
+  await act(async () => { recoveryLink()?.click(); });
+  await act(async () => { await vi.dynamicImportSettled(); });
+  expect(window.location.pathname).toBe("/cqu/bind");
+  expect(container.textContent).toContain("设置密保邮箱");
+  expect(container.querySelector("#bind-studentId")).toBeNull();
+});
+
+it.each(["repair", "verify"] as const)("only retries unbinding while deleting, entry=%s", async (hint) => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("deleting"));
+  await renderSettings(`/settings?cqu=${hint}`);
+  expect(recoveryLink()).toBeNull();
+  expect(actionButton("重试解绑")).toBeTruthy();
+  expect(container.querySelector("details")).toBeNull();
+  expect(container.textContent).not.toMatch(/重新登录学校账号|完成学校验证|实时验证码/);
+});
+
+it("offers only binding when an unbound account receives cqu=verify", async () => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("unbound", "unbound"));
+  await renderSettings("/settings?cqu=verify");
+  expect(recoveryLink()?.textContent).toContain("绑定学校账号");
+  expect(recoveryLink()?.getAttribute("href")).toBe("/cqu/bind");
+  expect(container.textContent).not.toContain("完成学校验证");
+  expect(container.querySelector('a[href="/cqu/bind?repair=1"]')).toBeNull();
+});
+
+it("requires a new query after the binding request fails before offering repair", async () => {
+  let available = false;
+  vi.mocked(fetch).mockImplementation(async () => available
+    ? bindingResponse("active", "expired")
+    : Response.json({ error: "unavailable" }, { status: 500 }));
+  await renderSettings("/settings?cqu=repair");
+
+  expect(container.textContent).toContain("获取学校账号状态失败");
+  expect(recoveryLink()).toBeNull();
+  const retry = actionButton("重新查询");
+  expect(retry).toBeTruthy();
+  expect(retry?.className).toContain("min-h-11");
+
+  available = true;
+  await act(async () => {
+    retry?.click();
+    await vi.dynamicImportSettled();
+  });
+  expect(recoveryLink()?.getAttribute("href")).toBe("/cqu/bind?repair=1");
+});
+
+it("treats a failed session query as unknown instead of an expired active session", async () => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("active", "idle", { sessionError: true }));
+  await renderSettings("/settings?cqu=repair");
+
+  expect(container.textContent).toContain("状态未知");
+  expect(container.textContent).toContain("学校登录状态查询失败");
+  expect(actionButton("重新查询")).toBeTruthy();
+  expect(recoveryLink()).toBeNull();
+  expect(actionLink("重新登录学校账号")).toBeUndefined();
+  expect(container.textContent).not.toContain("需要重新登录");
+});
+
+it.each(["binding", "relogging"] as const)("does not repair an active session while %s", async (session) => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("active", session));
+  await renderSettings("/settings?cqu=repair");
+  expect(container.textContent).toContain("正在登录");
+  expect(recoveryLink()).toBeNull();
+  expect(container.querySelector('a[href="/cqu/bind?repair=1"]')).toBeNull();
+});
+
+it("does not offer repair for a revoked binding", async () => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("revoked", "revoked", { address: "token@cquotp.com" }));
+  await renderSettings("/settings?cqu=repair");
+  expect(recoveryLink()).toBeNull();
+  expect(container.querySelector('a[href="/cqu/bind?repair=1"]')).toBeNull();
+  expect(actionButton("解除绑定")).toBeTruthy();
+});
+
+it("keeps explicit 44px target classes independent of global school-binding CSS", async () => {
+  await renderSettings();
+  const targets = Array.from(container.querySelectorAll<HTMLElement>(
+    ".school-binding > button, .school-binding > div > button, .school-binding summary, .school-binding [role='group'] > a, .school-binding [role='group'] > button",
+  ));
+  expect(targets.length).toBeGreaterThan(2);
+  for (const target of targets) {
+    expect(target.className).toContain("min-h-11");
+  }
+  const managementActions = container.querySelectorAll(".school-binding [role='group'] > a, .school-binding [role='group'] > button");
+  expect(managementActions).toHaveLength(3);
+  for (const action of managementActions) {
+    expect(action.className).toContain("justify-start");
+  }
+});
 
 it.each([
   ["/settings?quickloginDevice=device-a&quickloginReconnect=1", "device-a"],

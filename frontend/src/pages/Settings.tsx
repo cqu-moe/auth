@@ -17,18 +17,45 @@ import QuickloginSettings from "../components/quicklogin/QuickloginSettings";
 import CopyButton from "../components/CopyButton";
 import BindingAddress from "../components/BindingAddress";
 import BindingConnectionStatus from "../components/BindingConnectionStatus";
+import type { BindingSnapshot } from "../lib/api/types";
+import "./Settings.css";
 
-interface CquSessionStatus {
-  status?: string;
-  studentId?: string;
-  error?: boolean;
+const bindingActions = {
+  bind: { to: "/cqu/bind", label: "绑定学校账号" },
+  resume: { to: "/cqu/bind", label: "继续绑定" },
+  repair: { to: "/cqu/bind?repair=1", label: "重新登录学校账号" },
+  verify: { to: "/cqu/bind?repair=1", label: "完成学校验证" },
+};
+
+interface BindingView {
+  label: string;
+  variant: "success" | "warning" | "muted" | "info";
+  action?: keyof typeof bindingActions | "manualLogin" | "retry";
 }
 
-interface CquBindStatus {
-  address?: string;
-  bindStatus: "pending" | "active" | "revoked" | "deleting" | "unbound";
-  sessionStatus: CquSessionStatus;
+// A plugin link can request a specific login flow only for an active binding.
+function bindingView({ bindStatus, sessionStatus, address }: BindingSnapshot, hint: string | null): BindingView {
+  if (bindStatus === "deleting") return { label: "解绑中", variant: "muted" };
+  if (bindStatus === "revoked") return { label: "已停用", variant: "warning" };
+  if ("error" in sessionStatus) return { label: "状态未知", variant: "muted", action: "retry" };
+  if (bindStatus === "unbound") return { label: "未绑定", variant: "muted", action: "bind" };
+
+  const inProgress = sessionStatus.status === "binding" || sessionStatus.status === "relogging";
+  if (bindStatus === "pending") {
+    return {
+      label: inProgress ? "正在登录" : "等待完成绑定",
+      variant: inProgress ? "info" : "muted",
+      action: address ? "resume" : "bind",
+    };
+  }
+  if (inProgress) return { label: "正在登录", variant: "info" };
+  if (sessionStatus.status === "active") {
+    return { label: "已登录", variant: "success", action: hint === "verify" || hint === "repair" ? hint : "manualLogin" };
+  }
+  return { label: "需要重新登录", variant: "warning", action: hint === "verify" ? "verify" : "repair" };
 }
+
+const bindingManagementClassName = "min-h-11 justify-start";
 
 type WsState = "idle" | "connecting" | "open" | "closed" | "error" | "failed";
 
@@ -148,7 +175,7 @@ function LiveCodeSection() {
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex min-h-13 w-full items-center justify-between text-left"
+        className="flex min-h-11 w-full items-center justify-between text-left"
         aria-expanded={open}
       >
         <span className="flex items-center gap-2">
@@ -216,8 +243,8 @@ function LiveCodeSection() {
   );
 }
 
-function CquBindingSection({ primaryAction }: { primaryAction?: string }) {
-  const [status, setStatus] = useState<CquBindStatus | null>(null);
+function CquBindingSection({ requestedAction }: { requestedAction: string | null }) {
+  const [status, setStatus] = useState<BindingSnapshot | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState(false);
   const [unbindLoading, setUnbindLoading] = useState(false);
@@ -226,9 +253,9 @@ function CquBindingSection({ primaryAction }: { primaryAction?: string }) {
 
   const fetchStatus = async () => {
     setStatusLoading(true);
-    setStatusError(false);
     try {
-      setStatus(await getBinding() as CquBindStatus);
+      setStatus(await getBinding());
+      setStatusError(false);
     } catch {
       setStatusError(true);
     } finally {
@@ -276,33 +303,44 @@ function CquBindingSection({ primaryAction }: { primaryAction?: string }) {
       <SettingsCard title="账号绑定">
         <div className="space-y-4">
           <Alert variant="destructive">
-            <AlertDescription>获取绑定状态失败，请稍后重试。</AlertDescription>
+            <AlertDescription>获取学校账号状态失败，请重新查询。</AlertDescription>
           </Alert>
-          <Button type="button" variant="outline" onClick={() => void fetchStatus()}>
-            重新加载
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => void fetchStatus()}>
+            重新查询
           </Button>
         </div>
       </SettingsCard>
     );
   }
 
-  const isBound = status != null && status.bindStatus !== "unbound";
-  const hasSessionError = status?.sessionStatus?.error === true;
-  const sessionActive = !hasSessionError && status?.sessionStatus?.status === "active";
-  const studentId = status?.sessionStatus?.studentId;
+  if (!status) return null;
 
-  type BadgeVariant = "success" | "warning" | "muted";
-  const sessionBadge: { label: string; variant: BadgeVariant } = hasSessionError
-    ? { label: "状态未知", variant: "muted" }
-    : sessionActive
-    ? { label: "已登录", variant: "success" }
-    : { label: "需要重新登录", variant: "warning" };
+  const studentId = "studentId" in status.sessionStatus ? status.sessionStatus.studentId : undefined;
+  const sessionBadge = bindingView(status, requestedAction);
+  const action = statusError ? "retry" : sessionBadge.action;
+  const primary = action && action !== "retry" && action !== "manualLogin" ? bindingActions[action] : null;
+  const recoveryLink = primary && (
+    <Button asChild data-cqu-action className="min-h-11 w-full sm:w-auto">
+      <Link to={primary.to}>
+        {action === "bind" && <Link2 aria-hidden="true" />}
+        {primary.label}
+      </Link>
+    </Button>
+  );
 
   return (
     <SettingsCard title="账号绑定">
-      {statusError && <Alert variant="destructive" className="mb-4">
-        <AlertDescription>无法刷新绑定状态，仍显示上次结果。<Button type="button" variant="outline" className="ml-3" disabled={statusLoading} onClick={() => void fetchStatus()}>重新加载</Button></AlertDescription>
-      </Alert>}
+      {action === "retry" && (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>
+            {statusError ? "无法刷新学校账号状态，仍显示上次结果。" : "学校登录状态查询失败，请重新查询。"}
+            <Button type="button" variant="outline" className="ml-3 min-h-11"
+              disabled={statusLoading} onClick={() => void fetchStatus()}>
+              重新查询
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
       {actionError && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>{actionError}</AlertDescription>
@@ -314,15 +352,22 @@ function CquBindingSection({ primaryAction }: { primaryAction?: string }) {
         </Alert>
       )}
 
-      {status?.bindStatus === "deleting" ? (
+      {status.bindStatus === "deleting" ? (
         <div className="space-y-4">
           <Alert><AlertDescription>解绑尚未完成，学校访问已停用。</AlertDescription></Alert>
-          <Button type="button" variant="outline" onClick={() => void handleUnbind()}
-            disabled={unbindLoading || statusLoading} aria-busy={unbindLoading}>
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => void handleUnbind()}
+            disabled={unbindLoading || statusLoading || statusError} aria-busy={unbindLoading}>
             {unbindLoading ? "正在解除…" : "重试解绑"}
           </Button>
         </div>
-      ) : isBound ? (
+      ) : status.bindStatus === "unbound" ? (
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            绑定后，CQU Moe 会保持学校账号登录，让你授权的应用以你的身份访问教务、图书馆等服务。
+          </p>
+          {recoveryLink}
+        </div>
+      ) : (
         <div className="school-binding divide-y divide-border" aria-busy={statusLoading}>
           <div className="pb-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -336,24 +381,26 @@ function CquBindingSection({ primaryAction }: { primaryAction?: string }) {
                 {sessionBadge.label}
               </span>
             </div>
-            {!sessionActive && primaryAction !== "/cqu/bind?repair=1" && (
-              <Button asChild className="mt-4 w-full sm:w-auto">
-                <Link to="/cqu/bind?repair=1">重新登录学校账号</Link>
-              </Button>
-            )}
+            {recoveryLink && <div className="mt-4">{recoveryLink}</div>}
           </div>
+
+          {status.bindStatus === "pending" && status.address && (
+            <div className="pb-4">
+              <BindingAddress address={status.address} />
+            </div>
+          )}
 
           {status.bindStatus === "active" && <LiveCodeSection />}
 
-          <details className="group">
-            <summary className="flex min-h-13 cursor-pointer list-none items-center gap-2 text-sm font-medium">
+          {(status.bindStatus === "active" || status.bindStatus === "revoked") && <details className="group">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-sm font-medium">
               <Settings2 size={18} aria-hidden="true" className="text-muted-foreground" />
               密保邮箱与绑定管理
               <ChevronDown size={16} aria-hidden="true" className="disclosure-chevron ml-auto text-muted-foreground group-open:rotate-180" />
             </summary>
             {status.address && <BindingAddress address={status.address} />}
             <div className="mt-2 flex flex-col gap-1 sm:flex-row sm:flex-wrap" role="group" aria-label="CQU 绑定操作">
-              <Button asChild variant="ghost" size="sm">
+              <Button asChild variant="ghost" size="sm" className={bindingManagementClassName}>
                 <a href="https://self.cqu.edu.cn/cas-success/safe-center/email-bind-way/rebind"
                   target="_blank" rel="noopener noreferrer">
                   <ExternalLink aria-hidden="true" />
@@ -361,37 +408,25 @@ function CquBindingSection({ primaryAction }: { primaryAction?: string }) {
                   <span className="sr-only">（在新标签页打开）</span>
                 </a>
               </Button>
-              {sessionActive && primaryAction !== "/cqu/bind?repair=1" && (
-                <Button asChild variant="ghost" size="sm">
-                  <Link to="/cqu/bind?repair=1"><LogIn aria-hidden="true" />重新登录学校账号</Link>
+              {action === "manualLogin" && (
+                <Button asChild variant="ghost" size="sm" className={bindingManagementClassName}>
+                  <Link to={bindingActions.repair.to}><LogIn aria-hidden="true" />{bindingActions.repair.label}</Link>
                 </Button>
               )}
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="text-destructive hover:text-destructive"
+                className={`${bindingManagementClassName} text-destructive hover:text-destructive`}
                 onClick={() => void handleUnbind()}
-                disabled={unbindLoading || statusLoading}
+                disabled={unbindLoading || statusLoading || statusError}
                 aria-busy={unbindLoading}
               >
                 <Unlink aria-hidden="true" />
                 <span aria-live="polite" aria-atomic="true">{unbindLoading ? "正在解除…" : "解除绑定"}</span>
               </Button>
             </div>
-          </details>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            绑定后，CQU Moe 会保持学校账号登录，让你授权的应用以你的身份访问教务、图书馆等服务。
-          </p>
-          {primaryAction !== "/cqu/bind" && <Button asChild>
-            <Link to="/cqu/bind">
-              <Link2 aria-hidden="true" />
-              绑定学校账号
-            </Link>
-          </Button>}
+          </details>}
         </div>
       )}
     </SettingsCard>
@@ -423,26 +458,15 @@ export default function Settings() {
 export function SettingsCqu() {
   const location = useLocation();
   const search = new URLSearchParams(location.search);
-  const cquAction = search.get("cqu");
   const currentDeviceHint = search.get("quickloginDevice") ?? undefined;
   const reconnectDeviceHint = search.get("quickloginReconnect") === "1" ? currentDeviceHint : undefined;
-  const recovery = cquAction === "bind" ? { to: "/cqu/bind", label: "绑定学校账号" }
-    : cquAction === "repair" ? { to: "/cqu/bind?repair=1", label: "重新登录学校账号" }
-    : cquAction === "verify" ? { to: "/cqu/bind?repair=1", label: "完成学校验证" } : null;
 
   return (
     <Layout>
-      <PageHeader
-        title="学校账号"
-        actions={recovery ? (
-          <Button asChild data-cqu-action>
-            <Link to={recovery.to}>{recovery.label}</Link>
-          </Button>
-        ) : undefined}
-      />
+      <PageHeader title="学校账号" />
 
       <div className="space-y-8">
-        <CquBindingSection primaryAction={recovery?.to} />
+        <CquBindingSection requestedAction={search.get("cqu")} />
 
         <QuickloginSettings
           currentDeviceHint={currentDeviceHint}

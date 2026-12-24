@@ -1,0 +1,9 @@
+.school-binding {
+  margin-bottom: calc(-1 * var(--space-3));
+}
+.school-binding summary::-webkit-details-marker {
+  display: none;
+}
+.school-binding details[open] {
+  padding-bottom: var(--space-3);
+}
