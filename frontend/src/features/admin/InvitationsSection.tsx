@@ -74,7 +74,11 @@ export function InvitationsSection() {
         return;
       }
       const body = (await res.json()) as { data: UiInvitation[] };
-      setInvitations(body.data ?? []);
+      setInvitations(current => {
+        // 撤销不可逆。延迟到达的列表也不能把已撤销的链接重新开放给复制。
+        const revoked = new Set(current.filter(item => item.status === "revoked").map(item => item.code));
+        return (body.data ?? []).map(item => revoked.has(item.code) ? { ...item, status: "revoked" } : item);
+      });
       setHasLoaded(true);
       if (settingsRes.ok) {
         const settings = (await settingsRes.json()) as { data: { invitationRequired?: boolean } };
@@ -157,6 +161,9 @@ export function InvitationsSection() {
         return;
       }
       setCreated((current) => current?.code === code ? null : current);
+      setInvitations(current => current.map(item =>
+        item.code === code ? { ...item, status: "revoked" } : item
+      ));
       await fetchInvitations();
     } catch {
       setError("网络错误，请稍后重试");
