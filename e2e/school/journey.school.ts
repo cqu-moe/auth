@@ -56,7 +56,7 @@ async function beginBinding({app,screen,browser}:Journey) {
   await screen.getByRole('button','开始绑定').click();
   await screen.getByRole('button','已在 CQU 完成验证，继续').click();
   await screen.getByLabel('统一身份认证账号',{exact:true}).fill(credentials.user('school').username);
-  await screen.getByLabel('CQU 统一认证密码',{exact:true}).fill(credentials.user('school').password);
+  await screen.getByLabel('统一身份认证密码',{exact:true}).fill(credentials.user('school').password);
 }
 async function binding(browser:Browser) {
   return browser.evaluate(async()=>{
@@ -84,7 +84,7 @@ test('school binding persists and returns an allowed business directory through 
   await screen.getByRole('button', '开始绑定').click();
   await screen.getByRole('button', '已在 CQU 完成验证，继续').click();
   await screen.getByLabel('统一身份认证账号', {exact:true}).fill(credentials.user('school').username);
-  await screen.getByLabel('CQU 统一认证密码', {exact:true}).fill(credentials.user('school').password);
+  await screen.getByLabel('统一身份认证密码', {exact:true}).fill(credentials.user('school').password);
   await screen.getByRole('button', '确认绑定', {exact:true}).click();
   await expect(screen.getByText('绑定成功', {exact:true})).toBeVisible();
   await browser.reload();

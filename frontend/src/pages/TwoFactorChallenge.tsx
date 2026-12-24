@@ -45,41 +45,48 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [challengeExpired, setChallengeExpired] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [action, setAction] = useState<"passkey" | "code" | null>(null);
+  const [passkeyError, setPasskeyError] = useState("");
+  const loading = action !== null;
   const loadingRef = useRef(false);
   const errorId = "two-factor-challenge-error";
-  const showError = (responseError: LoginChallengeError, fallback: string) => {
+  const showError = (responseError: LoginChallengeError, fallback: string, passkey: boolean) => {
     const mapped = getLoginChallengeError(responseError, fallback);
     setChallengeExpired(mapped.expired);
-    setError(mapped.message);
+    if (passkey && !mapped.expired) setPasskeyError(mapped.message);
+    else setError(mapped.message);
   };
 
   const selectMethod = (nextMethod: string) => {
-    if (nextMethod === method || loadingRef.current) return;
+    if (nextMethod === method || loadingRef.current || challengeExpired) return;
     setMethod(nextMethod as LoginChallengeMethod);
     setCode("");
     setError("");
-    setChallengeExpired(false);
+    setPasskeyError("");
   };
 
-  async function verify(request: () => Promise<LoginChallengeResult | undefined>, fallback: string, networkError: string) {
+  async function verify(action: "passkey" | "code", request: () => Promise<LoginChallengeResult | undefined>, fallback: string, networkError: string) {
     if (loadingRef.current) return;
     loadingRef.current = true;
-    setLoading(true);
+    setAction(action);
+    setPasskeyError("");
     setError("");
     const finish = beginLogin();
     try {
       const result = await request();
       if (!result) return;
       if (result.error) {
-        if (handoff.canRetry()) showError(result.error, fallback);
+        if (handoff.canRetry()) showError(result.error, fallback, action === "passkey");
       } else await finish(result.data);
     } catch {
-      if (handoff.canRetry()) setError(networkError);
+      if (handoff.canRetry()) {
+        if (action === "passkey") setPasskeyError(networkError);
+        else setError(networkError);
+      }
     } finally {
       if (handoff.canRetry()) {
         loadingRef.current = false;
-        setLoading(false);
+        setAction(null);
       }
     }
   }
@@ -87,12 +94,13 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
   const handleVerify = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (loadingRef.current || challengeExpired) return;
+    setPasskeyError("");
     const value = method === "backup-code" ? code.trim() : normalizeOtp(code);
     if (!value || (method === "totp" && value.length !== 6)) {
       setError(method === "backup-code" ? "请输入备用恢复码" : "请输入六位验证码");
       return;
     }
-    return verify(() => verifyLoginChallenge(nativeTwoFactorActions, method, value, false),
+    return verify("code", () => verifyLoginChallenge(nativeTwoFactorActions, method, value, false),
       "验证失败，请重试", "网络错误，请检查连接后重试");
   };
 
@@ -104,21 +112,24 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
 
   return (
     <PassportStep title="二次验证" description="选择一种方式完成登录。">
-      {methods.includes("passkey") && <ActionButton
-        type="button" variant="outline" className="mb-6 w-full" disabled={loading} state={loading ? "loading" : "idle"}
-        labels={{ idle: "使用 Passkey 验证", loading: "验证中…", success: "已验证", error: "重试验证" }}
-        onClick={() => verify(signInWithPasskey, "Passkey 验证未完成", "Passkey 验证未完成，请重试")}
-      />}
+      {methods.includes("passkey") && <div className="mb-6">
+        <ActionButton
+          type="button" variant="outline" className="w-full" disabled={loading || challengeExpired} state={action === "passkey" ? "loading" : "idle"}
+          labels={{ idle: "使用 Passkey 验证", loading: "验证中…", success: "已验证", error: "重试验证" }}
+          onClick={() => verify("passkey", signInWithPasskey, "Passkey 验证未完成", "Passkey 验证未完成，请重试")}
+        />
+        {passkeyError && <p role="alert" className="field-error mt-2">{passkeyError}</p>}
+      </div>}
       <Tabs value={method} onValueChange={selectMethod}>
         <TabsList aria-label="验证方式" className="w-full">
           {loginChallengeMethods.filter(({ value }) => value !== "totp" || methods.includes("totp")).map(({ value, label }) => (
-            <TabsTrigger key={value} value={value} className="min-h-11 flex-1" disabled={loading}>
+            <TabsTrigger key={value} value={value} className="min-h-11 flex-1" disabled={loading || challengeExpired}>
               {label}
             </TabsTrigger>
           ))}
         </TabsList>
         <TabsContent value={method} className="mt-5">
-          <form id="two-factor-challenge" method="post" onSubmit={handleVerify} className="space-y-4" aria-busy={loading} noValidate>
+          <form id="two-factor-challenge" method="post" onSubmit={handleVerify} className="space-y-4" aria-busy={action === "code"} noValidate>
             <div className="field" key={method}>
               <Label htmlFor="twoFactorCode">{fieldLabel}</Label>
               {isBackupCode ? (
@@ -155,7 +166,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
               )}
               <div aria-live="polite">
                 {error && <p className="field-error" id={errorId}>
-                  <span>{error}{challengeExpired && <> <Link to={withRedirectParam("/login", postLoginRedirect)} className="underline">返回登录</Link></>}</span>
+                  <span>{error}{challengeExpired && !onRestart && <> <Link to={withRedirectParam("/login", postLoginRedirect)} className="underline">返回登录</Link></>}</span>
                 </p>}
               </div>
               <p id="two-factor-code-help" className="field-hint">{fieldHint}</p>
@@ -165,7 +176,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
               type="submit"
               className="w-full"
               disabled={loading || challengeExpired}
-              state={loading ? "loading" : error ? "error" : "idle"}
+              state={action === "code" ? "loading" : error && !challengeExpired ? "error" : "idle"}
               labels={{
                 idle: "完成验证",
                 loading: "验证中…",
@@ -176,7 +187,7 @@ export default function TwoFactorChallenge({ methods = ["totp"], onRestart }: { 
           </form>
         </TabsContent>
       </Tabs>
-      {onRestart && <button type="button" onClick={onRestart} className="mt-4 text-sm text-link">返回登录</button>}
+      {onRestart && <button type="button" disabled={loading} onClick={onRestart} className="mt-4 text-sm text-link">返回登录</button>}
     </PassportStep>
   );
 }

@@ -4,7 +4,7 @@ import { expect, credentials, secrets } from 'e2e';
 import { base32 } from '@better-auth/utils/base32';
 import { createOTP } from '@better-auth/utils/otp';
 import { enrollTotp, protectArtifacts, signIn, unlockPersonalSudo } from './auth-fixture';
-import { identity, newMember, readAfterRateLimit, sessionAfterRateLimit, request, responseFor, restore, saveCookies, setRole, surface, userRow } from './admin-fixture';
+import { identity, newMember, readAfterRateLimit, sessionAfterRateLimit, request, responseFor, restore, saveCookies, setRole, surface, userAction, userRow } from './admin-fixture';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
 import { passkeyAdministrator, registerPasskey } from './recovery-fixture';
 import { authSecuritySecrets } from './secret-holder';
@@ -83,11 +83,11 @@ test('manual recovery invalidates actual old factors and interactive credentials
     method: 'POST', body: JSON.stringify({ type: 'recent-auth', email: admin.user.email, purpose: 'admin' }),
   });
   expect(expired.status).toBe(204);
-  await userRow(fixture, member.user.email).getByRole('button', '重置认证').click();
+  await userAction(fixture, member.user.email, '重置认证');
   await expect(screen.getByRole('heading', '重置全部认证')).toBeVisible();
   await screen.getByRole('button', '取消', { exact: true }).click();
   expect((await sessionAfterRateLimit(oldCookies)).body.user.id).toBe(member.user.id);
-  await userRow(fixture, member.user.email).getByRole('button', '重置认证').click();
+  await userAction(fixture, member.user.email, '重置认证');
   await screen.getByRole('button', '确认重置').click();
   const authenticationDialog = screen.getByRole('dialog').filter({ hasText: '验证身份后继续' });
   await authenticationDialog.getByRole('button', '取消', { exact: true }).click();
@@ -107,7 +107,7 @@ test('manual recovery invalidates actual old factors and interactive credentials
   expect(await surface().page().locator('#recovery-password').inputValue() === password).toBe(true);
   await screen.getByRole('button', '已保存，关闭').click();
   await expect(browser.locator('#recovery-password')).toHaveCount(0);
-  await userRow(fixture, member.user.email).getByRole('button', '重置认证').click();
+  await userAction(fixture, member.user.email, '重置认证');
   await expect(screen.getByRole('heading', '重置全部认证')).toBeVisible();
   await expect(browser.locator('#recovery-password')).toHaveCount(0);
   await screen.getByRole('button', '取消', { exact: true }).click();

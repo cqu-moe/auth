@@ -96,7 +96,8 @@ export default function AccountProfileSection({
 
     const validation = validateDisplayName(displayName);
     if (validation.error || validation.value === null) {
-      setNameError(validation.error ?? "昵称不合法");
+      setNameError(validation.error ?? "请输入有效昵称");
+      nameInputRef.current?.focus();
       return;
     }
 
@@ -135,11 +136,11 @@ export default function AccountProfileSection({
         <div className="pb-4">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             {editingName ? (
-              <Label htmlFor="displayName" className="w-16 shrink-0 text-sm text-muted-foreground">
+              <Label htmlFor="displayName" className="w-9 shrink-0 text-sm text-muted-foreground sm:w-16">
                 昵称
               </Label>
             ) : (
-              <span className="w-16 shrink-0 text-sm text-muted-foreground">昵称</span>
+              <span className="w-9 shrink-0 text-sm text-muted-foreground sm:w-16">昵称</span>
             )}
 
             {editingName ? (
@@ -161,7 +162,7 @@ export default function AccountProfileSection({
                   readOnly={nameLoading}
                   required
                   maxLength={64}
-                  autoComplete="name"
+                  autoComplete="nickname"
                   aria-invalid={nameError ? true : undefined}
                   aria-describedby={
                     nameError ? "display-name-hint display-name-error" : "display-name-hint"
@@ -201,8 +202,8 @@ export default function AccountProfileSection({
                 )}
               </form>
             ) : (
-              <div className="flex min-w-0 flex-1 items-center justify-end gap-4">
-                <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+              <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:gap-4">
+                <span className="min-w-0 flex-1 wrap-anywhere text-sm font-medium text-foreground">
                   {currentName || "—"}
                 </span>
                 <Button
@@ -231,9 +232,9 @@ export default function AccountProfileSection({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-4">
-          <span className="w-16 shrink-0 text-sm text-muted-foreground">邮箱</span>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-4">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+          <span className="w-9 shrink-0 text-sm text-muted-foreground sm:w-16">邮箱</span>
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:gap-4">
+            <span className="min-w-0 flex-1 wrap-anywhere text-sm font-medium text-foreground">
               {email || "—"}
             </span>
             <Button asChild variant="link" size="sm" aria-label="修改邮箱" className="shrink-0">

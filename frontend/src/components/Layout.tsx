@@ -41,7 +41,7 @@ export default function Layout({ children, width = "reading" }: LayoutProps) {
           </RouterNavLink>
           <RouterNavLink to="/settings/cqu">
             <Link2 aria-hidden="true" />
-            CQU 集成
+            学校账号
           </RouterNavLink>
           {isAdmin && (
             <>

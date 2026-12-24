@@ -66,6 +66,24 @@ async function chooseRole(label: string) {
   await settleUi();
 }
 
+it.each(["admin", "superAdmin"])("only shows allowed mobile actions for %s", async (role) => {
+  mocks.useSession.mockReturnValue({ data: { user: { id: "admin-a", role } } });
+  await renderUi(createElement(UsersSection));
+  await settleUi();
+  const row = element<HTMLElement>("[data-admin-user]");
+  const more = element<HTMLButtonElement>("button[aria-controls][aria-expanded][aria-describedby]", row);
+  const actions = document.getElementById(more.getAttribute("aria-controls")!);
+  expect(actions?.hidden).toBe(true);
+  await click(more);
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  expect(actions?.hidden).toBe(false);
+  expect(actions?.textContent).toContain("封禁");
+  expect(actions?.textContent?.includes("重置认证")).toBe(role === "superAdmin");
+  await click(more);
+  expect(actions?.hidden).toBe(true);
+  expect(mocks.adminFetch).toHaveBeenCalledTimes(1);
+});
+
 it("confirms the role change and the device sign-out before submitting", async () => {
   await renderUi(createElement(UsersSection));
   await settleUi();

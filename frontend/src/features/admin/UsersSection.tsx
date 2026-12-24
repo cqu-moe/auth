@@ -4,7 +4,7 @@ import { AccountRecovery } from "./AccountRecovery";
 // 仅把勾选的 flag 与非空 quota 发给 PUT,未勾/空缺省即「false / 无限」。
 // 预设从 GET /admin/entitlement-presets 读(管理台「权益预设」页可编辑)。
 import { useState, useEffect, useCallback } from "react";
-import { Ban, ShieldCheck } from "lucide-react";
+import { Ban, ChevronDown, ShieldCheck } from "lucide-react";
 import {
   ActionButton,
   Alert,
@@ -32,7 +32,7 @@ import type { EntitlementPreset, EntitlementRow } from "../../lib/api/types";
 import { authClient } from "../../lib/auth-client";
 import QuotaEditor from "../../components/quicklogin/QuotaEditor";
 import { UserEntitlementsSkeleton, UsersSkeleton } from "./AdminSkeletons";
-import { FieldLabel, Modal } from "./ui";
+import { AdminLoadError, FieldLabel, Modal } from "./ui";
 
 interface User {
   id: string;
@@ -55,7 +55,7 @@ interface UsersResponse {
 
 // 角色的展示元数据:权限说明。值与 shared/user-roles.ts 的 USER_ROLE_OPTIONS 对齐。
 const ROLE_META: Record<string, { hint: string }> = {
-  user: { hint: "普通使用,无管理入口" },
+  user: { hint: "无管理权限" },
   admin: { hint: "可管理用户与邀请" },
   superAdmin: { hint: "含权益与客户端写权限" },
 };
@@ -89,11 +89,17 @@ function RoleSelect({
   );
 }
 
+function UserEmail({ email }: { email: string }) {
+  const at = email.lastIndexOf("@");
+  return at < 0 ? email : <>{email.slice(0, at)}<wbr />{email.slice(at)}</>;
+}
+
 // --- Users Section ---
 export function UsersSection() {
   const { data: session } = authClient.useSession();
   const canEditQuota =
     (session?.user as { role?: string } | undefined)?.role === "superAdmin";
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [pagination, setPagination] = useState({ page: 1, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
@@ -160,21 +166,11 @@ export function UsersSection() {
 
   if (error && !hasLoaded) {
     return (
-      <PageState
-        state="error"
+      <AdminLoadError
         title="加载用户列表失败"
-        description={error}
-        action={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setLoading(true);
-              void fetchUsers(1);
-            }}
-          >
-            重试
-          </Button>
-        }
+        error={error}
+        refreshing={refreshing}
+        onRetry={() => { setLoading(true); void fetchUsers(1); }}
       />
     );
   }
@@ -199,67 +195,72 @@ export function UsersSection() {
       )}
 
       {/* 手机端：分组列表，操作直达，无需横向滚动 */}
-      <div className="divide-y divide-border sm:hidden">
-        {users.map((user) => (
-          <div key={user.id} className="py-4 first:pt-0 last:pb-0">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="font-medium text-foreground">{user.name}</div>
-                <div className="truncate text-xs text-muted-foreground">{user.email}</div>
-              </div>
-              <span className={`badge ${user.banned ? "badge-destructive" : "badge-success"}`}>
-                <i aria-hidden="true" />
-                {user.banned ? "已封禁" : "正常"}
-              </span>
-            </div>
-            <div className="mt-4 flex items-center justify-between gap-3">
-              <RoleSelect
-                value={user.role}
-                disabled={actionLoading === user.id || refreshing}
-                onChange={(role) => requestRoleChange(user, role)}
-                ariaLabel={`${user.name} 的角色`}
-              />
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {new Date(user.createdAt).toLocaleDateString("zh-CN")}
-              </span>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {canEditQuota && (
-                <Button
-                  variant="outline"
-                  onClick={() => setRecoveryUser(user)}
-                  disabled={refreshing}
-                >
-                  重置认证
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                onClick={() => setEntitlementUser(user)}
-                disabled={refreshing}
-              >
-                权益
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className={user.banned ? undefined : "text-destructive hover:text-destructive"}
-                onClick={() => updateUser(user.id, { banned: !user.banned })}
-                disabled={refreshing || actionLoading === user.id}
-                aria-busy={actionLoading === user.id}
-              >
-                {user.banned ? <ShieldCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
-                <span aria-live="polite" aria-atomic="true">
-                  {actionLoading === user.id ? (user.banned ? "正在解封…" : "正在封禁…") : (user.banned ? "解封" : "封禁")}
+      <div className="divide-y divide-border lg:hidden">
+        {users.map((user) => {
+          const expanded = expandedUserId === user.id;
+          const nameId = `admin-name-${user.id}`;
+          const detailsId = `admin-details-${user.id}`;
+          return (
+            <div key={user.id} data-admin-user className="py-4 first:pt-0 last:pb-0">
+              <div className="flex items-start justify-between gap-3">
+                <span id={nameId} className="wrap-anywhere font-medium">{user.name}</span>
+                <span className={`badge shrink-0 ${user.banned ? "badge-destructive" : "badge-success"}`}>
+                  <i aria-hidden="true" />
+                  {user.banned ? "已封禁" : "正常"}
                 </span>
-              </Button>
+              </div>
+              <div className="mt-1 wrap-anywhere text-sm text-muted-foreground">
+                <UserEmail email={user.email} />
+              </div>
+              <div className="admin-user-actions mt-3 flex items-center gap-2">
+                <RoleSelect
+                  value={user.role}
+                  disabled={actionLoading === user.id || refreshing}
+                  onChange={(role) => requestRoleChange(user, role)}
+                  ariaLabel={`${user.name} 的角色`}
+                />
+                <Button variant="outline" size="sm" disabled={refreshing} aria-describedby={nameId}
+                  onClick={() => setEntitlementUser(user)}>
+                  权益
+                </Button>
+                <Button type="button" variant="ghost" size="sm" aria-expanded={expanded}
+                  aria-controls={detailsId} aria-describedby={nameId}
+                  onClick={() => setExpandedUserId(expanded ? null : user.id)}>
+                  更多
+                  <ChevronDown aria-hidden="true" className={`disclosure-chevron ${expanded ? "rotate-180" : ""}`} />
+                </Button>
+              </div>
+              <div id={detailsId} hidden={!expanded} className="mt-3">
+                <p className="mb-2 text-xs text-muted-foreground">
+                  注册于 {new Date(user.createdAt).toLocaleDateString("zh-CN")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {canEditQuota && (
+                    <Button variant="outline" size="sm" onClick={() => setRecoveryUser(user)}
+                      disabled={refreshing} aria-describedby={nameId}>
+                      重置认证
+                    </Button>
+                  )}
+                  <Button type="button" variant="outline" size="sm"
+                    className={user.banned ? undefined : "text-destructive hover:text-destructive"}
+                    onClick={() => updateUser(user.id, { banned: !user.banned })}
+                    disabled={refreshing || actionLoading === user.id}
+                    aria-describedby={nameId}
+                    aria-busy={actionLoading === user.id}>
+                    {user.banned ? <ShieldCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
+                    <span aria-live="polite" aria-atomic="true">
+                      {actionLoading === user.id ? (user.banned ? "正在解封…" : "正在封禁…") : (user.banned ? "解封" : "封禁")}
+                    </span>
+                  </Button>
+                </div>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* 桌面端：表格 */}
-      <div className="hidden overflow-x-auto sm:block">
+      <div className="hidden overflow-x-auto lg:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -273,9 +274,9 @@ export function UsersSection() {
           <TableBody>
             {users.map((user) => (
               <TableRow key={user.id}>
-                <TableCell>
+                <TableCell className="whitespace-normal wrap-anywhere">
                   <div className="font-medium text-foreground">{user.name}</div>
-                  <div className="text-xs text-muted-foreground">{user.email}</div>
+                  <div className="text-xs text-muted-foreground"><UserEmail email={user.email} /></div>
                 </TableCell>
                 <TableCell>
                   <RoleSelect
@@ -319,7 +320,7 @@ export function UsersSection() {
                       variant="outline"
                       className={user.banned ? undefined : "text-destructive hover:text-destructive"}
                       size="sm"
-                    onClick={() => updateUser(user.id, { banned: !user.banned })}
+                      onClick={() => updateUser(user.id, { banned: !user.banned })}
                       disabled={refreshing || actionLoading === user.id}
                       aria-busy={actionLoading === user.id}
                     >
@@ -341,11 +342,11 @@ export function UsersSection() {
       )}
 
       {pagination.totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <span className="text-xs text-muted-foreground">
             共 {pagination.total} 个用户
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -532,11 +533,11 @@ export function EntitlementPanel({
   return (
     <Modal
       onClose={onClose}
-      title="分级权益 / 能力授权"
+      title="用户权益"
       description={`${user.name} · ${user.email}`}
       footer={
         <>
-            <p className="mr-auto text-xs text-muted-foreground">开关与配额按行授权；外部配额请选择未授予、无限或指定数值。保存为整组替换。</p>
+            <p className="mr-auto text-xs text-muted-foreground">保存会替换该用户的整组权益。</p>
             <Button variant="outline" onClick={onClose} disabled={saving}>
               取消
             </Button>
@@ -593,9 +594,9 @@ export function EntitlementPanel({
             disabled={refreshing}
           >
             {presets.length > 0 && (
-              <div className="flex items-end gap-2 rounded-lg border border-border bg-muted p-3">
-                <div className="flex-1">
-                  <FieldLabel hint="一键写入预设权益,之后仍可逐项调整">套用预设</FieldLabel>
+              <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1">
+                  <FieldLabel hint="立即生效，可继续调整">套用预设</FieldLabel>
                   <MenuSelect
                     value={preset}
                     onChange={setPreset}

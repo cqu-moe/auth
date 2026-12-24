@@ -59,7 +59,7 @@ export function EntitlementMatrix({
     });
 
   return (
-    <div className="space-y-5">
+    <div className="entitlement-matrix space-y-5">
       {(Object.keys(CAPABILITIES) as Subsystem[]).map((subsystem) => {
         const caps = CAPABILITIES[subsystem] as Record<string, CapDef>;
         return (
@@ -104,7 +104,7 @@ export function EntitlementMatrix({
                   return (
                     <label
                       key={key}
-                      className={`flex items-center gap-3 rounded-lg p-2 ${
+                      className={`flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg p-2 ${
                         isInherited ? "opacity-80" : "cursor-pointer hover:bg-muted"
                       }`}
                     >
@@ -146,7 +146,7 @@ export function EntitlementMatrix({
                       <span className="font-mono text-xs text-muted-foreground">
                         {capability}
                       </span>
-                      <div className="ml-auto flex items-center gap-1.5">
+                      <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
                         <MenuSelect
                           value={state}
                           options={options}
@@ -177,12 +177,12 @@ export function EntitlementMatrix({
                 }
                 // quota:数字输入框,空=无限。
                 return (
-                  <div key={key} className="flex items-center gap-3 rounded-lg p-2">
+                  <div key={key} className="flex flex-wrap items-center gap-3 rounded-lg p-2">
                     <span className="text-sm text-foreground">{def.label}</span>
                     <span className="font-mono text-xs text-muted-foreground">
                       {capability}
                     </span>
-                    <div className="ml-auto flex items-center gap-1.5">
+                    <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
                       <Input
                         type="number"
                         min={0}

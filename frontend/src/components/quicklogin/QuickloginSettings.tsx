@@ -210,7 +210,7 @@ export default function QuickloginSettings({ currentDeviceHint, reconnectDeviceH
 
   const description = data
     ? `已启用 ${data.used} / ${data.deviceLimit} 台`
-    : "每个安装实例使用独立学校会话";
+    : undefined;
 
   return (
     <SettingsCard
@@ -249,7 +249,7 @@ export default function QuickloginSettings({ currentDeviceHint, reconnectDeviceH
         />
       ) : preference?.eligible && "enabled" in preference ? (
         <p className="text-sm leading-relaxed text-muted-foreground">
-          开启后，浏览器插件可代你向学校系统取一次性登录票。可随时关闭。
+          开启后，QuickLogin 插件可帮你登录学校网站。
         </p>
       ) : (
         <Button

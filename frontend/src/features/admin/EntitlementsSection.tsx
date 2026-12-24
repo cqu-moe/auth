@@ -20,7 +20,7 @@ import {
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
 import type { EntitlementPreset } from "../../lib/api/types";
 import { EntitlementsSkeleton } from "./AdminSkeletons";
-import { FieldLabel, Modal } from "./ui";
+import { AdminLoadError, FieldLabel, Modal } from "./ui";
 
 function PresetEditor({
   name,
@@ -79,7 +79,7 @@ function PresetEditor({
     <Modal
       onClose={onClose}
       title={isEdit ? `编辑预设「${name}」` : "新建预设"}
-      description="勾选/填值即授权;留空数量表示无限。"
+      description="勾选可用功能，标有「无限」的数量可留空。"
       footer={
         <>
           <Button variant="outline" onClick={onClose} disabled={saving}>
@@ -108,7 +108,7 @@ function PresetEditor({
 
         {!isEdit && (
           <div>
-            <FieldLabel htmlFor="preset-name" hint="例如:学生、助教、特邀教师">预设名称</FieldLabel>
+            <FieldLabel htmlFor="preset-name" hint="例如学生、助教、特邀教师">预设名称</FieldLabel>
             <Input
               id="preset-name"
               type="text"
@@ -244,21 +244,11 @@ export function EntitlementsSection() {
 
   if (error && !hasLoaded) {
     return (
-      <PageState
-        state="error"
+      <AdminLoadError
         title="加载预设失败"
-        description={error}
-        action={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setLoading(true);
-              void load();
-            }}
-          >
-            重试
-          </Button>
-        }
+        error={error}
+        refreshing={refreshing}
+        onRetry={() => { setLoading(true); void load(); }}
       />
     );
   }
@@ -280,10 +270,10 @@ export function EntitlementsSection() {
         <div className="min-w-0">
           <p className="text-sm font-medium text-foreground">新用户默认权益</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            注册成功后自动套用的预设;选「无」则新用户不带任何权益。
+            未指定邀请权益时，新用户将获得这组权益。
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2 max-sm:w-full">
           {defaultState === "saving" && (
             <Loader2 className="animate-spin text-muted-foreground" aria-hidden="true" size={14} />
           )}
@@ -303,6 +293,7 @@ export function EntitlementsSection() {
               })),
             ]}
             aria-label="新用户默认权益"
+            className="min-w-0 max-w-full max-sm:flex-1"
             size="sm"
           />
         </div>
@@ -327,32 +318,32 @@ export function EntitlementsSection() {
         {presets.length === 0 ? (
           <PageState state="empty" title="暂无预设" description="新建预设后，可为用户一键套用权益。" />
         ) : (
-          <div className="divide-y divide-border rounded-lg border border-border">
+          <div className="divide-y divide-border sm:rounded-lg sm:border sm:border-border">
             {presets.map((p) => (
-              <div key={p.name} className="flex flex-col gap-4 px-4 py-3 sm:flex-row sm:items-center">
+              <div key={p.name} className="flex flex-col gap-3 py-4 sm:flex-row sm:px-4 sm:items-center">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-h-7 items-center gap-2">
-                    <span className="text-sm font-medium text-foreground">{p.name}</span>
+                    <span className="wrap-anywhere text-sm font-medium text-foreground">{p.name}</span>
                     {defaultPreset === p.name && (
-                      <span className="badge badge-success">默认</span>
+                      <span className="badge badge-success shrink-0">默认</span>
                     )}
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                  <p className="mt-1 wrap-anywhere text-xs leading-relaxed text-muted-foreground">
                     {summarizeItems(p.items)}
                     {p.updatedAt && ` · 更新于 ${new Date(p.updatedAt + "Z").toLocaleDateString("zh-CN")}`}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 max-sm:justify-end">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={refreshing}
-                    onClick={() =>
-                      setEditing({ name: p.name, form: formFromItems(p.items) })
-                    }
+                    disabled={refreshing || deleting === p.name}
+                    onClick={() => confirmDelete === p.name
+                      ? setConfirmDelete(null)
+                      : setEditing({ name: p.name, form: formFromItems(p.items) })}
                   >
-                    编辑
+                    {confirmDelete === p.name ? "取消" : "编辑"}
                   </Button>
                   {confirmDelete === p.name ? (
                     <ActionButton

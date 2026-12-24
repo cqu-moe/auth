@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { TicketPlus } from "lucide-react";
 import {
-  ActionButton,
   Alert,
   AlertDescription,
   Button,
@@ -19,7 +18,7 @@ import MenuSelect from "../../components/MenuSelect";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
 import type { EntitlementPreset, RegistrationInvitation } from "../../lib/api/types";
 import { InvitationsSkeleton } from "./AdminSkeletons";
-import { CopyButton, FieldLabel, Toggle } from "./ui";
+import { AdminLoadError, CopyButton, FieldLabel, Toggle } from "./ui";
 
 type InvitationStatus = "active" | "in_use" | "expired" | "used" | "revoked";
 
@@ -157,6 +156,7 @@ export function InvitationsSection() {
         setError(await adminErrorMessage(res, "撤销邀请码失败"));
         return;
       }
+      setCreated((current) => current?.code === code ? null : current);
       await fetchInvitations();
     } catch {
       setError("网络错误，请稍后重试");
@@ -173,21 +173,11 @@ export function InvitationsSection() {
 
   if (error && !hasLoaded) {
     return (
-      <PageState
-        state="error"
+      <AdminLoadError
         title="加载注册邀请失败"
-        description={error}
-        action={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setLoading(true);
-              void fetchInvitations();
-            }}
-          >
-            重试
-          </Button>
-        }
+        error={error}
+        refreshing={refreshing}
+        onRetry={() => { setLoading(true); void fetchInvitations(); }}
       />
     );
   }
@@ -201,8 +191,8 @@ export function InvitationsSection() {
               <span className="text-sm text-foreground">强制邀请码注册</span>
               <span className="block text-xs text-muted-foreground">
                 {invitationRequired
-                  ? "未填写邀请码无法注册;邀请码可携带指定权益预设。"
-                  : "任何人都能注册,未填邀请码的新用户套用「权益预设」页的默认权益。"}
+                  ? "注册时必须填写有效的邀请码。"
+                  : "开放注册，未填邀请码时使用默认权益。"}
               </span>
             </span>
             <Switch
@@ -218,8 +208,8 @@ export function InvitationsSection() {
             label="强制邀请码注册"
             hint={
               invitationRequired
-                ? "未填写邀请码无法注册;邀请码可携带指定权益预设。"
-                : "任何人都能注册,未填邀请码的新用户套用「权益预设」页的默认权益。"
+                ? "注册时必须填写有效的邀请码。"
+                : "开放注册，未填邀请码时使用默认权益。"
             }
           />
         )}
@@ -228,9 +218,9 @@ export function InvitationsSection() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0 max-w-xs flex-1">
-          <FieldLabel hint="使用该邀请码注册的用户获得对应权益">注册后权益</FieldLabel>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 flex-1 sm:max-w-xs">
+          <FieldLabel>注册后权益</FieldLabel>
           <MenuSelect
             value={createPreset}
             onChange={setCreatePreset}
@@ -272,16 +262,16 @@ export function InvitationsSection() {
                 {created.code}
               </p>
             </div>
-            <CopyButton value={created.code} />
+            <CopyButton value={created.code} label="复制邀请码" />
           </div>
           <div className="mt-3 flex items-center gap-2">
             <Input
               readOnly
               value={created.registrationUrl}
-              className="flex-1"
+              className="min-w-0 flex-1"
               aria-label="注册链接"
             />
-            <CopyButton value={created.registrationUrl} />
+            <CopyButton value={created.registrationUrl} label="复制链接" />
           </div>
         </div>
       )}
@@ -289,7 +279,7 @@ export function InvitationsSection() {
       {invitations.length === 0 ? (
         <PageState state="empty" title="暂无注册邀请" description="生成邀请码后，会显示在这里。" />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="admin-invitations">
           <Table>
             <TableHeader>
               <TableRow>
@@ -316,34 +306,30 @@ export function InvitationsSection() {
                       <span className={`badge ${meta.variant}`}>{meta.label}</span>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground">
+                      <span className="invite-label" aria-hidden="true">权益</span>
                       {invitation.preset ?? "默认"}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                    <TableCell className="text-xs text-muted-foreground">
+                      <span className="invite-label" aria-hidden="true">到期</span>
                       {new Date(invitation.expiresAt).toLocaleString("zh-CN")}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {invitation.usedByUserId
-                        ? `用户 ${invitation.usedByUserId}`
-                        : invitation.claimedByEmail ?? "—"}
+                    <TableCell className={`text-xs text-muted-foreground ${invitation.usedByUserId || invitation.claimedByEmail ? "" : "invite-empty"}`}>
+                      <span className="invite-label" aria-hidden="true">{invitation.usedByUserId ? "用户 ID" : "使用人"}</span>
+                      {invitation.usedByUserId ?? invitation.claimedByEmail ?? "—"}
                     </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-2">
-                        <CopyButton value={registrationUrl} />
+                    <TableCell className={invitation.status === "used" || invitation.status === "revoked" ? "invite-empty" : undefined}>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        {(invitation.status === "active" || invitation.status === "in_use") && (
+                          <CopyButton value={registrationUrl} label="复制链接" />
+                        )}
                         {(invitation.status === "active" || invitation.status === "expired") && (
-                          <ActionButton
-                            variant="destructive"
-                            size="sm"
-                            type="button"
+                          <Button type="button" size="sm" variant="outline"
+                            className="text-destructive hover:text-destructive"
                             onClick={() => revokeInvitation(invitation.code)}
-                            disabled={refreshing}
-                            state={revoking === invitation.code ? "loading" : "idle"}
-                            labels={{
-                              idle: "撤销",
-                              loading: "撤销中…",
-                              success: "已撤销",
-                              error: "重试撤销",
-                            }}
-                          />
+                            disabled={refreshing || revoking !== null}
+                            aria-busy={revoking === invitation.code}>
+                            {revoking === invitation.code ? "撤销中…" : "撤销"}
+                          </Button>
                         )}
                       </div>
                     </TableCell>

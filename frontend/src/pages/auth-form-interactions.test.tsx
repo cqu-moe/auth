@@ -49,16 +49,18 @@ vi.mock("../lib/passkey-operations", () => ({
   passkeyAccountOperation: vi.fn(),
 }));
 
-vi.stubGlobal("matchMedia", (query: string) => ({
-  matches: false,
-  media: query,
-  onchange: null,
-  addListener: () => undefined,
-  removeListener: () => undefined,
-  addEventListener: () => undefined,
-  removeEventListener: () => undefined,
-  dispatchEvent: () => false,
-}));
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  }));
+});
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
   true;
@@ -109,6 +111,7 @@ beforeEach(() => {
 afterEach(async () => {
   await cleanupUi();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("authentication form interactions", () => {
@@ -182,6 +185,7 @@ describe("authentication form interactions", () => {
   });
 
   it("restores the verified credential step and rejects a mismatched confirmation before submitting a password", async () => {
+    vi.stubGlobal("PublicKeyCredential", class {});
     const network = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({data:{
       purpose:"registration",stage:"email_verified",email:"new@example.test",flowId:"owned",
     }}));
@@ -193,7 +197,28 @@ describe("authentication form interactions", () => {
       await setInputValue(ui.querySelector<HTMLInputElement>("#confirmPassword")!, "something-else");
       await submit(ui.querySelector("form")!);
       expect(ui.textContent).toContain("两次输入的密码不一致");
+      const confirm = ui.querySelector<HTMLInputElement>("#confirmPassword")!;
+      expect(document.activeElement).toBe(confirm);
+      expect(confirm.getAttribute("aria-describedby")).toBe("registration-field-error");
+      await setInputValue(confirm, "test-password-over-15");
+      expect(ui.querySelector("#registration-field-error")).toBeNull();
       expect(network).toHaveBeenCalledTimes(1);
+    } finally { network.mockRestore(); }
+  });
+
+  it("distinguishes an interrupted request from an invalid reset link", async () => {
+    const network = vi.spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ code: "INVALID_TOKEN", message: "请重新申请" }, { status: 401 }));
+    try {
+      const ui = await renderPage(<Recover />, "/recover#token=demo");
+      const next = ui.querySelector<HTMLButtonElement>('button[aria-label="继续"]')!;
+      await click(next);
+      expect(ui.textContent).toContain("暂时无法确认链接");
+      expect(ui.textContent).not.toContain("链接无效");
+      await click(next);
+      expect(ui.textContent).toContain("链接无效");
+      expect(ui.querySelector("#password")).toBeNull();
     } finally { network.mockRestore(); }
   });
 

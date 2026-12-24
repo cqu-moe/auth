@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
+import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { Fingerprint } from "lucide-react";
 import { useFlowPasskeyRegistration } from "../lib/use-flow-passkey";
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
@@ -44,7 +45,10 @@ export default function Register({ initialEmail = "", invitationRequired = true 
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [fieldError, setFieldError] = useState<{ field: string; message: string } | null>(null);
+  const [action, setAction] = useState<"submit" | "passkey" | null>(null);
+  const busy = action !== null;
+  const supportsPasskey = browserSupportsWebAuthn();
   const submitting = useRef(false);
   const stage = flowId ? flow?.stage ?? "loading" : "request";
   const turnstile = useTurnstile(stage === "request" || stage === "email_verified" ? "signup" : null);
@@ -93,9 +97,21 @@ export default function Register({ initialEmail = "", invitationRequired = true 
   async function submit(event: FormEvent, passkey = false) {
     event.preventDefault();
     if (submitting.current) return;
-    submitting.current = true;
-    setBusy(true);
     setError("");
+    setFieldError(null);
+    if (!passkey && stage === "email_verified") {
+      const invalid = !name.trim() ? { field: "name", message: "请输入昵称" }
+        : Array.from(password).length < 15 ? { field: "password", message: "密码至少需要 15 个字符" }
+        : password !== confirmation ? { field: "confirmPassword", message: "两次输入的密码不一致" }
+        : null;
+      if (invalid) {
+        setFieldError(invalid);
+        document.getElementById(invalid.field)?.focus();
+        return;
+      }
+    }
+    submitting.current = true;
+    setAction(passkey ? "passkey" : "submit");
     try {
       if (stage === "request") {
         const token = await turnstile.getToken();
@@ -121,9 +137,6 @@ export default function Register({ initialEmail = "", invitationRequired = true 
           result = await registerPasskey(flow.flowId, name.trim() || "Passkey");
           if (!result) return;
         } else {
-          if (!name.trim()) throw new Error("请输入昵称");
-          if (Array.from(password).length < 15) throw new Error("密码至少需要 15 个字符");
-          if (password !== confirmation) throw new Error("两次输入的密码不一致");
           const token = await turnstile.getToken();
           if (!token || !handoff.canRetry()) return;
           result = await securityRequest("sign-up/email", { flowId: flow.flowId, email, name: name.trim(), password },
@@ -144,28 +157,41 @@ export default function Register({ initialEmail = "", invitationRequired = true 
       }
     } finally {
       submitting.current = false;
-      if (handoff.canRetry()) setBusy(false);
+      if (handoff.canRetry()) setAction(null);
     }
   }
 
   if (stage === "loading" && !error) return <EntryFormPending message="正在读取注册申请…" />;
 
+  function fieldProps(field: string) {
+    const invalid = fieldError?.field === field;
+    return {
+      name: field,
+      "aria-invalid": invalid || undefined,
+      "aria-describedby": invalid ? "registration-field-error" : field === "password" ? "registration-password-hint" : undefined,
+    };
+  }
+  function fieldMessage(field: string) {
+    return fieldError?.field === field && <p id="registration-field-error" className="field-error" role="alert">{fieldError.message}</p>;
+  }
+
   return <PassportStep title={stage === "awaiting_email" ? "验证注册邮箱" : stage === "email_verified" ? "设置登录方式" : stage === "loading" ? "读取注册申请" : "创建账号"}
     description={isScheduleBindingContinuation(redirect, window.location.origin) ? "继续使用重庆大学课表" : undefined}>
-    <form className="space-y-4" aria-busy={busy} onSubmit={submit}>
+    <form method="post" noValidate={stage === "email_verified"} className="space-y-4" aria-busy={busy} onSubmit={submit}
+      onChange={() => { setFieldError(null); setError(""); }}>
       {stage === "request" && <>
         <div className="field"><Label htmlFor="email">邮箱</Label>
           <Input id="email" name="username" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required readOnly={!!initialEmail || busy}
             value={email} onChange={e => setEmail(e.target.value)} /></div>
         <div className="field"><Label htmlFor="invitationCode">邀请码{!invitationRequired && "（选填）"}</Label>
-          <Input id="invitationCode" autoCapitalize="characters" spellCheck={false} required={invitationRequired}
+          <Input id="invitationCode" name="invitationCode" autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false} required={invitationRequired}
             pattern="[A-HJ-NP-Z2-9]{8}" maxLength={8} placeholder="8 位邀请码" readOnly={busy}
             value={invitation} onChange={e => setInvitation(e.target.value.toUpperCase())} /></div>
       </>}
       {stage === "awaiting_email" && <>
-        <FlowEmailStatus sent={flow?.emailSent}>请打开 <strong className="font-medium text-foreground">{email}</strong> 收到的确认链接，或在这里输入邮件中的 8 位验证码。</FlowEmailStatus>
+        <FlowEmailStatus sent={flow?.emailSent}>请打开 <strong className="font-medium text-foreground">{email}</strong> 收到的链接，或输入邮件中的 8 位验证码。</FlowEmailStatus>
         <div className="field"><Label htmlFor="registration-code">验证码</Label>
-          <Input id="registration-code" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
+          <Input id="registration-code" name="code" autoCorrect="off" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
             className="font-mono tracking-widest" required readOnly={busy} maxLength={8} pattern="[A-Z0-9]{8}" value={code} onChange={e => setCode(e.target.value.toUpperCase())} /></div>
       </>}
       {stage === "email_verified" && <>
@@ -173,21 +199,25 @@ export default function Register({ initialEmail = "", invitationRequired = true 
           <Label htmlFor="registration-username">已验证邮箱</Label>
           <Input id="registration-username" name="username" type="email" autoComplete="username" value={email} readOnly />
         </div>
-        <Button className="w-full" variant="outline" type="button" disabled={busy} onClick={e => void submit(e, true)}>
-          <Fingerprint aria-hidden="true" />创建 Passkey
-        </Button>
-        <p className="auth-method-divider">或使用密码注册</p>
-        <div className="field"><Label htmlFor="name">昵称</Label><Input id="name" autoComplete="nickname" required
-          readOnly={busy} maxLength={80} value={name} onChange={e => setName(e.target.value)} /></div>
+        {supportsPasskey && <>
+          <Button className="w-full" variant="outline" type="button" disabled={busy}
+            aria-busy={action === "passkey"} onClick={e => void submit(e, true)}>
+            <Fingerprint aria-hidden="true" />{action === "passkey" ? "正在创建 Passkey…" : "创建 Passkey"}
+          </Button>
+          <p className="auth-method-divider">或使用密码注册</p>
+        </>}
+        <div className="field"><Label htmlFor="name">昵称</Label><Input id="name" {...fieldProps("name")} autoComplete="nickname" required
+          readOnly={busy} maxLength={80} value={name} onChange={e => setName(e.target.value)} />{fieldMessage("name")}</div>
         <div className="field"><Label htmlFor="password">密码</Label><Input id="password" type="password" autoComplete="new-password"
-          aria-describedby="registration-password-hint" minLength={15} required readOnly={busy} value={password} onChange={e => setPassword(e.target.value)} />
-          <span className="field-hint" id="registration-password-hint">至少 15 个字符</span></div>
+          {...fieldProps("password")} minLength={15} required readOnly={busy} value={password} onChange={e => setPassword(e.target.value)} />
+          {fieldMessage("password") || <span className="field-hint" id="registration-password-hint">至少 15 个字符</span>}</div>
         <div className="field"><Label htmlFor="confirmPassword">确认密码</Label><Input id="confirmPassword" type="password" autoComplete="new-password"
-          required readOnly={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} /></div>
+          {...fieldProps("confirmPassword")} required readOnly={busy} value={confirmation} onChange={e => setConfirmation(e.target.value)} />
+          {fieldMessage("confirmPassword")}</div>
       </>}
       {error && <p className="field-error" role="alert">{error}</p>}
       {(stage === "request" || stage === "email_verified") && <TurnstileVerification verification={turnstile} />}
-      {stage !== "loading" && <ActionButton className="w-full" type="submit" disabled={busy} state={busy ? "loading" : "idle"}
+      {stage !== "loading" && <ActionButton className="w-full" type="submit" disabled={busy} state={action === "submit" ? "loading" : "idle"}
         labels={{ idle: stage === "request" ? "发送验证邮件" : stage === "awaiting_email" ? "验证并继续" : "设置密码并注册",
           loading: turnstile.waiting ? "正在完成安全验证…" : "正在提交…", success: "完成", error: "重试" }} />}
     </form>

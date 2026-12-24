@@ -10,9 +10,24 @@ import {
   DialogTitle,
   Input,
   Label,
+  PageState,
   Switch,
 } from "@cqu-moe/ui";
 import SharedCopyButton from "../../components/CopyButton";
+
+export function AdminLoadError({ title, error, refreshing, onRetry }: {
+  title: string;
+  error: string;
+  refreshing: boolean;
+  onRetry: () => void;
+}) {
+  return <PageState
+    state="error"
+    title={title}
+    description={error === title ? "请稍后重试。" : error}
+    action={<Button disabled={refreshing} onClick={onRetry}>重试</Button>}
+  />;
+}
 
 export function FieldLabel({
   children,
@@ -121,8 +136,8 @@ export function Toggle({
 }
 
 // Compact wrapper preserves the admin surface while sharing clipboard lifecycle.
-export function CopyButton({ value }: { value: string }) {
-  return <SharedCopyButton value={value} compact />;
+export function CopyButton({ value, label }: { value: string; label?: string }) {
+  return <SharedCopyButton value={value} label={label} compact />;
 }
 
 // Centered modal shell built on the shared Dialog primitives.
@@ -144,18 +159,18 @@ export function Modal({
   const returnFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className={maxWidth} onCloseAutoFocus={(event) => {
+      <DialogContent className={`admin-dialog ${maxWidth}`} onCloseAutoFocus={(event) => {
         if (returnFocus.current?.isConnected) {
           event.preventDefault();
           returnFocus.current.focus();
         }
       }}>
-        <DialogHeader>
+        <DialogHeader className="admin-dialog-header">
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        {children}
-        {footer && <DialogFooter>{footer}</DialogFooter>}
+        <div className="admin-dialog-body">{children}</div>
+        {footer && <DialogFooter className="admin-dialog-footer">{footer}</DialogFooter>}
       </DialogContent>
     </Dialog>
   );

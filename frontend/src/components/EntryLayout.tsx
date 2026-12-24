@@ -38,7 +38,7 @@ export default function EntryLayout() {
           <span>CQU Auth</span>
         </Link>
         <nav aria-label="主导航" className="entry-nav">
-          {home && <a className="nav-about" href="#how">如何开始</a>}
+          {home && <a className="nav-about" href="#how">使用帮助</a>}
           <ThemeMenu />
           <Button asChild variant="ghost">
             <Link to={destination}>

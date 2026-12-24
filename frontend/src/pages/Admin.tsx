@@ -66,7 +66,7 @@ export function AdminPage({
   return (
     <>
       <PageHeader title={title} description={description} />
-      <div className="content-panel">{children}</div>
+      <div className="content-panel admin-panel">{children}</div>
     </>
   );
 }

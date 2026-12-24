@@ -33,13 +33,13 @@ vi.mock("../lib/posthog", () => ({ syncPostHogIdentity: vi.fn(), syncPostHogRepl
 let container: HTMLDivElement;
 let root: Root;
 
-function bindingResponse(bindStatus: "active" | "unbound" = "active") {
+function bindingResponse(bindStatus: "active" | "unbound" | "deleting" = "active", session = "active") {
   return new Response(JSON.stringify({
     data: {
       address: bindStatus === "active" ? "token@cquotp.com" : undefined,
       bindStatus,
       sessionStatus: bindStatus === "active"
-        ? { status: "active", studentId: "20260001" }
+        ? { status: session, studentId: "20260001" }
         : { status: "idle" },
     },
   }), {
@@ -98,30 +98,52 @@ describe("CQU binding settings actions", () => {
   it("offers the three recovery choices for a bound account", async () => {
     await renderSettings();
 
+    const details = container.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).not.toContain("实时验证码");
+    await act(async () => { details?.querySelector("summary")?.click(); });
+    expect(details?.open).toBe(true);
     const actionGroup = container.querySelector('[aria-label="CQU 绑定操作"]');
     expect(actionGroup?.querySelectorAll(":scope > a, :scope > button")).toHaveLength(3);
     expect(actionGroup?.querySelector("p")).toBeNull();
 
-    const emailLink = actionLink("重新绑定邮箱");
+    const emailLink = actionLink("更换密保邮箱");
     expect(emailLink?.getAttribute("href")).toBe(
       "https://self.cqu.edu.cn/cas-success/safe-center/email-bind-way/rebind",
     );
     expect(emailLink?.getAttribute("target")).toBe("_blank");
 
-    const passwordLink = actionLink("重新设置密码");
+    const passwordLink = actionLink("重新登录学校账号");
     expect(passwordLink?.getAttribute("href")).toBe("/cqu/bind?repair=1");
 
     expect(Array.from(container.querySelectorAll("button")).some(
       (button) => button.textContent?.includes("解除绑定"),
     )).toBe(true);
     expect(container.textContent).not.toContain("绑定新账号");
-    expect(container.textContent).toContain("Auth 服务端会话");
+    expect(container.textContent).toContain("学校登录状态");
+    expect(container.textContent).not.toContain("Auth 服务端会话");
+  });
+
+  it("keeps repair and live codes accessible when the session expires", async () => {
+    vi.mocked(fetch).mockImplementation(async () => bindingResponse("active", "expired"));
+    await renderSettings();
+    expect(actionLink("重新登录学校账号")?.closest("details")).toBeNull();
+    expect(container.querySelectorAll('a[href="/cqu/bind?repair=1"]')).toHaveLength(1);
+    expect(container.textContent).toContain("实时验证码");
+  });
+
+  it("offers a retry without showing login or live codes while unbinding", async () => {
+    vi.mocked(fetch).mockImplementation(async () => bindingResponse("deleting"));
+    await renderSettings();
+    expect(container.textContent).toContain("重试解绑");
+    expect(container.textContent).not.toMatch(/已登录|重新登录学校账号|实时验证码/);
   });
 
   it("keeps the binding when the user cancels the destructive action", async () => {
     vi.stubGlobal("confirm", vi.fn(() => false));
     await renderSettings();
 
+    await act(async () => { container.querySelector("summary")?.click(); });
     const unbindButton = Array.from(container.querySelectorAll("button"))
       .find((button) => button.textContent?.includes("解除绑定"));
     await act(async () => {
@@ -129,8 +151,9 @@ describe("CQU binding settings actions", () => {
       await Promise.resolve();
     });
 
-    expect(container.textContent).toContain("重新绑定邮箱");
-    expect(container.textContent).not.toContain("已成功解除 CQU 账户绑定");
+    expect(container.textContent).toContain("更换密保邮箱");
+    expect(container.textContent).not.toContain("已解除学校账号绑定");
+    expect(vi.mocked(fetch).mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
   });
 });
 
@@ -138,6 +161,7 @@ it.each([["bind", "/cqu/bind"], ["repair", "/cqu/bind?repair=1"], ["verify", "/c
   await renderSettings(`/settings?cqu=${hint}`);
   const link = container.querySelector('[data-cqu-action]');
   expect(link?.getAttribute("href")).toBe(target);
+  expect(container.querySelectorAll(`a[href="${target}"]`)).toHaveLength(1);
   expect(vi.mocked(fetch).mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
 });
 

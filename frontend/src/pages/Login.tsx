@@ -45,10 +45,12 @@ export default function Login() {
   function restart() {
     setPassword("");
     setError("");
+    setPasskeyError("");
     setStep();
   }
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [passkeyError, setPasskeyError] = useState("");
   const [loading, setLoading] = useState<"entry" | "password" | "passkey" | null>(null);
   const submitting = useRef(false);
 
@@ -59,6 +61,7 @@ export default function Login() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting.current) return;
+    setPasskeyError("");
     if (!step) {
       submitting.current = true;
       setLoading("entry");
@@ -68,7 +71,7 @@ export default function Login() {
         const entry = await getAuthEntry(selected);
         setStep({ entry, email: selected });
       } catch {
-        setError("暂时无法继续，请重试");
+        setError("暂时无法检查邮箱，请稍后重试。");
       } finally {
         submitting.current = false;
         setLoading(null);
@@ -101,7 +104,9 @@ export default function Login() {
           });
           return;
         }
-        setError(error.message ?? "登录失败，请检查邮箱和密码");
+        setError(error.code === "INVALID_EMAIL_OR_PASSWORD" ? "邮箱或密码不正确，请检查后重试。"
+          : error.status === 429 ? "登录尝试过于频繁，请稍后重试。"
+          : error.message ?? "登录失败，请检查邮箱和密码");
         return;
       }
       await finish(data);
@@ -120,6 +125,7 @@ export default function Login() {
     if (submitting.current) return;
     submitting.current = true;
     setLoading("passkey");
+    setPasskeyError("");
     setError("");
     const finish = beginLogin();
     try {
@@ -128,7 +134,7 @@ export default function Login() {
       if (result.error) throw result.error;
       await finish(result.data);
     } catch {
-      if (handoff.canRetry()) setError("Passkey 登录未完成，请重试");
+      if (handoff.canRetry()) setPasskeyError("Passkey 登录未完成，请重试");
     } finally {
       if (handoff.canRetry()) { submitting.current = false; setLoading(null); }
     }
@@ -147,9 +153,9 @@ export default function Login() {
   return (
     <PassportStep
       title={requiresFreshSession ? "重新登录" : step ? "登录" : "注册或登录"}
-      description={requiresFreshSession ? "请重新登录后查看登录设备。" : scheduleSource ? "继续使用重庆大学课表" : !step ? "使用邮箱登录，首次使用会引导你注册。" : undefined}
+      description={requiresFreshSession ? "请重新登录后查看登录设备。" : scheduleSource ? "继续使用重庆大学课表" : !step ? "输入邮箱后，按提示登录或注册。" : undefined}
     >
-      <form onSubmit={handleSubmit} className="grid gap-4" aria-busy={loading !== null}>
+      <form method="post" onSubmit={handleSubmit} className="grid gap-4" aria-busy={loading !== null}>
         <div className="field">
           <div className="field-heading">
             <Label htmlFor="email">邮箱</Label>
@@ -159,12 +165,14 @@ export default function Login() {
             id="email"
             type="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => { setEmail(e.target.value); setError(""); setPasskeyError(""); }}
             required
             readOnly={Boolean(step) || loading !== null}
             name="email"
-            aria-describedby={error ? "login-error" : undefined}
+            aria-describedby={!step && error ? "login-error" : undefined}
             autoComplete="username"
+            autoCorrect="off"
+            enterKeyHint="next"
             placeholder="name@example.com"
             autoCapitalize="none"
             spellCheck={false}
@@ -187,13 +195,16 @@ export default function Login() {
             id="password"
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            name="password"
+            enterKeyHint="go"
+            onChange={(e) => { setPassword(e.target.value); setError(""); setPasskeyError(""); }}
             required
             readOnly={loading !== null}
             aria-describedby={error ? "login-error" : undefined}
             autoComplete="current-password"
           />
         </div>}
+        {error && <p role="alert" className="field-error" id="login-error">{error}</p>}
         {hasPassword && <TurnstileVerification verification={verification} />}
         {(!step || hasPassword) && <ActionButton
           type="submit" className="w-full" disabled={loading !== null}
@@ -212,7 +223,7 @@ export default function Login() {
         aria-label={loading === "passkey" ? "正在验证 Passkey…" : "使用 Passkey 登录"}
       ><Fingerprint aria-hidden="true" />{loading === "passkey" ? "正在验证 Passkey…" : "使用 Passkey 登录"}</Button>}
       <div aria-live="polite" aria-atomic="true">
-        {error && <p className="field-error mt-3" id="login-error">{error}</p>}
+        {passkeyError && <p className="field-error mt-3">{passkeyError}</p>}
       </div>
       {step && methods.includes("passkey") && !supportsPasskey && <p role="status" className="mt-3 text-sm">
         当前浏览器不支持 Passkey，请换用支持 Passkey 的浏览器{hasPassword ? "，或使用密码继续" : ""}。

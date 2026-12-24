@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Ban, ChevronRight, Copy, Plus, TicketPlus } from "lucide-react";
 import {
-  ActionButton,
   Button,
   Skeleton,
   Table,
@@ -49,36 +48,24 @@ function LoadingSurface({
 export function UsersSkeleton({ canEditQuota = false }: { canEditQuota?: boolean }) {
   return (
     <LoadingSurface announcement="正在加载用户，正在读取用户列表…">
-      <div className="divide-y divide-border sm:hidden">
+      <div className="divide-y divide-border lg:hidden">
         {TABLE_ROWS.map((row) => (
           <div key={row} className="py-4 first:pt-0 last:pb-0">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <Skeleton className="w-28"><span className="invisible font-medium">用户姓名</span></Skeleton>
-                <Bone className="h-4 w-56 max-w-full" />
-              </div>
+            <div className="flex items-center justify-between gap-3">
+              <Bone className="h-6 w-28" />
               <Bone className="h-6 w-14 rounded-full" />
             </div>
-            <div className="mt-4 flex items-center justify-between gap-3">
-              <Button type="button" size="sm" variant="outline" disabled className="w-36"><Bone className="h-4 w-24" /></Button>
-              <Bone className="h-4 w-20" />
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {canEditQuota && (
-                <Button type="button" variant="outline" disabled>
-                  重置认证
-                </Button>
-              )}
-              <Button type="button" variant="outline" disabled>
-                权益
-              </Button>
-              <Button type="button" variant="outline" disabled><Ban aria-hidden="true" />封禁</Button>
+            <Bone className="mt-1 h-5 w-56 max-w-full" />
+            <div className="mt-3 flex items-center gap-2">
+              <Bone className="h-11 flex-1" />
+              <Bone className="h-11 w-14" />
+              <Bone className="h-11 w-16" />
             </div>
           </div>
         ))}
       </div>
 
-      <div className="hidden overflow-x-auto sm:block">
+      <div className="hidden overflow-x-auto lg:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -134,7 +121,7 @@ export function EntitlementsSkeleton() {
         <div className="min-w-0">
           <p className="text-sm font-medium text-foreground">新用户默认权益</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            注册成功后自动套用的预设;选「无」则新用户不带任何权益。
+            未指定邀请权益时，新用户将获得这组权益。
           </p>
         </div>
         <Button type="button" size="sm" variant="outline" disabled><Bone className="h-4 w-32" /></Button>
@@ -149,9 +136,9 @@ export function EntitlementsSkeleton() {
           </Button>
         </div>
 
-        <div className="divide-y divide-border rounded-lg border border-border">
+        <div className="divide-y divide-border sm:rounded-lg sm:border sm:border-border">
           {LIST_ROWS.map((row) => (
-            <div key={row} className="flex flex-col gap-4 px-4 py-3 sm:flex-row sm:items-center">
+            <div key={row} className="flex flex-col gap-3 py-4 sm:flex-row sm:px-4 sm:items-center">
               <div className="min-w-0 flex-1">
                 <div className="flex min-h-7 items-center gap-2">
                   <Bone className="h-5 w-28" />
@@ -182,21 +169,21 @@ export function InvitationsSkeleton() {
         <div className="flex items-center justify-between gap-3 py-1">
           <span className="min-w-0 flex-1">
             <span className="text-sm text-foreground">强制邀请码注册</span>
-            <Skeleton className="block text-xs"><span className="invisible">未填写邀请码无法注册;邀请码可携带指定权益预设。</span></Skeleton>
+            <Skeleton className="block text-xs"><span className="invisible">注册时必须填写有效的邀请码。</span></Skeleton>
           </span>
           <Bone className="h-6 w-11 shrink-0 rounded-full" />
         </div>
       </div>
 
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0 max-w-xs flex-1">
-          <FieldLabel hint="使用该邀请码注册的用户获得对应权益">注册后权益</FieldLabel>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 flex-1 sm:max-w-xs">
+          <FieldLabel>注册后权益</FieldLabel>
           <Bone className="h-10 w-full pointer-coarse:h-11" />
         </div>
         <Button type="button" disabled><TicketPlus aria-hidden="true" />生成邀请</Button>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="admin-invitations">
         <Table>
           <TableHeader>
             <TableRow>
@@ -228,8 +215,8 @@ export function InvitationsSkeleton() {
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-2">
-                    <Button type="button" variant="outline" size="xs" disabled><Copy aria-hidden="true" />复制</Button>
-                    <ActionButton type="button" variant="destructive" size="sm" disabled state="idle" labels={{ idle: "撤销", loading: "撤销中…", success: "已撤销", error: "重试撤销" }} />
+                    <Button type="button" variant="outline" size="xs" disabled><Copy aria-hidden="true" />复制链接</Button>
+                    <Button type="button" variant="outline" size="sm" disabled>撤销</Button>
                   </div>
                 </TableCell>
               </TableRow>
@@ -279,7 +266,7 @@ export function OAuthClientsSkeleton() {
 
 function EntitlementMatrixSkeleton() {
   return (
-    <div className="space-y-5">
+    <div className="entitlement-matrix space-y-5">
       {SUBSYSTEMS.map((subsystem) => {
         const capabilities = CAPABILITIES[subsystem];
         return (
@@ -297,9 +284,7 @@ function EntitlementMatrixSkeleton() {
                 return (
                   <div
                     key={capability}
-                    className={`flex items-center gap-3 rounded-lg p-2 ${
-                      definition.optional ? "flex-wrap" : ""
-                    }`}
+                    className="flex min-h-11 flex-wrap items-center gap-3 rounded-lg p-2"
                   >
                     <span className="text-sm text-foreground">{definition.label}</span>
                     <span className="font-mono text-xs text-muted-foreground">
@@ -353,9 +338,9 @@ export function UserEntitlementsSkeleton({
 }) {
   return (
     <LoadingSurface announcement="正在加载权益，正在读取该用户的权益与预设…" className="space-y-5">
-      <div className="flex items-end gap-2 rounded-lg border border-border bg-muted p-3">
-        <div className="flex-1">
-          <FieldLabel hint="一键写入预设权益,之后仍可逐项调整">套用预设</FieldLabel>
+      <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3 sm:flex-row sm:items-end">
+        <div className="min-w-0 flex-1">
+          <FieldLabel hint="立即生效，可继续调整">套用预设</FieldLabel>
           <Bone className="h-10 w-full pointer-coarse:h-11" />
         </div>
         <Button type="button" variant="outline" disabled>

@@ -37,7 +37,7 @@ export default function AuthLayout({
         </div>
       </main>
       <footer className="auth-footer">
-        CQU Auth <span>重庆大学统一认证</span>
+        CQU Moe 社区项目 <span>非学校官方服务</span>
       </footer>
     </div>
   );

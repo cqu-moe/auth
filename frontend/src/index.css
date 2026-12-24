@@ -135,6 +135,7 @@ code {
   padding: var(--space-10) var(--space-4);
 }
 .auth-wrap {
+  min-width: 0;
   width: 100%;
   max-width: 26rem;
   display: flex;
@@ -152,6 +153,7 @@ code {
   text-wrap: balance;
 }
 .auth-intro .auth-description {
+  overflow-wrap: anywhere;
   margin: var(--space-2) 0 0;
   font-size: var(--text-sm);
   color: var(--muted-foreground);
@@ -378,4 +380,145 @@ li[data-step-state='active'] .step-label {
   }
   .auth-wrap { gap: var(--space-5); }
   .auth-footer { padding-bottom: max(var(--space-4), env(safe-area-inset-bottom)); }
+}
+
+.school-binding {
+  margin-bottom: calc(-1 * var(--space-3));
+}
+.school-binding summary::-webkit-details-marker {
+  display: none;
+}
+.school-binding details[open] {
+  padding-bottom: var(--space-3);
+}
+.school-binding [role='group'] > * {
+  min-height: 2.75rem;
+  justify-content: flex-start;
+}
+.admin-user-actions [role='combobox'] {
+  flex: 1;
+  min-width: 0;
+}
+.admin-user-actions button {
+  min-height: 2.75rem;
+}
+.admin-dialog {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.admin-dialog fieldset {
+  min-width: 0;
+}
+@media (max-width: 639px) {
+  .admin-panel,
+  .admin-dialog {
+    padding: var(--space-4);
+  }
+  .admin-dialog {
+    width: calc(100% - 1.5rem);
+    max-height: calc(100dvh - 1.5rem);
+    overflow-y: auto;
+  }
+  .admin-dialog .admin-dialog-header {
+    text-align: left;
+  }
+  .admin-dialog-header > :first-child {
+    padding-right: var(--space-10);
+  }
+  .admin-dialog .admin-dialog-footer {
+    border-top: 1px solid var(--border);
+    padding-top: var(--space-3);
+    flex-flow: row wrap;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .admin-dialog-footer > p {
+    flex-basis: 100%;
+  }
+  .admin-dialog-footer > button {
+    flex: 1 1 auto;
+  }
+  .admin-dialog input:not([type='checkbox'], [type='radio']) {
+    font-size: 1rem;
+    min-height: 2.75rem;
+  }
+  .admin-dialog .entitlement-matrix .font-mono {
+    display: none;
+  }
+  .admin-user-actions button {
+    padding-inline: var(--space-2);
+    gap: var(--space-1);
+  }
+}
+/* Leave the whole dialog scrollable in landscape or with a short viewport. */
+@media (max-width: 639px) and (min-height: 540px) {
+  .admin-dialog {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .admin-dialog-body {
+    min-height: 6rem;
+    overflow-y: auto;
+    padding: var(--space-1);
+    margin: calc(-1 * var(--space-1));
+  }
+}
+@media (pointer: coarse), (max-width: 767px) {
+  :is(.school-binding, .admin-panel, .admin-dialog) :is(button, a[data-slot='button']):not([role='switch'], [role='checkbox']) {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}
+
+.admin-invitations .invite-label {
+  display: none;
+}
+.admin-invitations td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.admin-invitations td:first-child {
+  white-space: nowrap;
+}
+@media (max-width: 1023px) {
+  .admin-invitations :is(table, tbody) {
+    display: block;
+  }
+  .admin-invitations thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .admin-invitations tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2);
+    align-items: center;
+    padding-block: var(--space-4);
+  }
+  .admin-invitations tbody tr:last-child {
+    padding-bottom: 0;
+  }
+  .admin-invitations td {
+    padding: 0;
+  }
+  .admin-invitations td:first-child {
+    font-size: var(--text-base);
+  }
+  .admin-invitations td:nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+  .admin-invitations td:nth-child(n + 3):not(:last-child, .invite-empty) {
+    display: flex;
+    gap: var(--space-2);
+    line-height: 1.5;
+  }
+  .admin-invitations .invite-label {
+    display: inline;
+    flex: 0 0 4em;
+  }
+  .admin-invitations tbody tr td.invite-empty {
+    display: none;
+  }
 }

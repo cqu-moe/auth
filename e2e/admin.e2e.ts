@@ -1,7 +1,7 @@
 import { selectEmail } from './auth-fixture';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
-import { administrator, newMember, restore, request, setRole, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
+import { administrator, newMember, restore, request, setRole, userAction, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
 import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn, unlockPersonalSudo } from './auth-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
@@ -135,6 +135,8 @@ test('managed invitations apply saved presets at real registration and revoked i
   const row = screen.getByRole('row').filter({ hasText: 'E2E 通知权益' }).filter({ hasText: '可使用' });
   await row.getByRole('button', '撤销').click();
   await expect(screen.getByRole('row').filter({ hasText: 'E2E 通知权益' }).getByText('已撤销')).toBeVisible();
+  await expect(screen.getByText('注册链接已生成')).toHaveCount(0);
+  await expect(screen.getByLabel('注册链接')).toHaveCount(0);
   const revokedRead = await request('/api/v1/admin/registration-invitations');
   expect(revokedRead.body.data.find((item: { code: string }) => item.code === revoked.code).status).toBe('revoked');
   await surface().context().clearCookies();
@@ -194,7 +196,7 @@ test('administrator ban and unban change real access while self ban is rejected'
   const admin = await administrator(fixture);
   const member = await newMember(fixture);
   await restore(fixture, admin.cookies);
-  await userRow(fixture, member.user.email).getByRole('button', '封禁').click();
+  await userAction(fixture, member.user.email, '封禁');
   await expect(userRow(fixture, member.user.email)).toContainText('已封禁');
   await browser.reload();
   await expect(userRow(fixture, member.user.email)).toContainText('已封禁');
@@ -210,12 +212,12 @@ test('administrator ban and unban change real access while self ban is rejected'
   await expect(browser).toHaveURL(/login/);
 
   await restore(fixture, admin.cookies);
-  await userRow(fixture, member.user.email).getByRole('button', '解封').click();
+  await userAction(fixture, member.user.email, '解封');
   await expect(userRow(fixture, member.user.email)).toContainText('正常');
   await browser.reload();
   await expect(userRow(fixture, member.user.email)).toContainText('正常');
   expect((await request(`/api/v1/admin/users/${member.user.id}`)).body.data.banned).toBe(false);
-  await userRow(fixture, admin.user.email).getByRole('button', '封禁').click();
+  await userAction(fixture, admin.user.email, '封禁');
   await expect(screen.getByText('操作失败，请稍后重试')).toBeVisible();
   expect((await request(`/api/v1/admin/users/${admin.user.id}`)).body.data.banned).toBe(false);
   const self = await request('/api/v1/auth/admin/ban-user', 'POST', { userId: admin.user.id });
@@ -300,7 +302,7 @@ test('administrator session revocation preserves other devices and user session 
   await protectArtifacts([other.body.session.token]);
   await unlockPersonalSudo(fixture, member.account, '/settings/security/devices');
   await expect(screen.getByRole('heading', '登录设备', { exact: true })).toBeVisible();
-  await screen.getByRole('button', '查看登录设备').click();
+  await screen.getByRole('button', '刷新列表').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(2);
   const ownSessions = await request('/api/v1/auth/list-sessions');
   expect(ownSessions.body.map((session: { id: string }) => session.id).sort()).toEqual([member.session.id, other.body.session.id].sort());
@@ -321,8 +323,8 @@ test('administrator session revocation preserves other devices and user session 
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
   await browser.reload();
   // Sudo survives a reload inside its fixed window, so the list reloads unlocked.
-  await expect(screen.getByRole('button', '查看登录设备')).toBeVisible();
-  await screen.getByRole('button', '查看登录设备').click();
+  await expect(screen.getByRole('button', '刷新列表')).toBeVisible();
+  await screen.getByRole('button', '刷新列表').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(1);
 });
 

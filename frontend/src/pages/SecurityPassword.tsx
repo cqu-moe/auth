@@ -11,7 +11,9 @@ export default function SecurityPassword() {
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<"save" | "delete" | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const busy = action !== null;
   const [error, setError] = useState("");
   const [fieldError, setFieldError] = useState<"new-password" | "repeat-password" | "">("");
   useEffect(() => {
@@ -20,22 +22,25 @@ export default function SecurityPassword() {
       .then(({ data }) => {
         if (active) setInfo(data);
       })
-      .catch((e) => {
-        if (active) setError(e.message);
+      .catch(() => {
+        if (active) setError("无法读取登录方式");
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
   async function save(remove: boolean) {
     if (!info || busy) return;
-    if (!remove && (Array.from(password).length < 15 || repeat !== password)) {
-      const mismatch = repeat !== password;
-      setError(mismatch ? "两次输入的密码不一致" : "新密码至少需要 15 个字符");
-      setFieldError(mismatch ? "repeat-password" : "new-password");
+    const tooShort = Array.from(password).length < 15;
+    if (!remove && (tooShort || repeat !== password)) {
+      const field = tooShort ? "new-password" : "repeat-password";
+      setError(tooShort ? "新密码至少需要 15 个字符" : "两次输入的密码不一致");
+      setFieldError(field);
+      document.getElementById(field)?.focus();
       return;
     }
-    setBusy(true);
+    setAction(remove ? "delete" : "save");
+    setConfirm(remove);
     setError("");
     setFieldError("");
     try {
@@ -56,7 +61,7 @@ export default function SecurityPassword() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "操作失败，请重试");
     } finally {
-      setBusy(false);
+      setAction(null);
     }
   }
   return (
@@ -65,10 +70,12 @@ export default function SecurityPassword() {
       {error && !fieldError && <Alert variant="destructive"><AlertDescription>
         <p id="password-error" role="alert">{error}</p>
       </AlertDescription></Alert>}
+      {!info && error && <Button variant="outline" onClick={() => { setError(""); setAttempt(n => n + 1); }}>重新加载</Button>}
       {info && (
         <>
           <form
             className="grid max-w-lg gap-5"
+            method="post"
             noValidate
             onSubmit={(e) => {
               e.preventDefault();
@@ -124,7 +131,7 @@ export default function SecurityPassword() {
               <ActionButton
                 type="submit"
                 disabled={busy}
-                state={busy ? "loading" : error && !fieldError ? "error" : "idle"}
+                state={action === "save" ? "loading" : error && !confirm && !fieldError ? "error" : "idle"}
                 labels={{ idle: info.hasPassword ? "修改密码" : "设置首个密码", loading: "正在保存…", success: "已保存", error: "重试保存" }}
               />
             </div>
@@ -134,19 +141,20 @@ export default function SecurityPassword() {
             <section className="grid gap-3 border-t border-border pt-5">
               <div>
                 <h3>删除密码</h3>
-                <p>删除后需要使用 Passkey 登录，已发出的密码重置链接和所有旧会话将失效。</p>
+                <p>删除后需要使用 Passkey 登录，已发出的密码重置链接和所有设备上的登录状态将失效。</p>
               </div>
               {confirm && <div className="rounded-md border border-border bg-warning-soft p-4" role="alert"><p>确认后无法撤销，请确保已添加可用的 Passkey。</p></div>}
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   variant={confirm ? "destructive" : "outline"}
                   disabled={busy}
+                  aria-busy={action === "delete"}
                   onClick={() => (confirm ? void save(true) : setConfirm(true))}
                 >
-                  {confirm ? "确认删除密码" : "删除密码"}
+                  {action === "delete" ? "正在删除密码…" : confirm ? "确认删除密码" : "删除密码"}
                 </Button>
                 {confirm && (
-                  <Button variant="outline" onClick={() => setConfirm(false)}>
+                  <Button variant="outline" disabled={busy} onClick={() => { setConfirm(false); if (!fieldError) setError(""); }}>
                     取消
                   </Button>
                 )}

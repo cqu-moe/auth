@@ -494,7 +494,7 @@ function Step3Credentials({
         CQU_LOGIN_IN_FLIGHT: "已有 CQU 登录正在进行，请等待当前登录完成",
         NO_BIND_ADDRESS: "尚未完成密保邮箱设置，请刷新页面后重新开始",
         INVALID_BODY: "请求格式错误，请刷新页面重试",
-        BIND_ACTIVATE_FAILED: "首次登录成功，但激活状态写入失败，请稍后重试",
+        BIND_ACTIVATE_FAILED: "学校登录成功，但绑定还未完成，请稍后重试",
         MISSING_FIELDS: "请填写统一身份认证账号和密码",
       };
       setError(apiError ? codeMessages[apiError.code] ?? apiError.message : "请求失败，请检查网络连接后重试");
@@ -507,26 +507,27 @@ function Step3Credentials({
     <div className="space-y-6">
       <div>
         <h2 className="mb-2 text-xl font-semibold text-foreground">
-          {repair ? "重新设置 CQU 密码" : "登录重庆大学统一认证账号"}
+          {repair ? "验证当前学校密码" : "登录重庆大学统一认证账号"}
         </h2>
-        <p className="text-sm text-muted-foreground">
-          {repair
-            ? "输入统一身份认证账号和新密码。"
-            : "输入重庆大学统一身份认证账号和密码。"}
-        </p>
+        {!repair && <p className="text-sm text-muted-foreground">请使用学校统一身份认证的密码。</p>}
       </div>
 
       {error && <AlertBox variant="error">{error}</AlertBox>}
 
-      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+      <form method="post" onSubmit={handleSubmit} className="space-y-4">
         <div className="field">
           <Label htmlFor="bind-studentId">统一身份认证账号</Label>
           <Input
             id="bind-studentId"
+            name="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="next"
             className="cqu-credential-input"
             type="text"
             value={studentId}
-            onChange={(e) => setStudentId(e.target.value)}
+            onChange={(e) => { setStudentId(e.target.value); setError(""); }}
             required
             disabled={loading}
             autoComplete="username"
@@ -535,13 +536,15 @@ function Step3Credentials({
         </div>
 
         <div className="field">
-          <Label htmlFor="bind-cquPassword">CQU 统一认证密码</Label>
+          <Label htmlFor="bind-cquPassword">统一身份认证密码</Label>
           <Input
             id="bind-cquPassword"
+            name="password"
+            enterKeyHint="go"
             className="cqu-credential-input"
             type="password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => { setPassword(e.target.value); setError(""); }}
             required
             disabled={loading}
             autoComplete="current-password"
@@ -770,12 +773,12 @@ export default function CquBindWizard({ onReturn = replaceLocation }: CquBindWiz
       <div>
         <h2 className="text-xl font-semibold text-foreground">
           {repair
-            ? waitTimedOut ? "尚未确认密码更新" : "正在确认密码更新"
+            ? waitTimedOut ? "尚未确认登录结果" : "正在确认学校登录状态"
             : waitTimedOut ? "尚未确认绑定结果" : "正在确认绑定结果"}
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
           {repair
-            ? waitTimedOut ? "新密码可能仍在验证，请重新检查。" : "系统正在使用新密码恢复 CQU 会话。"
+            ? waitTimedOut ? "学校验证可能仍在进行，请重新检查。" : "验证可能需要几分钟，请保持页面打开。"
             : waitTimedOut ? "首次登录可能仍在处理，请重新检查。" : "首次登录可能需要几分钟。"}
         </p>
       </div>
@@ -798,8 +801,8 @@ export default function CquBindWizard({ onReturn = replaceLocation }: CquBindWiz
       returnTo={returnTo}
       autoReturn={boundThisVisit && Boolean(returnTo)}
       onReturn={onReturn}
-      title={repair ? "密码已重新设置" : undefined}
-      description={repair ? "系统已使用新密码恢复 CQU 会话。" : undefined}
+      title={repair ? "学校账号已重新登录" : undefined}
+      description={repair ? "CQU Moe 已更新保存的登录信息。" : undefined}
     />
   );
 
@@ -814,8 +817,8 @@ export default function CquBindWizard({ onReturn = replaceLocation }: CquBindWiz
         </Link>
       </Button>
       <PageHeader
-        title={repair ? "重新设置 CQU 密码" : "绑定 CQU 账号"}
-        description={repair ? "验证新密码并恢复统一认证会话。" : "按步骤完成统一认证账号绑定。"}
+        title={repair ? "重新登录学校账号" : "绑定学校账号"}
+        description={repair ? "只更新登录信息，不会修改学校密码。" : undefined}
       />
       <div className="content-panel">
         {currentStep && !repair && <StepIndicator current={currentStep} />}

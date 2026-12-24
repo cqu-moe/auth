@@ -492,6 +492,23 @@ describe("authentication continuation links", () => {
 });
 
 describe("email proof confirmation", () => {
+  it("retries the preview without confirming the email automatically", async () => {
+    const request = vi.spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(Response.json({ data: { purpose: "registration", canConfirm: true } }));
+    try {
+      await renderPage(createElement(EmailProof), "/verify-email#token=fixture-proof");
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("网络连接失败");
+      const retry = Array.from(container.querySelectorAll("button")).find(element => element.textContent === "重新检查链接");
+      await act(async () => retry!.click());
+      expect(request.mock.calls.map(([path]) => path)).toEqual(Array(2).fill("/api/v1/auth/email-proofs/preview"));
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(Array.from(container.querySelectorAll("button"), button => button.textContent)).toContain("确认");
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it.each([true, false])("only offers confirmation in the owning registration browser (%s)", async (ownsFlow) => {
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
       Response.json({ data: String(input).endsWith("/preview")

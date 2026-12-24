@@ -57,6 +57,7 @@ function PasswordRecovery() {
   const stage: Stage = token ? "opening" : location.state?.resetRequestId ? "reset" : sent ? "waiting" : "request";
   const [email, setEmail] = useState<string>(location.state?.email ?? searchParams.get("email") ?? "");
   const [error, setError] = useState("");
+  const [invalidLink, setInvalidLink] = useState(false);
   const [emailError, setEmailError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ password?: string; confirm?: string }>({});
   const [loading, setLoading] = useState(false);
@@ -144,16 +145,18 @@ function PasswordRecovery() {
     submitting.current = true;
     setLoading(true);
     setError("");
+    setInvalidLink(false);
     try {
       const response = await fetch("/api/v1/auth/password-reset/open", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ token }),
       });
-      const body = await response.json().catch(() => null) as { requestId?: string; expiresAt?: string; message?: string } | null;
+      const body = await response.json().catch(() => null) as { requestId?: string; expiresAt?: string; message?: string; code?: string } | null;
       if (!handoff.canRetry()) return;
       if (!response.ok || !body?.requestId) {
-        setError(body?.message ?? "重置链接无效或已过期，请重新申请");
+        setInvalidLink(body?.code === "INVALID_TOKEN");
+        setError(body?.message ?? "暂时无法检查重置链接，请稍后重试。");
       } else {
         // Refresh restores only the opener’s server-bound grant.
         const next = new URLSearchParams(searchParams);
@@ -175,7 +178,7 @@ function PasswordRecovery() {
 
     setError("");
     const nextFieldErrors: typeof fieldErrors = {};
-    if (password.length < MIN_PASSWORD_LENGTH) nextFieldErrors.password = `新密码至少需要 ${MIN_PASSWORD_LENGTH} 个字符`;
+    if (Array.from(password).length < MIN_PASSWORD_LENGTH) nextFieldErrors.password = `新密码至少需要 ${MIN_PASSWORD_LENGTH} 个字符`;
     if (password !== confirmPassword) nextFieldErrors.confirm = "两次输入的密码不一致";
     setFieldErrors(nextFieldErrors);
 
@@ -215,7 +218,7 @@ function PasswordRecovery() {
 
   if (stage === "waiting") {
     return (
-      <PassportStep title="邮件已发送" description={location.state?.resetReason ?? "打开邮件中的重置链接，在打开链接的浏览器里设置新密码。"}>
+      <PassportStep title="邮件已发送" description={location.state?.resetReason ?? "打开邮件中的链接，在同一浏览器里设置新密码。"}>
         <div className="space-y-4">
           <div className="flex items-start gap-3">
             <MailCheck aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" size={20} />
@@ -230,10 +233,10 @@ function PasswordRecovery() {
             </Alert>
           )}
           <p className="text-sm text-muted-foreground">
-            没收到邮件？也可以检查垃圾邮件文件夹。
+            没收到邮件？请检查垃圾邮件文件夹。
           </p>
-          <Button variant="outline" className="w-full" type="button" disabled={retryAfter > 0 || loading} onClick={() => void sendRequest()}>
-            {retryAfter > 0 ? `${retryAfter} 秒后可重新发送` : "重新发送邮件"}
+          <Button variant="outline" className="w-full tabular-nums" type="button" aria-busy={loading} disabled={retryAfter > 0 || loading} onClick={() => void sendRequest()}>
+            {loading ? "正在发送…" : retryAfter > 0 ? `${retryAfter} 秒后可重新发送` : "重新发送邮件"}
           </Button>
           <TurnstileVerification verification={verification} />
         </div>
@@ -248,7 +251,7 @@ function PasswordRecovery() {
         <div className="space-y-4">
           {error && (
             <Alert variant="destructive">
-              <AlertTitle>链接无效</AlertTitle>
+              <AlertTitle>{invalidLink ? "链接无效" : "暂时无法确认链接"}</AlertTitle>
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
@@ -267,7 +270,7 @@ function PasswordRecovery() {
     const passwordHint = `至少 ${MIN_PASSWORD_LENGTH} 个字符，建议使用多个词语组合。`;
     return (
       <PassportStep title="设置新密码" description="重置后，已登录的设备需要重新登录。">
-        <form onSubmit={handleReset} className="space-y-4" noValidate>
+        <form method="post" onSubmit={handleReset} className="space-y-4" noValidate>
           {error && (
             <Alert variant="destructive">
               <AlertDescription>{error}</AlertDescription>
@@ -293,7 +296,7 @@ function PasswordRecovery() {
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);
-                if (fieldErrors.password && e.target.value.length >= MIN_PASSWORD_LENGTH) {
+                if (fieldErrors.password && Array.from(e.target.value).length >= MIN_PASSWORD_LENGTH) {
                   setFieldErrors((errors) => ({ ...errors, password: undefined }));
                 }
                 if (fieldErrors.confirm && e.target.value === confirmPassword) {
@@ -301,7 +304,7 @@ function PasswordRecovery() {
                 }
               }}
               onBlur={() => {
-                if (password.length < MIN_PASSWORD_LENGTH) {
+                if (password && Array.from(password).length < MIN_PASSWORD_LENGTH) {
                   setFieldErrors((errors) => ({ ...errors, password: `新密码至少需要 ${MIN_PASSWORD_LENGTH} 个字符` }));
                 }
               }}
@@ -312,7 +315,8 @@ function PasswordRecovery() {
               autoCorrect="off"
               spellCheck={false}
               enterKeyHint="next"
-              placeholder={`至少 ${MIN_PASSWORD_LENGTH} 个字符`}
+              name="new-password"
+              readOnly={loading}
               aria-invalid={fieldErrors.password ? true : undefined}
               aria-describedby={fieldErrors.password ? "password-error password-help" : "password-help"}
             />
@@ -338,7 +342,7 @@ function PasswordRecovery() {
                 }
               }}
               onBlur={() => {
-                if (confirmPassword !== password) {
+                if (confirmPassword && confirmPassword !== password) {
                   setFieldErrors((errors) => ({ ...errors, confirm: "两次输入的密码不一致" }));
                 }
               }}
@@ -348,7 +352,8 @@ function PasswordRecovery() {
               autoCorrect="off"
               spellCheck={false}
               enterKeyHint="done"
-              placeholder="再次输入新密码"
+              name="confirm-password"
+              readOnly={loading}
               aria-invalid={fieldErrors.confirm ? true : undefined}
               aria-describedby={fieldErrors.confirm ? "confirm-password-error" : undefined}
             />
@@ -360,14 +365,14 @@ function PasswordRecovery() {
           </div>
 
           {expiresAt && (
-            <p className="field-hint">本次重置授权将于 {new Date(expiresAt).toLocaleString("zh-CN")} 失效。</p>
+            <p className="field-hint">请在 {new Date(expiresAt).toLocaleString("zh-CN")} 前完成重置。</p>
           )}
 
           <ActionButton
             type="submit"
             className="w-full"
             state={loading ? "loading" : error || Object.values(fieldErrors).some(Boolean) ? "error" : "idle"}
-            labels={{ idle: "重置密码", loading: "重置中…", success: "已重置", error: "重试重置" }}
+            labels={{ idle: "重置密码", loading: "重置中…", success: "已重置", error: "重新提交" }}
           />
         </form>
         {backToLogin}
@@ -381,7 +386,7 @@ function PasswordRecovery() {
         <AlertTitle>链接无效</AlertTitle>
         <AlertDescription>重置链接已失效或已被使用，请在下方重新申请。</AlertDescription>
       </Alert>}
-      <form onSubmit={handleRequest} className="space-y-4" aria-busy={loading} noValidate>
+      <form method="post" onSubmit={handleRequest} className="space-y-4" aria-busy={loading} noValidate>
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
@@ -393,6 +398,7 @@ function PasswordRecovery() {
           <Input
             id="email"
             ref={emailRef}
+            name="email"
             type="email"
             value={email}
             onChange={(e) => {
@@ -400,7 +406,7 @@ function PasswordRecovery() {
               if (emailError && e.target.validity.valid) setEmailError("");
             }}
             onBlur={() => {
-              if (!emailRef.current?.validity.valid) setEmailError("请输入有效的邮箱地址");
+              if (email && !emailRef.current?.validity.valid) setEmailError("请输入有效的邮箱地址");
             }}
             readOnly={loading}
             required
@@ -419,7 +425,7 @@ function PasswordRecovery() {
               {emailError}
             </p>
           )}
-          <p id="email-help" className="field-hint">如果账号只绑定了 Passkey，下一步会引导你找回 Passkey。</p>
+          <p id="email-help" className="field-hint">仅使用 Passkey 登录的账号还需要恢复码。</p>
         </div>
 
         <TurnstileVerification verification={verification} />

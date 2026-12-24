@@ -5,7 +5,7 @@ import { createBackupCodesDownload } from "../lib/two-factor";
 
 export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete: () => void }) {
   const [acknowledged, setAcknowledged] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "error">("idle");
 
   const downloadAll = () => {
     const { filename, content } = createBackupCodesDownload(codes);
@@ -28,9 +28,9 @@ export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete
   const copyAll = async () => {
     try {
       await navigator.clipboard.writeText(codes.join("\n"));
-      setCopied(true);
+      setCopyState("copied");
     } catch {
-      setCopied(false);
+      setCopyState("error");
     }
   };
 
@@ -49,9 +49,10 @@ export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete
           下载恢复码
         </Button>
         <Button type="button" variant="outline" onClick={() => void copyAll()}>
-          {copied ? "已复制" : "复制全部"}
+          {copyState === "copied" ? "已复制" : "复制全部"}
         </Button>
       </div>
+      {copyState === "error" && <p role="alert" className="field-error">复制失败，请下载恢复码或手动保存。</p>}
       <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2 text-sm leading-relaxed">
         <Checkbox
           checked={acknowledged}

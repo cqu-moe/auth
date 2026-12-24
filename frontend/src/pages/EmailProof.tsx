@@ -4,7 +4,7 @@ import { Button } from "@cqu-moe/ui";
 import { CircleCheck } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import PassportStep from "../components/PassportStep";
-import { securityRequest } from "../lib/security-request";
+import { SecurityRequestError, securityRequest } from "../lib/security-request";
 
 export default function EmailProof() {
   const { hash } = useLocation();
@@ -20,6 +20,7 @@ function ConfirmEmail({ token }: { token: string | null }) {
   };
   const [preview, setPreview] = useState<Preview | null>(null);
   const [done, setDone] = useState<{ flowId?: string; returnTo?: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -31,19 +32,23 @@ function ConfirmEmail({ token }: { token: string | null }) {
         if (active) setPreview(result.data);
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setError(e instanceof SecurityRequestError ? e.message : "网络连接失败，请检查网络后重试。");
       });
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, attempt]);
   if (!token) return <PassportStep title="确认邮箱">
     <p className="text-sm">请打开邮件中的确认链接。</p>
     <Link className="text-link mt-3 text-sm" to="/login">返回登录</Link>
   </PassportStep>;
 
   if (!preview) return <PassportStep title={error ? "无法确认邮箱" : "确认邮箱"}>
-    {error ? <p role="alert" className="field-error">{error}</p>
+    {error ? <div className="grid gap-4">
+      <p role="alert" className="field-error">{error}</p>
+      <Button onClick={() => { setError(""); setAttempt(n => n + 1); }}>重新检查链接</Button>
+      <p className="field-hint">如果链接已失效，请回到申请页面重新发送邮件。</p>
+    </div>
       : <p role="status" className="text-sm text-muted-foreground">正在检查确认链接…</p>}
   </PassportStep>;
 
@@ -75,7 +80,7 @@ function ConfirmEmail({ token }: { token: string | null }) {
       const { data } = await securityRequest<{ data: { flowId?: string; returnTo?: string } }>("email-proofs/confirm", { token });
       setDone(data);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "确认失败，请重试");
+      setError(cause instanceof SecurityRequestError ? cause.message : "确认失败，请重试");
     } finally {
       setBusy(false);
     }

@@ -6,18 +6,18 @@ import BrandLogo from "./BrandLogo";
 const services = [
   {
     name: "课表",
-    subtitle: "把课表，放进你的日历。",
-    note: "需要绑定 CQU 账号",
+    subtitle: "将课表同步到日历",
+    note: "需要绑定学校账号",
   },
   {
     name: "快捷登录",
-    subtitle: "让常用的入口，更近一点。",
-    note: "需要对应服务权益",
+    subtitle: "用浏览器插件登录学校网站",
+    note: "需开通快捷登录权限",
   },
   {
-    name: "账号",
-    subtitle: "你的账号，由你掌握。",
-    note: "登录后进入账号设置",
+    name: "账号安全",
+    subtitle: "查看登录设备和安全记录",
+    note: "在账号设置中打开「安全」",
   },
 ];
 
@@ -55,9 +55,7 @@ export default function CampusPass() {
       <div className="service-stamp" aria-hidden="true">
         <ShieldCheck size={22} />
         <span>
-          连接在一起
-          <br />
-          <strong>权限由你决定</strong>
+          <strong>授权前可查看权限</strong>
         </span>
       </div>
       <div className="card-explorer">

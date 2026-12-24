@@ -8,30 +8,30 @@ interface ScopeInfo {
 }
 
 const schoolDescriptions: Record<CquServiceId, string> = {
-  jwxt: "代表您访问重庆大学教务系统",
-  jxpj: "代表您访问重庆大学教学评价系统",
-  library: "代表您访问重庆大学图书馆系统",
-  card: "代表您访问重庆大学校园卡系统",
-  friends: "代表您访问重庆大学第二课堂系统",
+  jwxt: "代表你访问重庆大学教务系统",
+  jxpj: "代表你访问重庆大学教学评价系统",
+  library: "代表你访问重庆大学图书馆系统",
+  card: "代表你访问重庆大学校园卡系统",
+  friends: "代表你访问重庆大学第二课堂系统",
 };
 
 const SCOPE_MAP: Record<string, ScopeInfo> = {
-  openid: { label: "身份验证", description: "确认您的身份" },
-  profile: { label: "个人资料", description: "访问您的用户名等基本信息" },
-  email: { label: "邮箱地址", description: "访问您的邮箱地址" },
-  offline_access: { label: "离线访问", description: "在您不在线时保持访问权限（刷新令牌）" },
-  roles: { label: "角色信息", description: "访问您的账户角色" },
+  openid: { label: "身份验证", description: "确认你已登录 CQU Moe" },
+  profile: { label: "个人资料", description: "读取昵称等基本信息" },
+  email: { label: "邮箱地址", description: "读取你的登录邮箱" },
+  offline_access: { label: "离线访问", description: "即使你不在线，应用也能继续访问已授权的内容" },
+  roles: { label: "角色信息", description: "读取你在 CQU Moe 的角色" },
   ...Object.fromEntries(CQU_SERVICES.map(({ id, label, scope }) => [
     scope, { label, description: schoolDescriptions[id] },
   ])),
   "cqu:quicklogin:device": {
     label: "QuickLogin 浏览器设备",
-    description: "授权当前浏览器作为您的 QuickLogin 设备，并维护学校登录",
+    description: "允许当前浏览器使用 QuickLogin 保持学校账号登录",
   },
 };
 
 function getScopeInfo(scope: string): ScopeInfo {
-  return SCOPE_MAP[scope] ?? { label: scope, description: `授予 ${scope} 权限` };
+  return SCOPE_MAP[scope] ?? { label: scope, description: "请向应用提供方确认此权限的用途" };
 }
 
 /** Requested scopes are known before client metadata or the session arrives. */
@@ -49,13 +49,13 @@ export default function OAuthPermissions({ scopes }: { scopes: string[] }) {
               }`}
             >
               <span
-                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                className={`mt-0.5 flex size-5 self-start shrink-0 items-center justify-center rounded-full ${
                   isCquScope ? "bg-warning/20 text-warning" : "bg-link/10 text-link"
                 }`}
               >
                 <Check aria-hidden="true" size={12} />
               </span>
-              <div>
+              <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground">{info.label}</p>
                 <p className="text-xs text-muted-foreground">{info.description}</p>
               </div>
@@ -67,7 +67,7 @@ export default function OAuthPermissions({ scopes }: { scopes: string[] }) {
       {scopes.some((s) => s.startsWith("cqu:")) && (
         <Alert className="mt-4 border-warning/40 bg-warning/10 text-warning">
           <AlertDescription className="text-warning">
-            该应用请求访问您的 CQU 账户。授权后，该应用将可以以您的身份访问相关 CQU 系统。请确认您信任该应用。
+            授权后，应用可代表你访问上述学校服务。
           </AlertDescription>
         </Alert>
       )}

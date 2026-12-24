@@ -102,7 +102,7 @@ describe("CquBindWizard bootstrap", () => {
     expect(container.textContent).toContain("绑定成功");
     expect(container.textContent).toContain("可以返回使用服务了。");
     expect(container.querySelector('a[href^="https://schedule.cqu.moe"]')).toBeNull();
-    expect(container.textContent).toContain("返回 CQU 集成");
+    expect(container.textContent).toContain("返回学校账号设置");
     expect(container.querySelector('a[href="/settings/cqu"]')).not.toBeNull();
   });
 
@@ -311,7 +311,9 @@ describe("CquBindWizard completion confirmation", () => {
     await renderWizard("/cqu/bind?repair=1");
     await flush();
 
-    expect(container.textContent).toContain("重新设置 CQU 密码");
+    expect(container.textContent).toContain("重新登录学校账号");
+    expect(container.textContent).toContain("不会修改学校密码");
+    expect(container.textContent).not.toContain("新密码");
     expect(container.textContent).toContain("保存并重新登录");
     expect(container.textContent).not.toContain("首次登录");
   });
@@ -343,7 +345,7 @@ describe("CquBindWizard completion confirmation", () => {
     });
     await flush();
 
-    expect(container.textContent).toContain("密码已重新设置");
+    expect(container.textContent).toContain("学校账号已重新登录");
     expect(container.textContent).not.toContain("绑定成功");
   });
 

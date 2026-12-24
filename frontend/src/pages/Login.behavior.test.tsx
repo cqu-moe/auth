@@ -131,6 +131,11 @@ describe("password login safety verification", () => {
       method: "GET", query: { email: "user@example.com" },
     });
     expect(authClient.signIn.email).not.toHaveBeenCalled();
+    expect(ui.textContent).toContain("Passkey 登录未完成");
+    expect(ui.querySelector('button[type="submit"]')?.getAttribute("aria-label")).toBe("登录");
+    expect(ui.querySelector("#password")?.hasAttribute("aria-describedby")).toBe(false);
+    await setInputValue(ui.querySelector<HTMLInputElement>("#password")!, "another password");
+    expect(ui.textContent).not.toContain("Passkey 登录未完成");
   });
 
   it("stops waiting after a bounded timeout and keeps the form editable", async () => {

@@ -1,7 +1,7 @@
 import { CquBindingSkeleton } from "../components/SettingsSkeletons";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
-import { ChevronDown, Link2, Mail, Unlink } from "lucide-react";
+import { ChevronDown, ExternalLink, Link2, LogIn, Mail, Settings2, Unlink } from "lucide-react";
 import { Alert, AlertDescription, Button, PageHeader } from "@cqu-moe/ui";
 import { authClient } from "../lib/auth-client";
 import {
@@ -79,7 +79,7 @@ function CodeCountdown({ deadline, onExpire }: { deadline: number; onExpire?: ()
   }
 
   return (
-    <span className={`badge ${secondsLeft <= 60 ? "badge-warning" : "badge-info"}`}>
+    <span className={`badge tabular-nums ${secondsLeft <= 60 ? "badge-warning" : "badge-info"}`}>
       {countdown}
     </span>
   );
@@ -144,19 +144,16 @@ function LiveCodeSection() {
   };
 
   return (
-    <div className="overflow-hidden rounded-lg border border-border bg-surface">
+    <div>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-muted"
+        className="flex min-h-13 w-full items-center justify-between text-left"
         aria-expanded={open}
       >
         <span className="flex items-center gap-2">
-          <Mail className="text-muted-foreground" aria-hidden="true" size={16} />
-          <span className="text-sm font-semibold text-foreground">实时验证码</span>
-          {open && wsState === "open" && (
-            <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
-          )}
+          <Mail className="text-muted-foreground" aria-hidden="true" size={18} />
+          <span className="text-sm font-medium text-foreground">实时验证码</span>
         </span>
         <ChevronDown
           className={`disclosure-chevron text-muted-foreground ${open ? "rotate-180" : ""}`}
@@ -166,8 +163,10 @@ function LiveCodeSection() {
       </button>
 
       {open && (
-        <div className="space-y-4 border-t border-border px-4 pb-4 pt-3">
-          <BindingConnectionStatus state={wsState} onRetry={() => setConnectionKey((key) => key + 1)} />
+        <div className="space-y-3 pb-4">
+          {(wsState !== "open" || codes.length === 0) && (
+            <BindingConnectionStatus state={wsState} onRetry={() => setConnectionKey((key) => key + 1)} />
+          )}
 
           {codes.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border p-6 text-center">
@@ -197,8 +196,8 @@ function LiveCodeSection() {
                         onExpire={() => markExpired(item.id)}
                       />
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-4">
-                      <span className={`font-mono text-3xl font-bold tracking-widest ${
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={`font-mono text-2xl font-bold tracking-wider sm:text-3xl ${
                         expired ? "text-muted-foreground" : "text-foreground"
                       }`}>
                         {item.code}
@@ -217,7 +216,7 @@ function LiveCodeSection() {
   );
 }
 
-function CquBindingSection() {
+function CquBindingSection({ primaryAction }: { primaryAction?: string }) {
   const [status, setStatus] = useState<CquBindStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState(false);
@@ -244,7 +243,7 @@ function CquBindingSection() {
   const handleUnbind = async () => {
     if (
       !confirm(
-        "确认解除 CQU 账户绑定？\n\n解绑后将删除保存的 CQU 凭证，系统将停止维护 CQU 会话，相关第三方应用将无法继续访问重庆大学服务。"
+        "解除学校账号绑定？\n\nCQU Moe 将删除已保存的学校登录信息，已授权的应用将无法再通过它访问学校服务。"
       )
     )
       return;
@@ -255,7 +254,7 @@ function CquBindingSection() {
 
     try {
       await deleteBinding();
-      setActionSuccess("已成功解除 CQU 账户绑定");
+      setActionSuccess("已解除学校账号绑定");
       await fetchStatus();
     } catch {
       setActionError("请求失败，请检查网络连接后重试");
@@ -266,7 +265,7 @@ function CquBindingSection() {
 
   if (statusLoading && !status) {
     return (
-      <SettingsCard title="CQU 账户绑定">
+      <SettingsCard title="账号绑定">
         <CquBindingSkeleton />
       </SettingsCard>
     );
@@ -274,7 +273,7 @@ function CquBindingSection() {
 
   if (statusError && !status) {
     return (
-      <SettingsCard title="CQU 账户绑定">
+      <SettingsCard title="账号绑定">
         <div className="space-y-4">
           <Alert variant="destructive">
             <AlertDescription>获取绑定状态失败，请稍后重试。</AlertDescription>
@@ -296,11 +295,11 @@ function CquBindingSection() {
   const sessionBadge: { label: string; variant: BadgeVariant } = hasSessionError
     ? { label: "状态未知", variant: "muted" }
     : sessionActive
-    ? { label: "正常", variant: "success" }
+    ? { label: "已登录", variant: "success" }
     : { label: "需要重新登录", variant: "warning" };
 
   return (
-    <SettingsCard title="CQU 账户绑定">
+    <SettingsCard title="账号绑定">
       {statusError && <Alert variant="destructive" className="mb-4">
         <AlertDescription>无法刷新绑定状态，仍显示上次结果。<Button type="button" variant="outline" className="ml-3" disabled={statusLoading} onClick={() => void fetchStatus()}>重新加载</Button></AlertDescription>
       </Alert>}
@@ -315,79 +314,84 @@ function CquBindingSection() {
         </Alert>
       )}
 
-      {isBound ? (
-        <div className="space-y-5" aria-busy={statusLoading}>
-          {status?.bindStatus === "deleting" && (
-            <Alert><AlertDescription>解绑尚未完成，学校访问已停用。请重试解绑。</AlertDescription></Alert>
-          )}
-          <div className="flex flex-col divide-y divide-border">
-            <div className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <span className="text-sm text-muted-foreground">统一身份认证账号</span>
-              <span className="text-sm font-medium tabular-nums text-foreground">{studentId ?? "—"}</span>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 py-3">
-              <span className="text-sm text-muted-foreground">Auth 服务端会话</span>
+      {status?.bindStatus === "deleting" ? (
+        <div className="space-y-4">
+          <Alert><AlertDescription>解绑尚未完成，学校访问已停用。</AlertDescription></Alert>
+          <Button type="button" variant="outline" onClick={() => void handleUnbind()}
+            disabled={unbindLoading || statusLoading} aria-busy={unbindLoading}>
+            {unbindLoading ? "正在解除…" : "重试解绑"}
+          </Button>
+        </div>
+      ) : isBound ? (
+        <div className="school-binding divide-y divide-border" aria-busy={statusLoading}>
+          <div className="pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="text-sm text-muted-foreground">统一身份认证账号</span>
+                {studentId && <div className="wrap-anywhere text-xl font-semibold tabular-nums">{studentId}</div>}
+              </div>
               <span className={`badge badge-${sessionBadge.variant}`}>
+                <span className="sr-only">学校登录状态</span>
                 <i aria-hidden="true" />
                 {sessionBadge.label}
               </span>
             </div>
-
-            {status?.address && (
-              <div className="py-4">
-                <BindingAddress address={status.address} />
-              </div>
+            {!sessionActive && primaryAction !== "/cqu/bind?repair=1" && (
+              <Button asChild className="mt-4 w-full sm:w-auto">
+                <Link to="/cqu/bind?repair=1">重新登录学校账号</Link>
+              </Button>
             )}
           </div>
 
-          {status?.bindStatus === "active" && <LiveCodeSection />}
+          {status.bindStatus === "active" && <LiveCodeSection />}
 
-          <div
-            className="flex flex-wrap items-center gap-2 sm:gap-3"
-            role="group"
-            aria-label="CQU 绑定操作"
-          >
-            <Button asChild variant="outline" size="sm" className="min-h-11">
-              <a
-                href="https://self.cqu.edu.cn/cas-success/safe-center/email-bind-way/rebind"
-                target="_blank"
-                rel="noopener noreferrer"
+          <details className="group">
+            <summary className="flex min-h-13 cursor-pointer list-none items-center gap-2 text-sm font-medium">
+              <Settings2 size={18} aria-hidden="true" className="text-muted-foreground" />
+              密保邮箱与绑定管理
+              <ChevronDown size={16} aria-hidden="true" className="disclosure-chevron ml-auto text-muted-foreground group-open:rotate-180" />
+            </summary>
+            {status.address && <BindingAddress address={status.address} />}
+            <div className="mt-2 flex flex-col gap-1 sm:flex-row sm:flex-wrap" role="group" aria-label="CQU 绑定操作">
+              <Button asChild variant="ghost" size="sm">
+                <a href="https://self.cqu.edu.cn/cas-success/safe-center/email-bind-way/rebind"
+                  target="_blank" rel="noopener noreferrer">
+                  <ExternalLink aria-hidden="true" />
+                  更换密保邮箱
+                  <span className="sr-only">（在新标签页打开）</span>
+                </a>
+              </Button>
+              {sessionActive && primaryAction !== "/cqu/bind?repair=1" && (
+                <Button asChild variant="ghost" size="sm">
+                  <Link to="/cqu/bind?repair=1"><LogIn aria-hidden="true" />重新登录学校账号</Link>
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-destructive hover:text-destructive"
+                onClick={() => void handleUnbind()}
+                disabled={unbindLoading || statusLoading}
+                aria-busy={unbindLoading}
               >
-                重新绑定邮箱
-                <span className="sr-only">（在新标签页打开）</span>
-              </a>
-            </Button>
-
-            <Button asChild variant="outline" size="sm" className="min-h-11">
-              <Link to="/cqu/bind?repair=1">重新设置密码</Link>
-            </Button>
-
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              className="min-h-11"
-              onClick={() => void handleUnbind()}
-              disabled={unbindLoading || statusLoading}
-              aria-busy={unbindLoading}
-            >
-              <Unlink aria-hidden="true" />
-              <span aria-live="polite" aria-atomic="true">{unbindLoading ? "正在解除…" : "解除绑定"}</span>
-            </Button>
-          </div>
+                <Unlink aria-hidden="true" />
+                <span aria-live="polite" aria-atomic="true">{unbindLoading ? "正在解除…" : "解除绑定"}</span>
+              </Button>
+            </div>
+          </details>
         </div>
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            绑定 CQU 账户后，系统将代您持续维护与重庆大学统一认证（CAS）的会话，让第三方应用能以您的身份安全访问教务、图书馆等 CQU 系统。
+            绑定后，CQU Moe 会保持学校账号登录，让你授权的应用以你的身份访问教务、图书馆等服务。
           </p>
-          <Button asChild>
+          {primaryAction !== "/cqu/bind" && <Button asChild>
             <Link to="/cqu/bind">
               <Link2 aria-hidden="true" />
-              绑定 CQU 账户
+              绑定学校账号
             </Link>
-          </Button>
+          </Button>}
         </div>
       )}
     </SettingsCard>
@@ -406,7 +410,7 @@ export default function Settings() {
 
   return (
     <Layout>
-      <PageHeader title="账户" description="登录账户和对外展示的基本信息。" />
+      <PageHeader title="账户" description="管理 CQU Moe 的昵称和登录邮箱。" />
       <AccountProfileSection
         name={user?.name ?? ""}
         email={user?.email ?? ""}
@@ -423,14 +427,13 @@ export function SettingsCqu() {
   const currentDeviceHint = search.get("quickloginDevice") ?? undefined;
   const reconnectDeviceHint = search.get("quickloginReconnect") === "1" ? currentDeviceHint : undefined;
   const recovery = cquAction === "bind" ? { to: "/cqu/bind", label: "绑定学校账号" }
-    : cquAction === "repair" ? { to: "/cqu/bind?repair=1", label: "更新学校密码" }
+    : cquAction === "repair" ? { to: "/cqu/bind?repair=1", label: "重新登录学校账号" }
     : cquAction === "verify" ? { to: "/cqu/bind?repair=1", label: "完成学校验证" } : null;
 
   return (
     <Layout>
       <PageHeader
-        title="CQU 集成"
-        description="绑定学校账号、维护统一认证会话与快捷登录。"
+        title="学校账号"
         actions={recovery ? (
           <Button asChild data-cqu-action>
             <Link to={recovery.to}>{recovery.label}</Link>
@@ -439,7 +442,7 @@ export function SettingsCqu() {
       />
 
       <div className="space-y-8">
-        <CquBindingSection />
+        <CquBindingSection primaryAction={recovery?.to} />
 
         <QuickloginSettings
           currentDeviceHint={currentDeviceHint}
