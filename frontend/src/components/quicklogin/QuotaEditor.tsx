@@ -48,33 +48,52 @@ export default function QuotaEditor({ userId, onSaved }: {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const previewRequest = useRef(0);
   const fieldInvalid = error === INVALID_QUOTA_MESSAGE;
+
+  const invalidatePreview = () => {
+    setPreview(null);
+    setNotice("");
+    setFailedAction(null);
+    return ++previewRequest.current;
+  };
+
+  const editLimit = (next: string) => {
+    // Editing away and back must not reactivate a token from an earlier draft.
+    invalidatePreview();
+    setValue(next);
+    if (busy === "preview") setBusy(null);
+    if (error === PREVIEW_CHANGED_MESSAGE || (fieldInvalid && isValidQuota(next))) setError("");
+  };
 
   const requestPreview = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy) return;
+    const request = invalidatePreview();
     const limit = Number(value);
     if (!isValidQuota(value)) {
       setError(INVALID_QUOTA_MESSAGE);
-      setFailedAction(null);
       inputRef.current?.focus();
       return;
     }
     setBusy("preview");
     setError("");
-    setNotice("");
-    setFailedAction(null);
     try {
-      setPreview(await previewQuickloginQuota(userId, limit));
+      const result = await previewQuickloginQuota(userId, limit);
+      if (request !== previewRequest.current) return;
+      if (result.newLimit !== limit) throw new Error("预览额度与输入不符，请重新检查。");
+      setPreview(result);
     } catch (caught) {
+      if (request !== previewRequest.current) return;
       setError(caught instanceof Error ? caught.message : "无法生成额度预览。");
       setFailedAction("preview");
     } finally {
-      setBusy(null);
+      if (request === previewRequest.current) setBusy(null);
     }
   };
 
   const confirm = async () => {
-    if (!preview || busy) return;
+    if (!preview || busy || !isValidQuota(value) || preview.newLimit !== Number(value)) return;
     setBusy("apply");
     setError("");
     setNotice("");
@@ -86,10 +105,11 @@ export default function QuotaEditor({ userId, onSaved }: {
       onSaved(result.deviceLimit);
     } catch (caught) {
       const latest = previewFromApiError(caught);
-      if (caught instanceof ApiError && caught.code === "PREVIEW_CHANGED" && latest) {
-        setPreview(latest);
-        setError(PREVIEW_CHANGED_MESSAGE);
-        setFailedAction("apply");
+      if (caught instanceof ApiError && caught.code === "PREVIEW_CHANGED") {
+        const replacement = latest?.newLimit === preview.newLimit ? latest : null;
+        setPreview(replacement);
+        setError(replacement ? PREVIEW_CHANGED_MESSAGE : "设备状态已变化，请重新检查额度。");
+        setFailedAction(replacement ? "apply" : "preview");
       } else {
         setError(caught instanceof Error && caught.message
           ? caught.message
@@ -128,10 +148,8 @@ export default function QuotaEditor({ userId, onSaved }: {
             step={1}
             inputMode="numeric"
             value={value}
-            onChange={(event) => {
-              setValue(event.target.value);
-              if (fieldInvalid && isValidQuota(event.target.value)) setError("");
-            }}
+            readOnly={busy === "apply"}
+            onChange={(event) => editLimit(event.target.value)}
             aria-invalid={fieldInvalid || undefined}
             aria-describedby={fieldInvalid ? "quicklogin-quota-error" : undefined}
             className="w-28"

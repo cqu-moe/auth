@@ -148,6 +148,30 @@ describe("admin QuickLogin quota integration", () => {
     return input;
   }
 
+  it.each(["保存", "套用"])("keeps the confirmed limit through %s until the projected value catches up", async action => {
+    let projected = "5";
+    mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/entitlement-presets")) return Response.json({ data: [{ name: "学生", items: [] }] });
+      if (init?.method === "PUT" || init?.method === "PATCH") return Response.json({ data: {} });
+      return Response.json({ data: [{ subsystem: "cqu", capability: "quicklogin_device_limit", value: projected }] });
+    });
+    const input = await editQuota();
+    const displayed = () => document.querySelector('[aria-label="快捷登录设备额度当前值"]')?.textContent;
+    const refresh = () => click(button(action === "保存" ? document.querySelector(".admin-dialog-actions")! : document, action));
+    expect(displayed()).toContain("5 台");
+    await submit(input.form!);
+    await click(button(document, "确认保存额度"));
+    expect(displayed()).toContain("3 台");
+    await refresh();
+    expect(displayed()).toContain("3 台");
+    projected = "3";
+    await refresh();
+    projected = "4";
+    await refresh();
+    expect(displayed()).toContain("4 台");
+    expect(mocks.applyQuickloginQuota).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["draft", "preview"])("keeps the quota %s across a save, failed reload and retry", async stage => {
     const input = await editQuota();
     if (stage === "preview") await submit(input.form!);

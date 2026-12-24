@@ -1,32 +1,42 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type ClipboardStatus = "idle" | "copied" | "error";
+
+// All buttons write to one clipboard. Keep only the feedback owner, never the text.
+let activeCopy: { reset: () => void } | null = null;
 
 export function useClipboardCopy(successDuration = 2000) {
   const [status, setStatus] = useState<ClipboardStatus>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const latest = useRef(0);
-
-  useEffect(() => () => {
-    latest.current++;
-    clearTimeout(timer.current);
-  }, []);
-
-  const copy = async (text: string) => {
-    const attempt = ++latest.current;
+  const reset = useCallback(() => {
     clearTimeout(timer.current);
     setStatus("idle");
+  }, []);
+
+  useEffect(() => () => {
+    if (activeCopy?.reset === reset) activeCopy = null;
+    clearTimeout(timer.current);
+  }, [reset]);
+
+  const copy = async (text: string) => {
+    activeCopy?.reset();
+    const attempt = { reset };
+    activeCopy = attempt;
     let success = true;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
       // A late permission denial must not overwrite a newer copy or a closed dialog.
-      if (attempt !== latest.current) return;
+      if (attempt !== activeCopy) return;
       success = copyWithFallback(text);
     }
-    if (attempt !== latest.current) return;
+    if (attempt !== activeCopy) return;
     setStatus(success ? "copied" : "error");
-    timer.current = setTimeout(() => setStatus("idle"), success ? successDuration : 3500);
+    timer.current = setTimeout(() => {
+      if (attempt !== activeCopy) return;
+      activeCopy = null;
+      setStatus("idle");
+    }, success ? successDuration : 3500);
   };
 
   return { status, copy };

@@ -405,8 +405,6 @@ export function EntitlementPanel({
   const load = useCallback(async () => {
     setRefreshing(true);
     setForm(null);
-    // A quota write confirmed after this read starts takes precedence over its snapshot.
-    setConfirmedDeviceLimit(null);
     setError("");
     try {
       const [res, presetsRes] = await Promise.all([
@@ -416,7 +414,12 @@ export function EntitlementPanel({
       if (res.ok) {
         const data = (await res.json()) as { data: EntitlementRow[] };
         if (!Array.isArray(data.data)) throw new Error("Invalid entitlements response");
-        setForm(formFromItems(data.data));
+        const next = formFromItems(data.data);
+        // The account DO confirms the write before D1 projects it into entitlements.
+        // Only hand the display back to D1 once it reflects the confirmed value.
+        const projected = next["cqu.quicklogin_device_limit"]?.quota;
+        setConfirmedDeviceLimit(limit => limit !== null && projected === String(limit) ? null : limit);
+        setForm(next);
         setHasLoaded(true);
       } else {
         setError(await adminErrorMessage(res, "加载权益失败"));

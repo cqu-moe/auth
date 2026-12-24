@@ -165,7 +165,16 @@ export function EntitlementsSkeleton() {
 
 export function InvitationsSkeleton() {
   return (
-    <LoadingSurface announcement="正在加载注册邀请，正在读取邀请与注册政策…" className="space-y-5">
+    <div className="space-y-5">
+      <RegistrationPolicySkeleton />
+      <InvitationListSkeleton />
+    </div>
+  );
+}
+
+export function RegistrationPolicySkeleton() {
+  return (
+    <LoadingSurface announcement="正在读取注册政策…">
       <div className="border-b border-border pb-5">
         <div className="flex items-center justify-between gap-3 py-1">
           <span className="min-w-0 flex-1">
@@ -175,7 +184,13 @@ export function InvitationsSkeleton() {
           <Bone className="h-6 w-11 shrink-0 rounded-full" />
         </div>
       </div>
+    </LoadingSurface>
+  );
+}
 
+export function InvitationListSkeleton() {
+  return (
+    <LoadingSurface announcement="正在加载注册邀请…" className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 flex-1 sm:max-w-xs">
           <FieldLabel>注册后权益</FieldLabel>

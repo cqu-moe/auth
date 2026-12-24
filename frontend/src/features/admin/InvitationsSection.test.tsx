@@ -47,6 +47,39 @@ async function renderInvitations(
   return renderUi(createElement(InvitationsSection));
 }
 
+it.each(["HTTP error", "malformed data", "network error"])(
+  "keeps unknown policy out of the switch and retries only the policy after %s", async failure => {
+    let reads = 0;
+    const root = await renderInvitations(() => Response.json({ data: [invite] }), method => {
+      if (method !== "GET") throw new Error("unexpected policy mutation");
+      if (++reads > 1) return Response.json({ data: { invitationRequired: false } });
+      if (failure === "network error") throw new Error("offline");
+      if (failure === "malformed data") return Response.json({ data: { invitationRequired: "false" } });
+      return new Response(null, { status: 503 });
+    });
+    expect(root.querySelector('[role="switch"]')).toBeNull();
+    expect(root.textContent).not.toContain("注册时必须填写");
+    expect(root.textContent).not.toContain("开放注册");
+    expect(root.textContent).toContain("无法读取注册政策");
+    expect(button(root, "生成邀请").disabled).toBe(false);
+    expect(root.querySelector("tbody")?.textContent).toContain(invite.code);
+    await click(button(root, "重新查询"));
+    expect(root.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
+    expect(root.textContent).toContain("开放注册");
+    expect(vi.mocked(adminFetch).mock.calls.filter(([path]) => path !== "/admin/registration-settings")).toHaveLength(2);
+  },
+);
+
+it("does not block the invitation list or expose an editable switch while policy is pending", async () => {
+  const policy = deferred<Response>();
+  const root = await renderInvitations(() => Response.json({ data: [invite] }), () => policy.promise);
+  expect(root.querySelector('[role="switch"]')).toBeNull();
+  expect(button(root, "生成邀请").disabled).toBe(false);
+  policy.resolve(Response.json({ data: { invitationRequired: true } }));
+  await settleUi();
+  expect(root.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+});
+
 it("does not roll back a policy save or reload presets when invitations change", async () => {
   const save = deferred<Response>();
   const stalePolicy = deferred<Response>();
@@ -99,6 +132,55 @@ it("keeps a failed policy change visible while invitations refresh and allows a 
   expect(root.querySelector('[role="alert"]')).toBeNull();
 });
 
+it.each(["POST", "DELETE"])("preserves a failed %s when the other invitation action refreshes the list", async failed => {
+  const post = deferred<Response>();
+  const revoke = deferred<Response>();
+  let reads = 0;
+  const root = await renderInvitations(method => {
+    if (method === "POST") return post.promise;
+    if (method === "DELETE") return revoke.promise;
+    if (++reads === 1) return Response.json({ data: [otherInvite] });
+    return Response.json({ data: failed === "POST" ? [{ ...otherInvite, status: "revoked" }] : [invite, otherInvite] });
+  });
+  await click(button(root, "生成邀请"));
+  await click(button(root, "撤销"));
+  const error = failed === "POST" ? "生成邀请码失败" : "撤销邀请码失败";
+  (failed === "POST" ? post : revoke).resolve(new Response(null, { status: 503 }));
+  await settleUi();
+  expect(root.textContent).toContain(error);
+  if (failed === "POST") revoke.resolve(new Response(null, { status: 204 }));
+  else post.resolve(Response.json({ data: invite }, { status: 201 }));
+  await settleUi();
+  expect(reads).toBe(2);
+  expect(root.textContent).toContain(error);
+  expect(button(root, failed === "POST" ? "生成邀请" : "撤销").disabled).toBe(false);
+});
+
+it("releases create and revoke controls as soon as writes finish, even if reads are pending", async () => {
+  const afterCreate = deferred<Response>();
+  const afterRevoke = deferred<Response>();
+  let reads = 0;
+  const root = await renderInvitations(method => {
+    if (method === "POST") return Response.json({ data: invite }, { status: 201 });
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    if (++reads === 1) return Response.json({ data: [otherInvite] });
+    return reads === 2 ? afterCreate.promise : afterRevoke.promise;
+  });
+  await click(button(root, "生成邀请"));
+  expect(button(root, "生成邀请").disabled).toBe(false);
+  const newest = root.querySelector("tbody tr")!;
+  expect(button(newest, "撤销").disabled).toBe(false);
+  await click(button(newest, "撤销"));
+  expect(newest.textContent).toContain("已撤销");
+  expect(button(root, "撤销").disabled).toBe(false);
+  afterRevoke.resolve(Response.json({ data: [{ ...invite, status: "revoked" }, otherInvite] }));
+  await settleUi();
+  expect(button(root, "生成邀请").disabled).toBe(false);
+  afterCreate.resolve(Response.json({ data: [invite, otherInvite] }));
+  await settleUi();
+  expect(newest.textContent).toContain("已撤销");
+});
+
 it.each([200, 503])("ignores a late %i list response from a revocation overlapping creation", async status => {
   const post = deferred<Response>();
   const oldList = deferred<Response>();
@@ -118,6 +200,7 @@ it.each([200, 503])("ignores a late %i list response from a revocation overlappi
   post.resolve(Response.json({ data: invite }, { status: 201 }));
   await settleUi();
   expect(reads).toBe(3);
+  expect(button(root, "撤销").disabled).toBe(false);
   oldList.resolve(Response.json({ data: [revoked] }, { status }));
   await settleUi();
   expect(root.querySelector<HTMLInputElement>('[aria-label="注册链接"]')?.value).toBe(invite.registrationUrl);
