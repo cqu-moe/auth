@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { and, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { createAuth } from "../../../auth";
-import { userEntitlement } from "../../../db/schema";
+import { quickloginAccountProjection, userEntitlement } from "../../../db/schema";
 import { requireRecentAdmin } from "../../../middleware/authentication";
 import {
   deletePreset,
@@ -73,9 +73,19 @@ export function createAdminEntitlementsApi() {
   const api = new Hono<HonoEnv>();
 
   api.get("/users/:id/entitlements", async (c) => {
-    const rows = await drizzle(c.env.DATABASE).select().from(userEntitlement)
+    // Read the projected limit and its revision in the same D1 snapshot.
+    const rows = await drizzle(c.env.DATABASE)
+      .select({ entitlement: userEntitlement, revision: quickloginAccountProjection.revision })
+      .from(userEntitlement)
+      .leftJoin(quickloginAccountProjection, and(
+        eq(userEntitlement.subsystem, "cqu"),
+        eq(userEntitlement.capability, "quicklogin_device_limit"),
+        eq(userEntitlement.userId, quickloginAccountProjection.userId)
+      ))
       .where(eq(userEntitlement.userId, c.req.param("id"))).all();
-    return c.json({ data: rows });
+    return c.json({ data: rows.map(({ entitlement, revision }) =>
+      revision === null ? entitlement : { ...entitlement, quickloginRevision: revision }
+    ) });
   });
 
   api.put("/users/:id/entitlements", requireRecentAdmin, async (c) => {

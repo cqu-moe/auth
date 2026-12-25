@@ -4,6 +4,7 @@ import {
   applyQuickloginQuota,
   previewFromApiError,
   previewQuickloginQuota,
+  type DeviceListData,
   type QuotaPreview,
 } from "../../lib/api/quicklogin";
 import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
@@ -37,9 +38,12 @@ function previewDeviceList(
   );
 }
 
-export default function QuotaEditor({ userId, onSaved }: {
+type Quota = Pick<DeviceListData, "deviceLimit" | "revision">;
+
+export default function QuotaEditor({ userId, currentQuota, onQuota }: {
   userId: string;
-  onSaved: (deviceLimit: number) => void;
+  currentQuota?: Quota | null;
+  onQuota: (quota: Quota) => void;
 }) {
   const [value, setValue] = useState("");
   const [preview, setPreview] = useState<QuotaPreview | null>(null);
@@ -50,6 +54,19 @@ export default function QuotaEditor({ userId, onSaved }: {
   const inputRef = useRef<HTMLInputElement>(null);
   const previewRequest = useRef(0);
   const fieldInvalid = error === INVALID_QUOTA_MESSAGE;
+
+  // Another admin can change the limit while this draft stays open.
+  if (preview && currentQuota && currentQuota.revision > preview.revision &&
+      currentQuota.deviceLimit !== preview.oldLimit) {
+    setPreview(null);
+    setFailedAction("preview");
+    setError("设备状态已变化，请重新检查额度。");
+  }
+
+  const acceptPreview = (next: QuotaPreview) => {
+    setPreview(next);
+    onQuota({ deviceLimit: next.oldLimit, revision: next.revision });
+  };
 
   const invalidatePreview = () => {
     setPreview(null);
@@ -82,7 +99,7 @@ export default function QuotaEditor({ userId, onSaved }: {
       const result = await previewQuickloginQuota(userId, limit);
       if (request !== previewRequest.current) return;
       if (result.newLimit !== limit) throw new Error("预览额度与输入不符，请重新检查。");
-      setPreview(result);
+      acceptPreview(result);
     } catch (caught) {
       if (request !== previewRequest.current) return;
       setError(caught instanceof Error ? caught.message : "无法生成额度预览。");
@@ -102,12 +119,13 @@ export default function QuotaEditor({ userId, onSaved }: {
       const result = await applyQuickloginQuota(userId, preview);
       setNotice("设备额度已保存");
       setPreview(null);
-      onSaved(result.deviceLimit);
+      onQuota({ deviceLimit: result.deviceLimit, revision: result.revision });
     } catch (caught) {
       const latest = previewFromApiError(caught);
       if (caught instanceof ApiError && caught.code === "PREVIEW_CHANGED") {
         const replacement = latest?.newLimit === preview.newLimit ? latest : null;
-        setPreview(replacement);
+        if (replacement) acceptPreview(replacement);
+        else setPreview(null);
         setError(replacement ? PREVIEW_CHANGED_MESSAGE : "设备状态已变化，请重新检查额度。");
         setFailedAction(replacement ? "apply" : "preview");
       } else {

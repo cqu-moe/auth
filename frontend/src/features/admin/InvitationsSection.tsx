@@ -8,11 +8,11 @@ import {
   PageState,
 } from "@cqu-moe/ui";
 import { InvitationRow, InvitationTable } from "./InvitationTable";
-import MenuSelect from "../../components/MenuSelect";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
-import type { EntitlementPreset, RegistrationInvitation } from "../../lib/api/types";
+import type { RegistrationInvitation } from "../../lib/api/types";
 import { InvitationListSkeleton } from "./AdminSkeletons";
 import { RegistrationPolicy } from "./RegistrationPolicy";
+import { InvitationPresetSelect } from "./InvitationPresetSelect";
 import { AdminLoadError, CopyButton, FieldLabel } from "./ui";
 
 type InvitationStatus = "active" | "in_use" | "expired" | "used" | "revoked";
@@ -52,13 +52,6 @@ export function InvitationsSection() {
   );
 }
 
-async function readPresets() {
-  const response = await adminFetch("/admin/entitlement-presets");
-  if (!response.ok) return [];
-  const body = await response.json() as { data: EntitlementPreset[] };
-  return body.data ?? [];
-}
-
 function InvitationManager() {
   const [invitations, setInvitations] = useState<UiInvitation[] | null>(null);
   const [created, setCreated] = useState<Pick<CreatedRegistrationInvitation, "code" | "registrationUrl"> | null>(null);
@@ -70,18 +63,14 @@ function InvitationManager() {
   const [revoking, setRevoking] = useState<string | null>(null);
   const [revokeError, setRevokeError] = useState("");
   // 生成邀请时可选的权益预设("" = 跟随全局默认权益)。
-  const [presets, setPresets] = useState<EntitlementPreset[]>([]);
   const [createPreset, setCreatePreset] = useState("");
 
-  const fetchInvitations = useCallback(async (scope: "initial" | "list" = "list") => {
+  const fetchInvitations = useCallback(async () => {
     const request = ++listRequest.current;
     setRefreshing(true);
     setListError("");
     try {
-      const [res, initialPresets] = await Promise.all([
-        adminFetch("/admin/registration-invitations"),
-        scope === "initial" ? readPresets() : null,
-      ]);
+      const res = await adminFetch("/admin/registration-invitations");
       if (!res.ok) {
         const message = await adminErrorMessage(res, "加载注册邀请失败");
         if (request === listRequest.current) setListError(message);
@@ -94,7 +83,6 @@ function InvitationManager() {
         const revoked = new Set(current?.filter(item => item.status === "revoked").map(item => item.code));
         return (body.data ?? []).map(item => revoked.has(item.code) ? { ...item, status: "revoked" } : item);
       });
-      if (initialPresets) setPresets(initialPresets);
     } catch {
       if (request === listRequest.current) setListError("网络错误，请稍后重试");
     } finally {
@@ -103,7 +91,7 @@ function InvitationManager() {
   }, []);
 
   useEffect(() => {
-    void fetchInvitations("initial");
+    void fetchInvitations();
   }, [fetchInvitations]);
 
   const createInvitation = async () => {
@@ -156,19 +144,7 @@ function InvitationManager() {
     }
   };
 
-  if (!invitations) {
-    if (!listError) return <InvitationListSkeleton />;
-    return (
-      <AdminLoadError
-        title="加载注册邀请失败"
-        error={listError}
-        refreshing={refreshing}
-        onRetry={() => void fetchInvitations("initial")}
-      />
-    );
-  }
-
-  const canCopyCreated = created && invitations.some(item =>
+  const canCopyCreated = created && invitations?.some(item =>
     item.code === created.code && canCopyInvitation(item.status)
   );
 
@@ -177,19 +153,9 @@ function InvitationManager() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0 flex-1 sm:max-w-xs">
           <FieldLabel>注册后权益</FieldLabel>
-          <MenuSelect
+          <InvitationPresetSelect
             value={createPreset}
             onChange={setCreatePreset}
-            options={[
-              { value: "", label: "跟随默认权益" },
-              ...presets.map((p) => ({
-                value: p.name,
-                label: p.name,
-                hint: `${p.items.length} 项能力`,
-              })),
-            ]}
-            aria-label="新邀请的权益预设"
-            className="w-full"
           />
         </div>
         <Button
@@ -233,13 +199,22 @@ function InvitationManager() {
       )}
 
       {revokeError && <p role="alert" className="text-sm text-destructive">{revokeError}</p>}
-      {listError && (
+      {!invitations && listError && (
+        <AdminLoadError
+          title="加载注册邀请失败"
+          error={listError}
+          refreshing={refreshing}
+          onRetry={() => void fetchInvitations()}
+        />
+      )}
+      {invitations && listError && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p role="alert" className="text-sm text-destructive">{listError}</p>
           <Button variant="outline" onClick={() => void fetchInvitations()}>刷新列表</Button>
         </div>
       )}
-      <div aria-busy={refreshing}>
+      {!invitations && !listError && <InvitationListSkeleton />}
+      {invitations && <div aria-busy={refreshing}>
         {invitations.length === 0 ? (
           <PageState state="empty" title="暂无注册邀请" description="生成邀请码后，会显示在这里。" />
         ) : (
@@ -279,7 +254,7 @@ function InvitationManager() {
             })}
           </InvitationTable>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

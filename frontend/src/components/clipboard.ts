@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 type ClipboardStatus = "idle" | "copied" | "error";
 
 // All buttons write to one clipboard. Keep only the feedback owner, never the text.
 let activeCopy: { reset: () => void } | null = null;
 
-export function useClipboardCopy(successDuration = 2000) {
+export function useClipboardCopy(text: string, successDuration = 2000) {
   const [status, setStatus] = useState<ClipboardStatus>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reset = useCallback(() => {
@@ -13,12 +13,15 @@ export function useClipboardCopy(successDuration = 2000) {
     setStatus("idle");
   }, []);
 
-  useEffect(() => () => {
-    if (activeCopy?.reset === reset) activeCopy = null;
-    clearTimeout(timer.current);
-  }, [reset]);
+  // A live code can change in place. Invalidate its write before painting the
+  // replacement, without remounting the focused button.
+  useLayoutEffect(() => () => {
+    if (activeCopy?.reset !== reset) return;
+    activeCopy = null;
+    reset();
+  }, [reset, text]);
 
-  const copy = async (text: string) => {
+  const copy = async () => {
     activeCopy?.reset();
     const attempt = { reset };
     activeCopy = attempt;

@@ -8,7 +8,7 @@ export function AccountRecovery({ user, onClose }: { user: { id: string; name: s
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { status, copy } = useClipboardCopy();
+  const { status, copy } = useClipboardCopy(password);
   const reset = async () => {
     setBusy(true); setError("");
     try {
@@ -32,7 +32,7 @@ export function AccountRecovery({ user, onClose }: { user: { id: string; name: s
       <p className="text-sm">请保存新密码并交给用户。关闭后无法再次查看。</p>
       <Label htmlFor="recovery-password">新密码</Label>
       <Input id="recovery-password" value={password} readOnly autoComplete="off" />
-      <Button variant="outline" onClick={() => void copy(password)}>
+      <Button variant="outline" onClick={copy}>
         <span aria-live="polite">{status === "copied" ? "已复制" : "复制密码"}</span>
       </Button>
     </div> : <div className="space-y-3 text-sm">

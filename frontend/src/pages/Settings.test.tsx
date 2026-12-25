@@ -315,6 +315,71 @@ it("treats a failed session query as unknown instead of an expired active sessio
   expect(container.textContent).not.toContain("需要重新登录");
 });
 
+it("keeps binding available for an unbound account when the school session query fails", async () => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("unbound", "unbound", { sessionError: true }));
+  await renderSettings();
+
+  expect(recoveryLink()?.textContent).toContain("绑定学校账号");
+  expect(recoveryLink()?.getAttribute("href")).toBe("/cqu/bind");
+  expect(container.textContent).toContain("学校登录状态查询失败");
+  expect(actionButton("重新查询")).toBeTruthy();
+  expect(container.textContent).not.toContain("状态未知");
+  expect(container.textContent).not.toContain("实时验证码");
+});
+
+it.each([true, false])("keeps resume and cancellation available for a pending binding when the school session query fails, address=%s", async (hasAddress) => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse("pending", "idle", {
+    address: hasAddress ? "token@cquotp.com" : undefined,
+    sessionError: true,
+  }));
+  await renderSettings();
+
+  expect(recoveryLink()?.textContent).toContain(hasAddress ? "继续绑定" : "绑定学校账号");
+  expect(recoveryLink()?.getAttribute("href")).toBe("/cqu/bind");
+  expect(actionButton("取消本次绑定")).toBeTruthy();
+  expect(container.textContent).toContain("等待完成绑定");
+  expect(container.textContent).toContain("学校登录状态查询失败");
+  expect(actionButton("重新查询")).toBeTruthy();
+  expect(container.textContent).not.toContain("状态未知");
+  expect(container.textContent).not.toContain("实时验证码");
+});
+
+it("retries the school session query without discarding pending binding actions", async () => {
+  let reads = 0;
+  vi.mocked(fetch).mockImplementation(async () => {
+    reads++;
+    return bindingResponse("pending", "idle", {
+      address: "token@cquotp.com",
+      sessionError: reads === 1,
+    });
+  });
+  await renderSettings();
+
+  expect(container.textContent).toContain("学校登录状态查询失败");
+  await act(async () => {
+    actionButton("重新查询")?.click();
+    await vi.dynamicImportSettled();
+  });
+
+  expect(reads).toBe(2);
+  expect(container.textContent).not.toContain("学校登录状态查询失败");
+  expect(recoveryLink()?.textContent).toContain("继续绑定");
+  expect(actionButton("取消本次绑定")).toBeTruthy();
+});
+
+it.each([
+  ["deleting", "重试解绑"],
+  ["revoked", "解除绑定"],
+] as const)("preserves %s management when the school session query fails", async (bindStatus, label) => {
+  vi.mocked(fetch).mockImplementation(async () => bindingResponse(bindStatus, "revoked", { sessionError: true }));
+  await renderSettings();
+
+  expect(actionButton(label)).toBeTruthy();
+  expect(actionButton("重新查询")).toBeUndefined();
+  expect(container.textContent).not.toContain("学校登录状态查询失败");
+  expect(recoveryLink()).toBeNull();
+});
+
 it.each([["binding", "active"], ["relogging", "expired"]])("rechecks %s until %s and then stops", async (session, next) => {
   vi.useFakeTimers();
   let reads = 0;

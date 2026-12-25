@@ -4,6 +4,9 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CopyButton from "./CopyButton";
+import { deferred } from "../lib/api/quicklogin.testbots";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -14,6 +17,37 @@ afterEach(() => {
 });
 
 describe("CopyButton", () => {
+  it.each(["copied", "late success", "late failure"])(
+    "resets the same button when its code changes after %s", async timing => {
+      vi.useFakeTimers();
+      const first = deferred<void>();
+      const writeText = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue(undefined);
+      const fallback = vi.fn(() => true);
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+      Object.defineProperty(document, "execCommand", { configurable: true, value: fallback });
+      const container = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(container);
+      const render = (text: string) => act(async () => root.render(createElement(CopyButton, { text })));
+      await render("111111");
+      const button = container.querySelector("button")!;
+      button.focus();
+      act(() => vi.advanceTimersByTime(0));
+      await act(async () => button.click());
+      if (timing === "copied") await act(async () => first.resolve());
+      await render("222222");
+      if (timing === "late success") await act(async () => first.resolve());
+      if (timing === "late failure") await act(async () => first.reject(new Error("denied")));
+      expect(fallback).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(button);
+      expect(button.getAttribute("aria-label")).toBe("复制到剪贴板");
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => button.click());
+      expect(writeText).toHaveBeenLastCalledWith("222222");
+      expect(button.textContent).toBe("已复制");
+      act(() => root.unmount());
+    }
+  );
+
   it.each([false, true])("reports clipboard failure without leaving a temporary field (compact=%s)", async compact => {
     const writeText = vi.fn().mockRejectedValue(new Error("blocked"));
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });

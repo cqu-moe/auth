@@ -264,7 +264,9 @@ test('administrator ban and unban change real access while self ban is rejected'
   await expect(userRow(fixture, member.user.email)).toContainText('正常');
   expect((await request(`/api/v1/admin/users/${member.user.id}`)).body.data.banned).toBe(false);
   await userAction(fixture, admin.user.email, '封禁');
-  await expect(screen.getByText('操作失败，请稍后重试')).toBeVisible();
+  const rejection = userRow(fixture, admin.user.email).getByRole('alert');
+  await expect(rejection).toBeVisible();
+  await expect(rejection).toContainText('操作失败，请稍后重试');
   expect((await request(`/api/v1/admin/users/${admin.user.id}`)).body.data.banned).toBe(false);
   const self = await request('/api/v1/auth/admin/ban-user', 'POST', { userId: admin.user.id });
   expect({ status: self.status, code: self.body.code }).toEqual({ status: 400, code: 'YOU_CANNOT_BAN_YOURSELF' });

@@ -12,6 +12,7 @@ import {
 } from "../../lib/api/quicklogin.testbots";
 import { EntitlementPanel } from "./UsersSection";
 import { EntitlementsSection } from "./EntitlementsSection";
+import { ApiError } from "../../lib/api/http";
 
 const mocks = vi.hoisted(() => ({
   adminFetch: vi.fn(),
@@ -26,7 +27,7 @@ vi.mock("../../lib/api/admin", async (importOriginal) => ({
 vi.mock("../../lib/api/quicklogin", () => ({
   previewQuickloginQuota: mocks.previewQuickloginQuota,
   applyQuickloginQuota: mocks.applyQuickloginQuota,
-  previewFromApiError: () => null,
+  previewFromApiError: (error: ApiError) => error.body?.preview ?? null,
 }));
 
 function button(root: ParentNode, name: string): HTMLButtonElement {
@@ -47,7 +48,7 @@ function checkbox(root: ParentNode, label: string): HTMLInputElement {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   mocks.adminFetch.mockImplementation(async (path: string) => {
     if (path.endsWith("/entitlements")) {
       return Response.json({ data: [] });
@@ -170,6 +171,66 @@ describe("admin QuickLogin quota integration", () => {
     await refresh();
     expect(displayed()).toContain("4 台");
     expect(mocks.applyQuickloginQuota).toHaveBeenCalledTimes(1);
+  });
+
+  it("can skip the saved limit and ignores older projections even when values match", async () => {
+    let projection = { value: "5", quickloginRevision: 4 };
+    mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("/entitlement-presets")) return Response.json({ data: [] });
+      if (init?.method === "PUT") return Response.json({ data: {} });
+      return Response.json({ data: [{ subsystem: "cqu", capability: "quicklogin_device_limit", ...projection }] });
+    });
+    const input = await editQuota();
+    await submit(input.form!);
+    await click(button(document, "确认保存额度"));
+    const refresh = () => click(button(document.querySelector(".admin-dialog-actions")!, "保存"));
+    const current = () => document.querySelector('[aria-label="快捷登录设备额度当前值"]')?.textContent;
+    projection = { value: "3", quickloginRevision: 2 };
+    await refresh();
+    projection = { value: "5", quickloginRevision: 4 };
+    await refresh();
+    expect(current()).toContain("3 台");
+    projection = { value: "4", quickloginRevision: 6 };
+    await refresh();
+    expect(current()).toContain("4 台");
+    projection = { value: "3", quickloginRevision: 5 };
+    await refresh();
+    expect(current()).toContain("4 台");
+  });
+
+  it.each(["new preview", "conflict"])("updates the matrix from a newer %s before projection catches up", async source => {
+    const input = await editQuota();
+    await submit(input.form!);
+    await click(button(document, "确认保存额度"));
+    const latest = {
+      oldLimit: 4, newLimit: 2, revision: 7, token: "new", expiresAt: 1_800_000_300_000,
+      kept: [], disabled: [], keptDevices: [], disabledDevices: [],
+    };
+    await setInputValue(input, "2");
+    mocks.previewQuickloginQuota.mockResolvedValueOnce(
+      source === "conflict" ? { ...latest, oldLimit: 3, revision: 5, token: "before" } : latest
+    );
+    await submit(input.form!);
+    if (source === "conflict") {
+      mocks.applyQuickloginQuota.mockRejectedValueOnce(new ApiError(409, "PREVIEW_CHANGED", "设备状态已变化", { preview: latest }));
+      await click(button(document, "确认保存额度"));
+    }
+    expect(document.body.textContent).toContain("额度从 4 调整为 2");
+    expect(document.querySelector('[aria-label="快捷登录设备额度当前值"]')?.textContent).toContain("4 台");
+  });
+
+  it("retires a preview if a later projection confirms a change to its starting limit", async () => {
+    const input = await editQuota();
+    await submit(input.form!);
+    mocks.adminFetch.mockResolvedValueOnce(Response.json({ data: {} }))
+      .mockResolvedValueOnce(Response.json({ data: [
+        { subsystem: "cqu", capability: "quicklogin_device_limit", value: "4", quickloginRevision: 6 },
+      ] }));
+    await click(button(document.querySelector(".admin-dialog-actions")!, "保存"));
+    expect(document.querySelector('[aria-label="快捷登录设备额度当前值"]')?.textContent).toContain("4 台");
+    expect(document.body.textContent).not.toContain("确认保存额度");
+    expect(document.body.textContent).toContain("请重新检查额度");
+    expect(input.value).toBe("3");
   });
 
   it.each(["draft", "preview"])("keeps the quota %s across a save, failed reload and retry", async stage => {

@@ -16,7 +16,7 @@ export default function CopyButton({
   iconOnly?: boolean;
 }) {
   const content = text ?? value ?? "";
-  const { status, copy } = useClipboardCopy(compact ? 1500 : 2000);
+  const { status, copy } = useClipboardCopy(content, compact ? 1500 : 2000);
 
   const label = status === "error" ? "复制失败" : status === "copied" ? "已复制" : idleLabel ?? "复制";
   return (
@@ -27,7 +27,7 @@ export default function CopyButton({
       className={iconOnly ? "size-11 shrink-0" : undefined}
       aria-label={status === "idle" ? idleLabel ?? "复制到剪贴板" : label}
       title={iconOnly ? label : undefined}
-      onClick={() => void copy(content)}
+      onClick={copy}
     >
       {status === "error" ? (
         <CircleAlert aria-hidden="true" className="text-destructive" />

@@ -3198,6 +3198,9 @@ export interface components {
             subsystem: string;
             capability: string;
             value: string;
+            updatedAt?: string;
+            /** @description Account revision for the projected cqu.quicklogin_device_limit row, when available. */
+            quickloginRevision?: number;
         };
         ApiUser: {
             id: string;

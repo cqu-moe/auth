@@ -9,8 +9,8 @@ import { useClipboardCopy } from "./clipboard";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function ClipboardProbe({ text = "probe" }: { text?: string }) {
-  const { status, copy } = useClipboardCopy();
-  return createElement("button", { onClick: () => void copy(text) }, status);
+  const { status, copy } = useClipboardCopy(text);
+  return createElement("button", { onClick: copy }, status);
 }
 
 afterEach(() => {

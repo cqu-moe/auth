@@ -3,7 +3,7 @@ import { AccountRecovery } from "./AccountRecovery";
 // 表单态/矩阵实现见 components/EntitlementFields。保存为整组替换(full replace):
 // 仅把勾选的 flag 与非空 quota 发给 PUT,未勾/空缺省即「false / 无限」。
 // 预设从 GET /admin/entitlement-presets 读(管理台「权益预设」页可编辑)。
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Ban, ChevronDown, ShieldCheck } from "lucide-react";
 import {
   ActionButton,
@@ -29,32 +29,12 @@ import {
 import { canAccessAdmin, USER_ROLE_OPTIONS } from "../../../../shared/user-roles";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
 import type { EntitlementPreset, EntitlementRow } from "../../lib/api/types";
+import type { DeviceListData } from "../../lib/api/quicklogin";
 import { authClient } from "../../lib/auth-client";
 import QuotaEditor from "../../components/quicklogin/QuotaEditor";
 import { UserEntitlementsSkeleton, UsersSkeleton } from "./AdminSkeletons";
 import { AdminLoadError, FieldLabel, Modal } from "./ui";
-
-interface User {
-  id: string;
-  name: string;
-  email: string;
-  role: string;
-  banned: boolean;
-  createdAt: string;
-}
-
-interface UsersResponse {
-  data: User[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-}
-
-type UserAction = "role" | "banned";
-type UserActionLoading = Partial<Record<string, UserAction>>;
+import { useAdminUsers, type User } from "./useAdminUsers";
 
 const MOBILE_TOUCH_TARGET_CLASS = "max-lg:h-11 max-lg:min-w-11";
 
@@ -81,96 +61,24 @@ export function UsersSection() {
   const canEditQuota =
     (session?.user as { role?: string } | undefined)?.role === "superAdmin";
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
-  const [users, setUsers] = useState<User[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, total: 0, totalPages: 1 });
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [actionLoading, setActionLoading] = useState<UserActionLoading>({});
-  const [error, setError] = useState("");
+  const { list, listError, navigating, actions, fetchUsers, updateUser } = useAdminUsers();
   const [recoveryUser, setRecoveryUser] = useState<User | null>(null);
-  const [entitlementUser, setEntitlementUser] = useState<User | null>(null);
+  const [entitlementUserId, setEntitlementUserId] = useState<string | null>(null);
   const [roleChange, setRoleChange] = useState<{ user: User; role: string } | null>(null);
 
-  // Mutations can finish after navigation. Always refresh the most recently requested page.
-  const listRequest = useRef({ page: 1 });
-  const fetchUsers = useCallback(async (page = listRequest.current.page) => {
-    const request = { page };
-    listRequest.current = request;
-    setRefreshing(true);
-    setError("");
-    try {
-      const res = await adminFetch(`/admin/users?page=${page}&limit=20`);
-      const data: UsersResponse | null = res.ok ? await res.json() : null;
-      if (listRequest.current !== request) return;
-      if (data) {
-        setUsers(data.data);
-        setPagination({ page, total: data.pagination.total, totalPages: data.pagination.totalPages });
-        setHasLoaded(true);
-      } else {
-        setError("加载用户列表失败");
-      }
-    } catch {
-      if (listRequest.current === request) setError("网络错误，请稍后重试");
-    } finally {
-      if (listRequest.current === request) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchUsers(1);
-  }, [fetchUsers]);
-
-  const updateUser = async (id: string, payload: { banned: boolean } | { role: string }) => {
-    const action: UserAction = "role" in payload ? "role" : "banned";
-    if (actionLoading[id]) return;
-    setActionLoading((current) => ({
-      ...current,
-      [id]: action,
-    }));
-    try {
-      const res = await adminFetch(`/admin/users/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok) {
-        await fetchUsers();
-      } else if (res.status === 409) {
-        setError(await adminErrorMessage(res, "操作失败，请稍后重试"));
-      } else {
-        setError("操作失败，请稍后重试");
-      }
-    } catch {
-      setError("网络错误，请稍后重试");
-    } finally {
-      setActionLoading((current) => {
-        const next = { ...current };
-        delete next[id];
-        return next;
-      });
-    }
-  };
-
-  if (loading) {
-    return (
-      <UsersSkeleton canEditQuota={canEditQuota} />
-    );
-  }
-
-  if (error && !hasLoaded) {
-    return (
+  if (!list) {
+    return listError ? (
       <AdminLoadError
         title="加载用户列表失败"
-        error={error}
-        refreshing={refreshing}
-        onRetry={() => { setLoading(true); void fetchUsers(1); }}
+        error={listError}
+        refreshing={navigating}
+        onRetry={() => void fetchUsers(1)}
       />
-    );
+    ) : <UsersSkeleton canEditQuota={canEditQuota} />;
   }
+
+  const { data: users, pagination } = list;
+  const entitlementUser = users.find(user => user.id === entitlementUserId);
 
   const confirmRoleChange = async () => {
     if (!roleChange) return;
@@ -183,9 +91,10 @@ export function UsersSection() {
   const renderUser = (user: User, layout: "mobile" | "desktop") => {
     const mobile = layout === "mobile";
     const nameId = `admin-name-${layout}-${user.id}`;
-    const pending = actionLoading[user.id];
-    const disabled = refreshing || pending !== undefined;
-    const banning = pending === "banned";
+    const { pending, error } = actions[user.id] ?? {};
+    const disabled = navigating || pending !== undefined;
+    const banning = pending && "banned" in pending ? pending : null;
+    const feedback = error && <p role="alert" className="mt-1 text-sm text-destructive">{error}</p>;
     const registered = new Date(user.createdAt).toLocaleDateString("zh-CN");
     const target = mobile ? MOBILE_TOUCH_TARGET_CLASS : undefined;
     const name = <span id={nameId} className="wrap-anywhere font-medium">{user.name}</span>;
@@ -207,13 +116,13 @@ export function UsersSection() {
       />
     );
     const entitlement = (
-      <Button variant="outline" size="sm" disabled={refreshing} aria-describedby={nameId}
-        className={mobile ? `${target} px-2` : undefined} onClick={() => setEntitlementUser(user)}>
+      <Button variant="outline" size="sm" disabled={navigating || (pending && "role" in pending)} aria-describedby={nameId}
+        className={mobile ? `${target} px-2` : undefined} onClick={() => setEntitlementUserId(user.id)}>
         权益
       </Button>
     );
     const recovery = canEditQuota && (
-      <Button variant="outline" size="sm" disabled={refreshing} aria-describedby={nameId}
+      <Button variant="outline" size="sm" disabled={navigating} aria-describedby={nameId}
         className={target} onClick={() => setRecoveryUser(user)}>
         重置认证
       </Button>
@@ -223,11 +132,11 @@ export function UsersSection() {
         type="button" variant="outline" size="sm"
         className={`${target ?? ""} ${user.banned ? "" : "text-destructive hover:text-destructive"}`}
         onClick={() => updateUser(user.id, { banned: !user.banned })}
-        disabled={disabled} aria-describedby={nameId} aria-busy={banning}
+        disabled={disabled} aria-describedby={nameId} aria-busy={banning !== null}
       >
         {user.banned ? <ShieldCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
         <span aria-live="polite" aria-atomic="true">
-          {banning ? (user.banned ? "正在解封…" : "正在封禁…") : (user.banned ? "解封" : "封禁")}
+          {banning ? (banning.banned ? "正在封禁…" : "正在解封…") : (user.banned ? "解封" : "封禁")}
         </span>
       </Button>
     );
@@ -238,6 +147,7 @@ export function UsersSection() {
           <TableCell className="whitespace-normal wrap-anywhere">
             {name}
             <div className="text-xs text-muted-foreground"><UserEmail email={user.email} /></div>
+            {feedback}
           </TableCell>
           <TableCell>{role}</TableCell>
           <TableCell>{status}</TableCell>
@@ -257,6 +167,7 @@ export function UsersSection() {
         <div className="mt-1 wrap-anywhere text-sm text-muted-foreground">
           <UserEmail email={user.email} />
         </div>
+        {feedback}
         <div className="mt-3 flex items-center gap-2">
           {role}
           {entitlement}
@@ -276,10 +187,10 @@ export function UsersSection() {
   };
 
   return (
-    <div aria-busy={refreshing}>
-      {error && (
+    <div aria-busy={navigating}>
+      {listError && (
         <Alert variant="destructive" className="mb-4">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{listError}</AlertDescription>
         </Alert>
       )}
 
@@ -320,7 +231,7 @@ export function UsersSection() {
               size="sm"
               className={MOBILE_TOUCH_TARGET_CLASS}
               onClick={() => fetchUsers(pagination.page - 1)}
-              disabled={pagination.page <= 1 || refreshing}
+              disabled={pagination.page <= 1 || navigating}
             >
               上一页
             </Button>
@@ -332,7 +243,7 @@ export function UsersSection() {
               size="sm"
               className={MOBILE_TOUCH_TARGET_CLASS}
               onClick={() => fetchUsers(pagination.page + 1)}
-              disabled={pagination.page >= pagination.totalPages || refreshing}
+              disabled={pagination.page >= pagination.totalPages || navigating}
             >
               下一页
             </Button>
@@ -374,7 +285,7 @@ export function UsersSection() {
           key={entitlementUser.id}
           user={entitlementUser}
           canEditQuota={canEditQuota}
-          onClose={() => setEntitlementUser(null)}
+          onClose={() => setEntitlementUserId(null)}
         />
       )}
     </div>
@@ -393,7 +304,10 @@ export function EntitlementPanel({
   // A full replacement is safe only after reading the latest post-write snapshot.
   const [form, setForm] = useState<EntitlementForm | null>(null);
   const [hasLoaded, setHasLoaded] = useState(false);
-  const [confirmedDeviceLimit, setConfirmedDeviceLimit] = useState<number | null>(null);
+  const [quota, setQuota] = useState<Pick<DeviceListData, "deviceLimit" | "revision"> | null>(null);
+  const observeQuota = useCallback((next: Pick<DeviceListData, "deviceLimit" | "revision">) => {
+    setQuota(current => current && current.revision > next.revision ? current : next);
+  }, []);
   const [refreshing, setRefreshing] = useState(true);
   const [saving, setSaving] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
@@ -415,10 +329,16 @@ export function EntitlementPanel({
         const data = (await res.json()) as { data: EntitlementRow[] };
         if (!Array.isArray(data.data)) throw new Error("Invalid entitlements response");
         const next = formFromItems(data.data);
-        // The account DO confirms the write before D1 projects it into entitlements.
-        // Only hand the display back to D1 once it reflects the confirmed value.
-        const projected = next["cqu.quicklogin_device_limit"]?.quota;
-        setConfirmedDeviceLimit(limit => limit !== null && projected === String(limit) ? null : limit);
+        // Projection can skip over our write. Compare revisions with the same
+        // account's previews and saves, regardless of response order.
+        const projected = data.data.find(row =>
+          row.subsystem === "cqu" && row.capability === "quicklogin_device_limit");
+        if (projected?.quickloginRevision !== undefined) {
+          observeQuota({ deviceLimit: Number(projected.value), revision: projected.quickloginRevision });
+        } else {
+          // Legacy rows have no projection revision.
+          setQuota(current => current && projected?.value === String(current.deviceLimit) ? null : current);
+        }
         setForm(next);
         setHasLoaded(true);
       } else {
@@ -437,7 +357,7 @@ export function EntitlementPanel({
     } finally {
       setRefreshing(false);
     }
-  }, [user.id]);
+  }, [user.id, observeQuota]);
 
   useEffect(() => {
     void load();
@@ -591,9 +511,9 @@ export function EntitlementPanel({
 
             <div className="border-t border-border pt-4">
               <EntitlementMatrix
-                form={confirmedDeviceLimit === null ? form : {
+                form={!quota ? form : {
                   ...form,
-                  "cqu.quicklogin_device_limit": { quota: String(confirmedDeviceLimit) },
+                  "cqu.quicklogin_device_limit": { quota: String(quota.deviceLimit) },
                 }}
                 onChange={(next) => {
                   setSuccess("");
@@ -609,7 +529,7 @@ export function EntitlementPanel({
           </fieldset>
         )}
         {canEditQuota && hasLoaded && (
-          <QuotaEditor userId={user.id} onSaved={setConfirmedDeviceLimit} />
+          <QuotaEditor userId={user.id} currentQuota={quota} onQuota={observeQuota} />
         )}
       </div>
     </Modal>

@@ -31,7 +31,7 @@ const bindingActions = {
 interface BindingView {
   label: string;
   variant: "success" | "warning" | "muted" | "info";
-  action?: keyof typeof bindingActions | "manualLogin" | "retry";
+  action?: keyof typeof bindingActions | "manualLogin";
 }
 
 function loginInProgress({ bindStatus, sessionStatus }: BindingSnapshot) {
@@ -44,7 +44,6 @@ function bindingView(snapshot: BindingSnapshot, hint: string | null): BindingVie
   const { bindStatus, sessionStatus, address } = snapshot;
   if (bindStatus === "deleting") return { label: "解绑中", variant: "muted" };
   if (bindStatus === "revoked") return { label: "已停用", variant: "warning" };
-  if ("error" in sessionStatus) return { label: "状态未知", variant: "muted", action: "retry" };
   if (bindStatus === "unbound") return { label: "未绑定", variant: "muted", action: "bind" };
 
   const inProgress = loginInProgress(snapshot);
@@ -55,6 +54,7 @@ function bindingView(snapshot: BindingSnapshot, hint: string | null): BindingVie
       action: address ? "resume" : "bind",
     };
   }
+  if ("error" in sessionStatus) return { label: "状态未知", variant: "muted" };
   if (inProgress) return { label: "正在登录", variant: "info" };
   if (sessionStatus.status === "active") {
     return { label: "已登录", variant: "success", action: hint === "verify" || hint === "repair" ? hint : "manualLogin" };
@@ -339,7 +339,9 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
   const studentId = "studentId" in status.sessionStatus ? status.sessionStatus.studentId : undefined;
   const sessionBadge = bindingView(status, requestedAction);
   const action = sessionBadge.action;
-  const primary = action && action !== "retry" && action !== "manualLogin" ? bindingActions[action] : null;
+  const sessionQueryFailed = "error" in status.sessionStatus
+    && status.bindStatus !== "deleting" && status.bindStatus !== "revoked";
+  const primary = action && action !== "manualLogin" ? bindingActions[action] : null;
   const recoveryLink = primary && (
     <Button asChild data-cqu-action className="min-h-11 w-full sm:w-auto">
       <Link to={primary.to}>
@@ -351,7 +353,7 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
 
   return (
     <SettingsCard title="账号绑定">
-      {action === "retry" && (
+      {sessionQueryFailed && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>
             学校登录状态查询失败，请重新查询。

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanupUi, click, renderUi, settleUi } from "../../lib/api/quicklogin.testbots";
+import { cleanupUi, click, deferred, renderUi, settleUi } from "../../lib/api/quicklogin.testbots";
 import { UsersSection } from "./UsersSection";
 
 const mocks = vi.hoisted(() => ({ adminFetch: vi.fn(), useSession: vi.fn() }));
@@ -34,7 +34,7 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   // jsdom has no layout; keep the real Radix focus lifecycle (as MenuSelect.test does).
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   mocks.useSession.mockReturnValue({ data: { user: { id: "admin-a", role: "superAdmin" } } });
   mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
     if (path.startsWith("/admin/users?")) return Response.json({ data: [member], pagination: { page: 1, limit: 20, total: 1, totalPages: 1 } });
@@ -54,12 +54,14 @@ function element<T extends Element>(selector: string, root: ParentNode = documen
   return found;
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
+function pageOf(data: typeof member[], page = 1) {
+  return Response.json({ data, pagination: { page, limit: 20, total: 21, totalPages: 2 } });
+}
+
+function action(root: ParentNode, label: string) {
+  const button = [...root.querySelectorAll("button")].find(node => node.textContent === label);
+  if (!button) throw new Error(`missing button: ${label}`);
+  return button;
 }
 
 async function chooseRole(label: string) {
@@ -161,6 +163,7 @@ it.each([false, true])("keeps role PATCH loading out of ban buttons (banned: %s)
   const mobile = element<HTMLElement>('[class~="lg:hidden"]');
   const desktop = element<HTMLElement>('[class~="lg:block"]');
   for (const root of [mobile, desktop]) {
+    expect(action(root, "权益").disabled).toBe(true);
     const banButton = element<HTMLButtonElement>("button[aria-busy]", root);
     expect(banButton.textContent).toBe(banned ? "解封" : "封禁");
     expect(banButton.getAttribute("aria-busy")).toBe("false");
@@ -254,10 +257,89 @@ it.each(["success", "failure"])("ignores a stale list %s after concurrent bans",
   secondPatch.resolve(Response.json({ data: { banned: true } }));
   await settleUi();
   expect(rows.map(row => row.textContent?.includes("已封禁"))).toEqual([true, true]);
+  for (const row of rows) expect(action(row, "解封").disabled).toBe(false);
   stale.resolve(outcome === "success" ? list(1) : new Response(null, { status: 503 }));
   await settleUi();
   expect(rows.map(row => row.textContent?.includes("已封禁"))).toEqual([true, true]);
   expect(root.textContent).not.toContain("加载用户列表失败");
+});
+
+it("keeps confirmed ban actions available while the refresh is pending or fails", async () => {
+  const refresh = deferred<Response>();
+  mocks.adminFetch.mockResolvedValueOnce(pageOf([member]))
+    .mockResolvedValueOnce(Response.json({ data: { id: member.id, banned: true } }))
+    .mockReturnValueOnce(refresh.promise);
+  const root = await renderUi(createElement(UsersSection));
+  const row = element<HTMLElement>("[data-admin-user]", root);
+  await click(action(row, "封禁"));
+  expect(action(row, "解封").disabled).toBe(false);
+  refresh.resolve(new Response(null, { status: 503 }));
+  await settleUi();
+  expect(root.textContent).toContain("加载用户列表失败");
+  expect(row.textContent).toContain("已封禁");
+  expect(action(row, "解封").disabled).toBe(false);
+});
+
+it("keeps a failed write on the affected row until that user retries", async () => {
+  const second = deferred<Response>();
+  mocks.adminFetch.mockResolvedValueOnce(pageOf([member, anotherMember]))
+    .mockResolvedValueOnce(Response.json({ detail: "请稍后尝试封禁" }, { status: 409 }))
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce(pageOf([member, { ...anotherMember, banned: true }]))
+    .mockResolvedValueOnce(Response.json({ data: { id: member.id, banned: true } }))
+    .mockResolvedValueOnce(pageOf([{ ...member, banned: true }, { ...anotherMember, banned: true }]));
+  const root = await renderUi(createElement(UsersSection));
+  const [a, b] = root.querySelectorAll("[data-admin-user]");
+  await click(action(a, "封禁"));
+  await click(action(b, "封禁"));
+  second.resolve(Response.json({ data: { id: anotherMember.id, banned: true } }));
+  await settleUi();
+  expect(a.querySelector('[role="alert"]')?.textContent).toContain("请稍后尝试封禁");
+  expect(b.querySelector('[role="alert"]')).toBeNull();
+  await click(action(a, "封禁"));
+  expect(a.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each(["http", "network"])("refreshes the visible page after a %s navigation failure", async failure => {
+  const pages: number[] = [];
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") return Response.json({ data: { id: member.id, banned: true } });
+    const page = path.includes("page=2") ? 2 : 1;
+    pages.push(page);
+    if (pages.length === 2) {
+      if (failure === "network") throw new Error("offline");
+      return new Response(null, { status: 503 });
+    }
+    return pageOf([page === 1 ? { ...member, banned: pages.length > 1 } : anotherMember], page);
+  });
+  const root = await renderUi(createElement(UsersSection));
+  await click(action(root, "下一页"));
+  expect(root.textContent).toContain("1 / 2");
+  await click(action(root, "封禁"));
+  expect(pages).toEqual([1, 2, 1]);
+  expect(root.textContent).toContain("1 / 2");
+  expect(root.textContent).toContain("已封禁");
+});
+
+it("derives role inheritance in an open panel from the latest user list", async () => {
+  const patch = deferred<Response>();
+  let role = "admin";
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") return patch.promise;
+    if (path.startsWith("/admin/users?")) return pageOf([{ ...member, role }, anotherMember]);
+    return Response.json({ data: [] });
+  });
+  const root = await renderUi(createElement(UsersSection));
+  const [a, b] = root.querySelectorAll("[data-admin-user]");
+  await click(action(b, "封禁"));
+  await click(action(a, "权益"));
+  const dialog = element<HTMLElement>('[role="dialog"]');
+  expect(dialog.textContent).toContain("由当前角色继承");
+  role = "user";
+  patch.resolve(Response.json({ data: { id: anotherMember.id, banned: true } }));
+  await settleUi();
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog.textContent).not.toContain("由当前角色继承");
 });
 
 it("refreshes the current page when a previous page's mutation finishes", async () => {

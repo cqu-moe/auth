@@ -6,7 +6,7 @@ import { useClipboardCopy } from "./clipboard";
 
 export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete: () => void }) {
   const [acknowledged, setAcknowledged] = useState(false);
-  const { status: copyState, copy } = useClipboardCopy();
+  const { status: copyState, copy: copyAll } = useClipboardCopy(codes.join("\n"));
 
   const downloadAll = () => {
     const { filename, content } = createBackupCodesDownload(codes);
@@ -25,8 +25,6 @@ export function BackupCodes({ codes, onComplete }: { codes: string[]; onComplete
       URL.revokeObjectURL(objectUrl);
     }
   };
-
-  const copyAll = () => void copy(codes.join("\n"));
 
   return (
     <section className="grid max-w-lg gap-4" aria-labelledby="backup-codes-heading">

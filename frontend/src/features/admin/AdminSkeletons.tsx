@@ -167,6 +167,13 @@ export function InvitationsSkeleton() {
   return (
     <div className="space-y-5">
       <RegistrationPolicySkeleton />
+      <div aria-hidden="true" className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 flex-1 sm:max-w-xs">
+          <FieldLabel>注册后权益</FieldLabel>
+          <Bone className="h-10 w-full pointer-coarse:h-11" />
+        </div>
+        <Button type="button" disabled><TicketPlus aria-hidden="true" />生成邀请</Button>
+      </div>
       <InvitationListSkeleton />
     </div>
   );
@@ -190,15 +197,7 @@ export function RegistrationPolicySkeleton() {
 
 export function InvitationListSkeleton() {
   return (
-    <LoadingSurface announcement="正在加载注册邀请…" className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0 flex-1 sm:max-w-xs">
-          <FieldLabel>注册后权益</FieldLabel>
-          <Bone className="h-10 w-full pointer-coarse:h-11" />
-        </div>
-        <Button type="button" disabled><TicketPlus aria-hidden="true" />生成邀请</Button>
-      </div>
-
+    <LoadingSurface announcement="正在加载注册邀请…">
       <InvitationTable>
         {TABLE_ROWS.map((row) => (
           <InvitationRow

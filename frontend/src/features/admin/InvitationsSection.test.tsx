@@ -36,11 +36,12 @@ const otherInvite = { ...invite, code: "OTHER", registrationUrl: "https://exampl
 async function renderInvitations(
   request: (method: string, path: string) => Response | Promise<Response>,
   settings: (method: string) => Response | Promise<Response> = () => Response.json({ data: { invitationRequired: false } }),
+  presets: () => Response | Promise<Response> = () => Response.json({ data: [] }),
 ) {
   vi.mocked(adminFetch).mockImplementation(async (path, init) => {
     const method = init?.method ?? "GET";
     if (path === "/admin/registration-settings") return settings(method);
-    if (path === "/admin/entitlement-presets") return Response.json({ data: [] });
+    if (path === "/admin/entitlement-presets") return presets();
     if (path.startsWith("/admin/registration-invitations")) return request(method, path);
     throw new Error(path);
   });
@@ -78,6 +79,132 @@ it("does not block the invitation list or expose an editable switch while policy
   policy.resolve(Response.json({ data: { invitationRequired: true } }));
   await settleUi();
   expect(root.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true");
+});
+
+it("loads presets in parallel with the list and keeps them mounted on list retry", async () => {
+  const pendingList = deferred<Response>();
+  let reads = 0;
+  let presetReads = 0;
+  const root = await renderInvitations(
+    () => ++reads === 1 ? pendingList.promise : Response.json({ data: [invite] }),
+    undefined,
+    () => {
+      presetReads++;
+      return Response.json({ data: [] });
+    },
+  );
+  expect(presetReads).toBe(1);
+  expect(button(root, "生成邀请").disabled).toBe(false);
+  pendingList.resolve(new Response(null, { status: 503 }));
+  await settleUi();
+  expect(button(root, "生成邀请").disabled).toBe(false);
+  await click(button(root, "重试"));
+  expect(root.querySelector("tbody")?.textContent).toContain(invite.code);
+  expect(presetReads).toBe(1);
+});
+
+it("does not let slow presets block the list, default creation, or revocation", async () => {
+  const pendingPresets = deferred<Response>();
+  let created = false;
+  let presetReads = 0;
+  const root = await renderInvitations(method => {
+    if (method === "POST") {
+      created = true;
+      return Response.json({ data: invite }, { status: 201 });
+    }
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    return Response.json({ data: created ? [invite] : [] });
+  }, undefined, () => {
+    presetReads++;
+    return pendingPresets.promise;
+  });
+
+  expect(root.textContent).toContain("暂无注册邀请");
+  expect(button(root, "生成邀请").disabled).toBe(false);
+  await click(button(root, "生成邀请"));
+  const createRequest = vi.mocked(adminFetch).mock.calls.find(([, init]) => init?.method === "POST");
+  expect(createRequest?.[1]?.body).toBe(JSON.stringify({ preset: null }));
+  expect(root.querySelector<HTMLInputElement>('[aria-label="注册链接"]')?.value).toBe(invite.registrationUrl);
+
+  const newest = root.querySelector("tbody tr")!;
+  await click(button(newest, "撤销"));
+  expect(newest.textContent).toContain("已撤销");
+  expect(root.textContent).not.toContain("加载注册邀请失败");
+  expect(presetReads).toBe(1);
+
+  pendingPresets.resolve(Response.json({ data: [] }));
+  await settleUi();
+  expect(presetReads).toBe(1);
+});
+
+it.each([
+  "network error",
+  "non-ok response",
+  "malformed JSON",
+  "missing data",
+  "non-array data",
+  "malformed preset",
+] as const)("keeps default creation available and retries preset loading locally after %s", async failure => {
+  let presetReads = 0;
+  const root = await renderInvitations(method => method === "POST"
+    ? Response.json({ data: invite }, { status: 201 })
+    : Response.json({ data: [invite] }), undefined, () => {
+    presetReads++;
+    if (presetReads > 1) {
+      return Response.json({ data: [{ name: "学生", items: [], updatedAt: "2030-01-01T00:00:00Z" }] });
+    }
+    switch (failure) {
+      case "network error": throw new Error("offline");
+      case "non-ok response": return new Response(null, { status: 503 });
+      case "malformed JSON": return new Response("{");
+      case "missing data": return Response.json({});
+      case "non-array data": return Response.json({ data: {} });
+      case "malformed preset": return Response.json({ data: [{ name: "学生" }] });
+    }
+  });
+
+  expect(root.querySelector("tbody")?.textContent).toContain(invite.code);
+  expect(root.textContent).toContain("无法读取权益预设，仍可使用默认权益生成邀请。");
+  expect(root.textContent).not.toContain("加载注册邀请失败");
+  expect(button(root, "生成邀请").disabled).toBe(false);
+
+  await click(button(root, "生成邀请"));
+  const createRequest = vi.mocked(adminFetch).mock.calls.find(([, init]) => init?.method === "POST");
+  expect(createRequest?.[1]?.body).toBe(JSON.stringify({ preset: null }));
+  expect(root.textContent).toContain("注册链接已生成");
+  expect(presetReads).toBe(1);
+
+  const listReadsBeforeRetry = vi.mocked(adminFetch).mock.calls
+    .filter(([path, init]) => path === "/admin/registration-invitations" && !init?.method).length;
+  await click(button(root, "重新加载预设"));
+  expect(presetReads).toBe(2);
+  expect(root.textContent).not.toContain("无法读取权益预设");
+  expect(button(root, "生成邀请").disabled).toBe(false);
+  expect(vi.mocked(adminFetch).mock.calls
+    .filter(([path, init]) => path === "/admin/registration-invitations" && !init?.method)).toHaveLength(listReadsBeforeRetry);
+});
+
+it("does not reload presets when the invitation list refreshes", async () => {
+  let presetReads = 0;
+  let listReads = 0;
+  const root = await renderInvitations(method => {
+    if (method === "POST") return Response.json({ data: invite }, { status: 201 });
+    if (method === "DELETE") return new Response(null, { status: 204 });
+    listReads++;
+    return Response.json({ data: [invite] }, { status: listReads === 2 ? 503 : 200 });
+  }, undefined, () => {
+    presetReads++;
+    return Response.json({ data: [{ name: "学生", items: [], updatedAt: "2030-01-01T00:00:00Z" }] });
+  });
+
+  expect(presetReads).toBe(1);
+  await click(button(root, "生成邀请"));
+  expect(root.textContent).toContain("加载注册邀请失败");
+  await click(button(root, "刷新列表"));
+  expect(listReads).toBe(3);
+  await click(button(root, "撤销"));
+  expect(listReads).toBe(4);
+  expect(presetReads).toBe(1);
 });
 
 it("does not roll back a policy save or reload presets when invitations change", async () => {
