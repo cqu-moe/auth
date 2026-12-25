@@ -112,7 +112,7 @@ it.each([
   let reads = 0;
   const writes: string[] = [];
   mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
-    if (path === "/admin/entitlement-presets") return Response.json({ data: [{ name: "通知存档", items: [feed] }] });
+    if (path === "/admin/entitlement-presets") return Response.json({ data: [{ name: "通知存档", items: [feed], updatedAt: "2026-09-12" }] });
     if (init?.method === "PATCH" || init?.method === "PUT") {
       writes.push(init.method);
       return Response.json({ data: {} });
@@ -149,10 +149,59 @@ describe("admin QuickLogin quota integration", () => {
     return input;
   }
 
+  it.each(["network", "http", "malformed"])("isolates %s preset failures from edits and retries only presets", async failure => {
+    let presetReads = 0;
+    let reads = 0;
+    mocks.adminFetch.mockImplementation(async (path: string) => {
+      if (path === "/admin/entitlement-presets") {
+        if (++presetReads > 1) return Response.json({ data: [{ name: "示例", items: [], updatedAt: "2026-09-12" }] });
+        if (failure === "network") throw new Error("offline");
+        return failure === "http" ? new Response(null, { status: 503 }) : Response.json({ data: [{ name: "示例", items: [] }] });
+      }
+      reads++;
+      return Response.json({ data: [] });
+    });
+    const input = await editQuota();
+    const flag = checkbox(document, "通知存档访问");
+    await click(flag);
+    expect(button(document.querySelector(".admin-dialog-actions")!, "保存").disabled).toBe(false);
+    await click(button(document, "重新加载预设"));
+    expect(presetReads).toBe(2);
+    expect(reads).toBe(1);
+    expect(flag.isConnected && flag.checked).toBe(true);
+    expect(input.value).toBe("3");
+    expect(button(document, "套用").disabled).toBe(false);
+  });
+
+  it("saves and reloads ordinary rights without waiting for or re-reading presets", async () => {
+    const pending = deferred<Response>();
+    let presetReads = 0;
+    let saved = false;
+    mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/admin/entitlement-presets") {
+        if (++presetReads > 1) throw new Error("offline");
+        return pending.promise;
+      }
+      if (init?.method === "PUT") saved = true;
+      return Response.json({ data: saved ? [{ subsystem: "feed", capability: "access", value: "1" }] : [] });
+    });
+    await editQuota();
+    await click(checkbox(document, "通知存档访问"));
+    const actions = document.querySelector(".admin-dialog-actions")!;
+    await click(button(actions, "保存"));
+    pending.reject(new Error("offline"));
+    await settleUi();
+    expect(presetReads).toBe(1);
+    expect(checkbox(document, "通知存档访问").checked).toBe(true);
+    expect(button(actions, "保存").disabled).toBe(false);
+    expect(actions.textContent).toContain("普通权益已保存");
+    expect(document.body.textContent).not.toContain("刷新权益失败");
+  });
+
   it.each(["保存", "套用"])("keeps the confirmed limit through %s until the projected value catches up", async action => {
     let projected = "5";
     mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path.endsWith("/entitlement-presets")) return Response.json({ data: [{ name: "学生", items: [] }] });
+      if (path.endsWith("/entitlement-presets")) return Response.json({ data: [{ name: "学生", items: [], updatedAt: "2026-09-12" }] });
       if (init?.method === "PUT" || init?.method === "PATCH") return Response.json({ data: {} });
       return Response.json({ data: [{ subsystem: "cqu", capability: "quicklogin_device_limit", value: projected }] });
     });
@@ -231,6 +280,14 @@ describe("admin QuickLogin quota integration", () => {
     expect(document.body.textContent).not.toContain("确认保存额度");
     expect(document.body.textContent).toContain("请重新检查额度");
     expect(input.value).toBe("3");
+    // Even if another administrator restores the original limit, this token is retired.
+    mocks.adminFetch.mockResolvedValueOnce(Response.json({ data: {} }))
+      .mockResolvedValueOnce(Response.json({ data: [
+        { subsystem: "cqu", capability: "quicklogin_device_limit", value: "5", quickloginRevision: 7 },
+      ] }));
+    await click(button(document.querySelector(".admin-dialog-actions")!, "保存"));
+    expect(document.body.textContent).not.toContain("确认保存额度");
+    expect(document.body.textContent).toContain("请重新检查额度");
   });
 
   it.each(["draft", "preview"])("keeps the quota %s across a save, failed reload and retry", async stage => {
@@ -253,7 +310,7 @@ describe("admin QuickLogin quota integration", () => {
 
   it("preserves a quota preview when a preset is applied to ordinary entitlements", async () => {
     mocks.adminFetch.mockImplementation(async (path: string) => path === "/admin/entitlement-presets"
-      ? Response.json({ data: [{ name: "通知存档", items: [] }] })
+      ? Response.json({ data: [{ name: "通知存档", items: [], updatedAt: "2026-09-12" }] })
       : Response.json({ data: [] }));
     const input = await editQuota();
     await submit(input.form!);
@@ -262,6 +319,27 @@ describe("admin QuickLogin quota integration", () => {
     expect(document.querySelector<HTMLInputElement>("#quicklogin-device-limit")?.value).toBe("3");
     expect(button(document, "确认保存额度").disabled).toBe(false);
     expect(mocks.applyQuickloginQuota).not.toHaveBeenCalled();
+  });
+
+  it.each(["success", "failure"])("waits for the quota apply %s when its projection arrives first", async outcome => {
+    const apply = deferred<{ deviceLimit: number; revision: number }>();
+    mocks.applyQuickloginQuota.mockReturnValueOnce(apply.promise);
+    const input = await editQuota();
+    await submit(input.form!);
+    await click(button(document, "确认保存额度"));
+    mocks.adminFetch.mockResolvedValueOnce(Response.json({ data: {} })).mockResolvedValueOnce(Response.json({ data: [
+      { subsystem: "cqu", capability: "quicklogin_device_limit", value: "3", quickloginRevision: 5 },
+    ] }));
+    await click(button(document.querySelector(".admin-dialog-actions")!, "保存"));
+    expect(document.querySelector("#quicklogin-quota-error")).toBeNull();
+    expect(input.readOnly).toBe(true);
+    if (outcome === "success") apply.resolve({ deviceLimit: 3, revision: 5 });
+    else apply.reject(new Error("请求失败"));
+    await settleUi();
+    expect(document.body.textContent?.includes("设备额度已保存")).toBe(outcome === "success");
+    expect(document.body.textContent?.includes("请重新检查额度")).toBe(outcome === "failure");
+    expect(document.body.textContent).not.toContain("重新保存");
+    expect(input.readOnly).toBe(false);
   });
 
   it.each(["success", "failure"])("keeps quota apply %s visible when entitlements reload concurrently", async outcome => {
@@ -377,9 +455,45 @@ describe("admin QuickLogin quota integration", () => {
     expect(mocks.adminFetch).toHaveBeenCalledTimes(2);
   });
 
+  it("validates the same preset contract in management and retries without reloading the default", async () => {
+    let reads = 0;
+    let defaults = 0;
+    mocks.adminFetch.mockImplementation(async (path: string) => {
+      if (path === "/admin/entitlement-default") {
+        defaults++;
+        return Response.json({ data: { preset: null } });
+      }
+      return Response.json({ data: ++reads === 1
+        ? [{ name: "无效", items: [] }]
+        : [{ name: "通知存档", items: [], updatedAt: "2026-09-12" }] });
+    });
+    const root = await renderUi(createElement(EntitlementsSection));
+    expect(root.textContent).toContain("加载预设失败");
+    await click(button(root, "重试"));
+    expect(root.textContent).toContain("通知存档");
+    expect(defaults).toBe(1);
+  });
+
+  it("keeps preset management available when only the default request fails", async () => {
+    let reads = 0;
+    mocks.adminFetch.mockImplementation(async (path: string) => {
+      if (path === "/admin/entitlement-default") {
+        if (++reads === 1) throw new Error("offline");
+        return Response.json({ data: { preset: "学生" } });
+      }
+      return Response.json({ data: [{ name: "学生", items: [], updatedAt: "2026-09-12" }] });
+    });
+    const root = await renderUi(createElement(EntitlementsSection));
+    expect(button(root, "新建预设").disabled).toBe(false);
+    expect(root.querySelector('[aria-label="新用户默认权益"]')).toBeNull();
+    await click(button(root, "重新读取默认权益"));
+    expect(root.querySelector('[aria-label="新用户默认权益"]')?.textContent).toContain("学生");
+    expect(mocks.adminFetch.mock.calls.filter(([path]) => path.endsWith("/entitlement-presets"))).toHaveLength(1);
+  });
+
   it("hides manual-only external entitlements from preset editing", async () => {
     mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === "/admin/entitlement-presets" && (!init || init.method === "GET")) {
+      if (path === "/admin/entitlement-presets" && (init?.method ?? "GET") === "GET") {
         return Response.json({ data: [] });
       }
       if (path === "/admin/entitlement-default") {

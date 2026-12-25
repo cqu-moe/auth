@@ -28,12 +28,13 @@ import {
 } from "../../components/entitlement-form";
 import { canAccessAdmin, USER_ROLE_OPTIONS } from "../../../../shared/user-roles";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
-import type { EntitlementPreset, EntitlementRow } from "../../lib/api/types";
+import type { EntitlementRow } from "../../lib/api/types";
 import type { DeviceListData } from "../../lib/api/quicklogin";
 import { authClient } from "../../lib/auth-client";
 import QuotaEditor from "../../components/quicklogin/QuotaEditor";
 import { UserEntitlementsSkeleton, UsersSkeleton } from "./AdminSkeletons";
 import { AdminLoadError, FieldLabel, Modal } from "./ui";
+import { useEntitlementPresets } from "./useEntitlementPresets";
 import { useAdminUsers, type User } from "./useAdminUsers";
 
 const MOBILE_TOUCH_TARGET_CLASS = "max-lg:h-11 max-lg:min-w-11";
@@ -61,9 +62,11 @@ export function UsersSection() {
   const canEditQuota =
     (session?.user as { role?: string } | undefined)?.role === "superAdmin";
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
-  const { list, listError, navigating, actions, fetchUsers, updateUser } = useAdminUsers();
+  const {
+    list, listError, navigating, actions, fetchUsers, updateUser, dismissFailure,
+    selectedUser: entitlementUser, setSelectedUser: setEntitlementUser,
+  } = useAdminUsers();
   const [recoveryUser, setRecoveryUser] = useState<User | null>(null);
-  const [entitlementUserId, setEntitlementUserId] = useState<string | null>(null);
   const [roleChange, setRoleChange] = useState<{ user: User; role: string } | null>(null);
 
   if (!list) {
@@ -78,13 +81,12 @@ export function UsersSection() {
   }
 
   const { data: users, pagination } = list;
-  const entitlementUser = users.find(user => user.id === entitlementUserId);
 
   const confirmRoleChange = async () => {
     if (!roleChange) return;
     const { user, role } = roleChange;
     setRoleChange(null);
-    await updateUser(user.id, { role });
+    await updateUser(user, { role });
   };
 
   // Both layouts share the same permission checks, event handlers and pending state.
@@ -117,7 +119,7 @@ export function UsersSection() {
     );
     const entitlement = (
       <Button variant="outline" size="sm" disabled={navigating || (pending && "role" in pending)} aria-describedby={nameId}
-        className={mobile ? `${target} px-2` : undefined} onClick={() => setEntitlementUserId(user.id)}>
+        className={mobile ? `${target} px-2` : undefined} onClick={() => setEntitlementUser(user)}>
         权益
       </Button>
     );
@@ -131,7 +133,7 @@ export function UsersSection() {
       <Button
         type="button" variant="outline" size="sm"
         className={`${target ?? ""} ${user.banned ? "" : "text-destructive hover:text-destructive"}`}
-        onClick={() => updateUser(user.id, { banned: !user.banned })}
+        onClick={() => updateUser(user, { banned: !user.banned })}
         disabled={disabled} aria-describedby={nameId} aria-busy={banning !== null}
       >
         {user.banned ? <ShieldCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
@@ -193,6 +195,19 @@ export function UsersSection() {
           <AlertDescription>{listError}</AlertDescription>
         </Alert>
       )}
+
+      {Object.entries(actions).map(([id, action]) => {
+        if (!action?.error || users.some(user => user.id === id)) return null;
+        const verb = "role" in action.change ? "变更角色" : action.change.banned ? "封禁" : "解封";
+        return (
+          <Alert key={id} variant="destructive" className="mb-4">
+            <AlertDescription className="flex flex-wrap items-center gap-2">
+              <span className="wrap-anywhere">{action.name} · {verb} · {action.error}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => dismissFailure(id)}>知道了</Button>
+            </AlertDescription>
+          </Alert>
+        );
+      })}
 
       <div className="divide-y divide-border lg:hidden">
         {users.map(user => renderUser(user, "mobile"))}
@@ -285,7 +300,7 @@ export function UsersSection() {
           key={entitlementUser.id}
           user={entitlementUser}
           canEditQuota={canEditQuota}
-          onClose={() => setEntitlementUserId(null)}
+          onClose={() => setEntitlementUser(null)}
         />
       )}
     </div>
@@ -311,8 +326,9 @@ export function EntitlementPanel({
   const [refreshing, setRefreshing] = useState(true);
   const [saving, setSaving] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
-  const [presets, setPresets] = useState<EntitlementPreset[]>([]);
-  const [preset, setPreset] = useState("");
+  const { options: presetOptions, phase: presetPhase, reload: reloadPresets } = useEntitlementPresets();
+  const [selectedPreset, setPreset] = useState("");
+  const preset = selectedPreset || presetOptions[0]?.value || "";
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -321,10 +337,7 @@ export function EntitlementPanel({
     setForm(null);
     setError("");
     try {
-      const [res, presetsRes] = await Promise.all([
-        adminFetch(`/admin/users/${user.id}/entitlements`),
-        adminFetch("/admin/entitlement-presets"),
-      ]);
+      const res = await adminFetch(`/admin/users/${user.id}/entitlements`);
       if (res.ok) {
         const data = (await res.json()) as { data: EntitlementRow[] };
         if (!Array.isArray(data.data)) throw new Error("Invalid entitlements response");
@@ -343,14 +356,6 @@ export function EntitlementPanel({
         setHasLoaded(true);
       } else {
         setError(await adminErrorMessage(res, "加载权益失败"));
-      }
-      if (presetsRes.ok) {
-        const data = (await presetsRes.json()) as { data: EntitlementPreset[] };
-        const list = data.data ?? [];
-        setPresets(list);
-        setPreset((prev) =>
-          prev && list.some((p) => p.name === prev) ? prev : (list[0]?.name ?? "")
-        );
       }
     } catch {
       setError("网络错误，请稍后重试");
@@ -477,18 +482,22 @@ export function EntitlementPanel({
             aria-busy={saving || applyingPreset}
             disabled={saving || applyingPreset}
           >
-            {presets.length > 0 && (
+            {presetPhase === "error" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-sm text-destructive">无法读取权益预设，仍可编辑普通权益。</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => void reloadPresets()}>
+                  重新加载预设
+                </Button>
+              </div>
+            )}
+            {presetOptions.length > 0 && (
               <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1">
                   <FieldLabel hint="立即生效，可继续调整">套用预设</FieldLabel>
                   <MenuSelect
                     value={preset}
                     onChange={setPreset}
-                    options={presets.map((p) => ({
-                      value: p.name,
-                      label: p.name,
-                      hint: `${p.items.length} 项能力`,
-                    }))}
+                    options={presetOptions}
                     aria-label="选择要套用的预设"
                     className="w-full"
                   />

@@ -16,10 +16,13 @@ interface UserPage {
 }
 
 type Change = Pick<User, "banned"> | Pick<User, "role">;
-type RowState = { pending: Change; error?: never } | { pending?: never; error: string };
+type RowState =
+  | { pending: Change; error?: never }
+  | { pending?: never; error: string; name: string; change: Change };
 
 export function useAdminUsers() {
   const [list, setList] = useState<UserPage | null>(null);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [navigating, setNavigating] = useState(false);
   const [listError, setListError] = useState("");
   const [actions, setActions] = useState<Partial<Record<string, RowState>>>({});
@@ -43,6 +46,8 @@ export function useAdminUsers() {
       }
       displayedPage.current = page;
       setList(result);
+      // Pagination can move the selected user off this page while their editor is open.
+      setSelectedUser(selected => selected && (result.data.find(user => user.id === selected.id) ?? selected));
     } catch {
       if (!signal.aborted) setListError("网络错误，请稍后重试");
     } finally {
@@ -58,7 +63,17 @@ export function useAdminUsers() {
     return () => reading.current?.controller.abort();
   }, [fetchUsers]);
 
-  const updateUser = async (id: string, change: Change) => {
+  const dismissFailure = (id: string) => {
+    setActions(current => {
+      if (!current[id]?.error) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  };
+
+  const updateUser = async (user: User, change: Change) => {
+    const { id } = user;
     if (actions[id]?.pending) return;
     setActions(current => ({ ...current, [id]: { pending: change } }));
     let error = "";
@@ -85,12 +100,12 @@ export function useAdminUsers() {
     } finally {
       setActions(current => {
         const next = { ...current };
-        if (error) next[id] = { error };
+        if (error) next[id] = { error, change, name: user.name || user.email };
         else delete next[id];
         return next;
       });
     }
   };
 
-  return { list, listError, navigating, actions, fetchUsers, updateUser };
+  return { list, listError, navigating, actions, fetchUsers, updateUser, selectedUser, setSelectedUser, dismissFailure };
 }

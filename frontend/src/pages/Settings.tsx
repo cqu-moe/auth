@@ -255,17 +255,26 @@ const MAX_LOGIN_POLLS = 10;
 
 type BindingState =
   | { phase: "loading" | "checking-unbind" | "unbinding" | "unknown" }
-  | { phase: "ready"; snapshot: BindingSnapshot; polls: number; success?: string; error?: string };
+  | {
+      phase: "ready" | "refreshing";
+      snapshot: BindingSnapshot;
+      polls: number;
+      success?: string;
+      error?: string;
+      refreshError?: string;
+    };
 
 function CquBindingSection({ requestedAction }: { requestedAction: string | null }) {
   const { data: session } = authClient.useSession();
   const [state, setState] = useState<BindingState>({ phase: "loading" });
-  const retry = () => setState({ phase: "loading" });
+  const retry = () => setState((current) => current.phase === "ready"
+    ? { ...current, phase: "refreshing" }
+    : { phase: "loading" });
 
   useEffect(() => {
     if (state.phase === "unbinding" || state.phase === "unknown") return;
     const polling = state.phase === "ready";
-    if (polling && (!loginInProgress(state.snapshot) || state.polls >= MAX_LOGIN_POLLS)) return;
+    if (polling && (state.refreshError || !loginInProgress(state.snapshot) || state.polls >= MAX_LOGIN_POLLS)) return;
 
     // One read at a time. Leaving this state also invalidates reads started before DELETE.
     const controller = new AbortController();
@@ -279,7 +288,16 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
           error: state.phase === "checking-unbind" && stillBound ? "绑定尚未解除，请重试。" : undefined,
         });
       } catch {
-        if (!controller.signal.aborted) setState({ phase: "unknown" });
+        if (controller.signal.aborted) return;
+        if (state.phase === "ready" || state.phase === "refreshing") {
+          setState({
+            ...state,
+            phase: "ready",
+            refreshError: "学校账号状态刷新失败，请重新查询。",
+          });
+        } else {
+          setState({ phase: "unknown" });
+        }
       }
     };
     const timer = polling ? window.setTimeout(read, LOGIN_POLL_INTERVAL) : undefined;
@@ -303,7 +321,7 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
     );
   }
 
-  if (state.phase !== "ready") {
+  if (state.phase !== "ready" && state.phase !== "refreshing") {
     return (
       <SettingsCard title="账号绑定">
         {state.phase === "unbinding" ? <p role="status">正在解除绑定…</p> : <CquBindingSkeleton />}
@@ -341,6 +359,12 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
   const action = sessionBadge.action;
   const sessionQueryFailed = "error" in status.sessionStatus
     && status.bindStatus !== "deleting" && status.bindStatus !== "revoked";
+  const retryButton = (
+    <Button type="button" variant="outline" className="min-h-11"
+      disabled={state.phase === "refreshing"} onClick={retry}>
+      {state.phase === "refreshing" ? "正在查询…" : "重新查询"}
+    </Button>
+  );
   const primary = action && action !== "manualLogin" ? bindingActions[action] : null;
   const recoveryLink = primary && (
     <Button asChild data-cqu-action className="min-h-11 w-full sm:w-auto">
@@ -353,20 +377,17 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
 
   return (
     <SettingsCard title="账号绑定">
-      {sessionQueryFailed && (
+      {sessionQueryFailed || state.refreshError ? (
         <Alert variant="destructive" className="mb-4">
-          <AlertDescription>
-            学校登录状态查询失败，请重新查询。
-            <Button type="button" variant="outline" className="ml-3 min-h-11" onClick={retry}>
-              重新查询
-            </Button>
+          <AlertDescription className="flex flex-wrap items-center gap-2">
+            {state.refreshError ?? "学校登录状态查询失败，请重新查询。"}
+            {retryButton}
           </AlertDescription>
         </Alert>
-      )}
-      {state.polls >= MAX_LOGIN_POLLS && loginInProgress(status) && (
+      ) : state.polls >= MAX_LOGIN_POLLS && loginInProgress(status) && (
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <span role="status" className="text-sm">登录时间较长，已暂停自动查询。</span>
-          <Button type="button" variant="outline" className="min-h-11" onClick={retry}>重新查询</Button>
+          {retryButton}
         </div>
       )}
       {actionError && (

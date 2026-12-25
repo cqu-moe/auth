@@ -8,7 +8,7 @@ import {
   PageState,
 } from "@cqu-moe/ui";
 import { InvitationRow, InvitationTable } from "./InvitationTable";
-import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
+import { adminErrorMessage, adminFetch, adminProblem } from "../../lib/api/admin";
 import type { RegistrationInvitation } from "../../lib/api/types";
 import { InvitationListSkeleton } from "./AdminSkeletons";
 import { RegistrationPolicy } from "./RegistrationPolicy";
@@ -79,9 +79,10 @@ function InvitationManager() {
       const body = (await res.json()) as { data: UiInvitation[] };
       if (request !== listRequest.current) return;
       setInvitations((current) => {
-        // 撤销不可逆。延迟到达的列表也不能把已撤销的链接重新开放给复制。
-        const revoked = new Set(current?.filter(item => item.status === "revoked").map(item => item.code));
-        return (body.data ?? []).map(item => revoked.has(item.code) ? { ...item, status: "revoked" } : item);
+        // Preserve terminal states across stale reads, but accept fresh usage details.
+        const terminal = new Map(current?.filter(item => item.status === "used" || item.status === "revoked")
+          .map(item => [item.code, item.status]));
+        return (body.data ?? []).map(item => ({ ...item, status: terminal.get(item.code) ?? item.status }));
       });
     } catch {
       if (request === listRequest.current) setListError("网络错误，请稍后重试");
@@ -128,15 +129,20 @@ function InvitationManager() {
         `/admin/registration-invitations/${encodeURIComponent(code)}`,
         { method: "DELETE" }
       );
+      let status: InvitationStatus = "revoked";
       if (!res.ok) {
-        setRevokeError(`${code} · ${await adminErrorMessage(res, "撤销邀请码失败")}`);
-        return;
+        const problem = await adminProblem(res, "撤销邀请码失败");
+        setRevokeError(`${code} · ${problem.detail}`);
+        if (res.status !== 409) return;
+        if (problem.code === "INVITATION_USED") status = "used";
+        else if (problem.code === "INVITATION_IN_USE") status = "in_use";
+        else return;
       }
-      setCreated((current) => current?.code === code ? null : current);
+      if (status !== "in_use") setCreated(current => current?.code === code ? null : current);
       setInvitations(current => current && current.map(item =>
-        item.code === code ? { ...item, status: "revoked" } : item
+        item.code === code ? { ...item, status } : item
       ));
-      void fetchInvitations();
+      if (status !== "in_use") void fetchInvitations();
     } catch {
       setRevokeError(`${code} · 撤销邀请码失败，请稍后重试`);
     } finally {

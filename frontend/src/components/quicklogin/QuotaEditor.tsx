@@ -40,61 +40,64 @@ function previewDeviceList(
 
 type Quota = Pick<DeviceListData, "deviceLimit" | "revision">;
 
+const RECHECK = "设备状态已变化，请重新检查额度。";
+
+type EditorState =
+  | { phase: "draft"; error?: string }
+  | { phase: "previewing" }
+  | { phase: "previewFailed"; error: string }
+  | { phase: "ready"; preview: QuotaPreview; error?: string }
+  | { phase: "applying"; preview: QuotaPreview }
+  | { phase: "saved"; quota: Quota };
+
 export default function QuotaEditor({ userId, currentQuota, onQuota }: {
   userId: string;
   currentQuota?: Quota | null;
   onQuota: (quota: Quota) => void;
 }) {
   const [value, setValue] = useState("");
-  const [preview, setPreview] = useState<QuotaPreview | null>(null);
-  const [busy, setBusy] = useState<"preview" | "apply" | null>(null);
-  const [failedAction, setFailedAction] = useState<"preview" | "apply" | null>(null);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [state, setState] = useState<EditorState>({ phase: "draft" });
   const inputRef = useRef<HTMLInputElement>(null);
   const previewRequest = useRef(0);
-  const fieldInvalid = error === INVALID_QUOTA_MESSAGE;
 
-  // Another admin can change the limit while this draft stays open.
-  if (preview && currentQuota && currentQuota.revision > preview.revision &&
-      currentQuota.deviceLimit !== preview.oldLimit) {
-    setPreview(null);
-    setFailedAction("preview");
-    setError("设备状态已变化，请重新检查额度。");
+  // A projection may be the result of the in-flight PUT itself. Only invalidate
+  // a preview still awaiting confirmation, never a submission in progress.
+  if (state.phase === "ready" && currentQuota &&
+      currentQuota.revision > state.preview.revision && currentQuota.deviceLimit !== state.preview.oldLimit) {
+    // Retire the token permanently, even if a later revision restores the old limit.
+    setState({ phase: "previewFailed", error: RECHECK });
   }
+  const preview = "preview" in state ? state.preview : null;
+  const error = "error" in state ? state.error : undefined;
+  const fieldInvalid = error === INVALID_QUOTA_MESSAGE;
+  const busy = state.phase === "previewing" || state.phase === "applying";
+  const saved = state.phase === "saved" && (!currentQuota ||
+    currentQuota.revision <= state.quota.revision || currentQuota.deviceLimit === state.quota.deviceLimit);
 
-  const acceptPreview = (next: QuotaPreview) => {
-    setPreview(next);
+  const acceptPreview = (next: QuotaPreview, error?: string) => {
+    setState({ phase: "ready", preview: next, error });
     onQuota({ deviceLimit: next.oldLimit, revision: next.revision });
-  };
-
-  const invalidatePreview = () => {
-    setPreview(null);
-    setNotice("");
-    setFailedAction(null);
-    return ++previewRequest.current;
   };
 
   const editLimit = (next: string) => {
     // Editing away and back must not reactivate a token from an earlier draft.
-    invalidatePreview();
+    ++previewRequest.current;
     setValue(next);
-    if (busy === "preview") setBusy(null);
-    if (error === PREVIEW_CHANGED_MESSAGE || (fieldInvalid && isValidQuota(next))) setError("");
+    const clear = error === PREVIEW_CHANGED_MESSAGE || error === RECHECK || (fieldInvalid && isValidQuota(next));
+    setState({ phase: "draft", error: clear ? undefined : error });
   };
 
   const requestPreview = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
-    const request = invalidatePreview();
+    const request = ++previewRequest.current;
     const limit = Number(value);
     if (!isValidQuota(value)) {
-      setError(INVALID_QUOTA_MESSAGE);
+      setState({ phase: "draft", error: INVALID_QUOTA_MESSAGE });
       inputRef.current?.focus();
       return;
     }
-    setBusy("preview");
-    setError("");
+    setState({ phase: "previewing" });
     try {
       const result = await previewQuickloginQuota(userId, limit);
       if (request !== previewRequest.current) return;
@@ -102,40 +105,29 @@ export default function QuotaEditor({ userId, currentQuota, onQuota }: {
       acceptPreview(result);
     } catch (caught) {
       if (request !== previewRequest.current) return;
-      setError(caught instanceof Error ? caught.message : "无法生成额度预览。");
-      setFailedAction("preview");
-    } finally {
-      if (request === previewRequest.current) setBusy(null);
+      setState({ phase: "previewFailed", error: caught instanceof Error ? caught.message : "无法生成额度预览。" });
     }
   };
 
   const confirm = async () => {
     if (!preview || busy || !isValidQuota(value) || preview.newLimit !== Number(value)) return;
-    setBusy("apply");
-    setError("");
-    setNotice("");
-    setFailedAction(null);
+    setState({ phase: "applying", preview });
     try {
-      const result = await applyQuickloginQuota(userId, preview);
-      setNotice("设备额度已保存");
-      setPreview(null);
-      onQuota({ deviceLimit: result.deviceLimit, revision: result.revision });
+      const { deviceLimit, revision } = await applyQuickloginQuota(userId, preview);
+      const quota = { deviceLimit, revision };
+      setState({ phase: "saved", quota });
+      onQuota(quota);
     } catch (caught) {
-      const latest = previewFromApiError(caught);
       if (caught instanceof ApiError && caught.code === "PREVIEW_CHANGED") {
-        const replacement = latest?.newLimit === preview.newLimit ? latest : null;
-        if (replacement) acceptPreview(replacement);
-        else setPreview(null);
-        setError(replacement ? PREVIEW_CHANGED_MESSAGE : "设备状态已变化，请重新检查额度。");
-        setFailedAction(replacement ? "apply" : "preview");
+        const latest = previewFromApiError(caught);
+        if (latest?.newLimit === preview.newLimit) acceptPreview(latest, PREVIEW_CHANGED_MESSAGE);
+        else setState({ phase: "previewFailed", error: RECHECK });
       } else {
-        setError(caught instanceof Error && caught.message
-          ? caught.message
-          : "额度保存失败，请稍后重试。");
-        setFailedAction("apply");
+        setState({
+          phase: "ready", preview,
+          error: caught instanceof Error && caught.message ? caught.message : "额度保存失败，请稍后重试。",
+        });
       }
-    } finally {
-      setBusy(null);
     }
   };
 
@@ -143,7 +135,7 @@ export default function QuotaEditor({ userId, currentQuota, onQuota }: {
     <section
       className="space-y-3 border-t border-border pt-4"
       aria-labelledby="quicklogin-quota-heading"
-      aria-busy={busy !== null}
+      aria-busy={busy}
     >
       <div>
         <h4 id="quicklogin-quota-heading" className="text-sm font-medium text-foreground">
@@ -166,7 +158,7 @@ export default function QuotaEditor({ userId, currentQuota, onQuota }: {
             step={1}
             inputMode="numeric"
             value={value}
-            readOnly={busy === "apply"}
+            readOnly={state.phase === "applying"}
             onChange={(event) => editLimit(event.target.value)}
             aria-invalid={fieldInvalid || undefined}
             aria-describedby={fieldInvalid ? "quicklogin-quota-error" : undefined}
@@ -176,8 +168,8 @@ export default function QuotaEditor({ userId, currentQuota, onQuota }: {
         <ActionButton
           type="submit"
           variant="outline"
-          disabled={busy !== null}
-          state={busy === "preview" ? "loading" : failedAction === "preview" ? "error" : "idle"}
+          disabled={busy}
+          state={state.phase === "previewing" ? "loading" : state.phase === "previewFailed" ? "error" : "idle"}
           labels={{
             idle: "预览调整",
             loading: "正在检查…",
@@ -187,7 +179,7 @@ export default function QuotaEditor({ userId, currentQuota, onQuota }: {
         />
       </form>
       {error && <p id="quicklogin-quota-error" role="alert" className="text-sm text-destructive">{error}</p>}
-      {notice && <p role="status" className="text-sm text-success">{notice}</p>}
+      {saved && <p role="status" className="text-sm text-success">设备额度已保存</p>}
       {preview && (
         <div className="rounded-lg border border-border bg-muted p-3 text-sm">
           <p className="font-medium text-foreground">
@@ -205,9 +197,9 @@ export default function QuotaEditor({ userId, currentQuota, onQuota }: {
           <div className="mt-3 flex flex-wrap gap-2">
             <ActionButton
               type="button"
-              disabled={busy !== null}
+              disabled={busy}
               onClick={() => void confirm()}
-              state={busy === "apply" ? "loading" : failedAction === "apply" ? "error" : "idle"}
+              state={state.phase === "applying" ? "loading" : error ? "error" : "idle"}
               labels={{
                 idle: "确认保存额度",
                 loading: "正在保存…",
@@ -218,11 +210,8 @@ export default function QuotaEditor({ userId, currentQuota, onQuota }: {
             <Button
               type="button"
               variant="outline"
-              disabled={busy !== null}
-              onClick={() => {
-                setPreview(null);
-                setError("");
-              }}
+              disabled={busy}
+              onClick={() => setState({ phase: "draft" })}
             >
               取消调整
             </Button>

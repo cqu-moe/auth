@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanupUi, click, deferred, renderUi, settleUi } from "../../lib/api/quicklogin.testbots";
+import { cleanupUi, click, deferred, renderUi, setInputValue, settleUi } from "../../lib/api/quicklogin.testbots";
 import { UsersSection } from "./UsersSection";
 
 const mocks = vi.hoisted(() => ({ adminFetch: vi.fn(), useSession: vi.fn() }));
@@ -340,6 +340,60 @@ it("derives role inheritance in an open panel from the latest user list", async 
   await settleUi();
   expect(dialog.isConnected).toBe(true);
   expect(dialog.textContent).not.toContain("由当前角色继承");
+});
+
+it("keeps the open editor and its draft when a refresh moves the user to the next page", async () => {
+  const refreshed = deferred<Response>();
+  let initial = true;
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") return Response.json({ data: { banned: true } });
+    if (!path.startsWith("/admin/users?")) return Response.json({ data: [] });
+    if (path.includes("page=2")) return pageOf([member], 2);
+    if (!initial) return refreshed.promise;
+    initial = false;
+    return pageOf([member, anotherMember]);
+  });
+  const root = await renderUi(createElement(UsersSection));
+  const [a, b] = root.querySelectorAll("[data-admin-user]");
+  await click(action(b, "封禁"));
+  await click(action(a, "权益"));
+  const dialog = element<HTMLElement>('[role="dialog"]');
+  const input = element<HTMLInputElement>("#quicklogin-device-limit", dialog);
+  await setInputValue(input, "7");
+  refreshed.resolve(pageOf([{ ...anotherMember, banned: true }]));
+  await settleUi();
+  expect(dialog.isConnected).toBe(true);
+  expect(element<HTMLInputElement>("#quicklogin-device-limit", dialog).value).toBe("7");
+  await click(action(dialog, "取消"));
+  await click(action(root, "下一页"));
+  expect(root.textContent).toContain(member.email);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it.each(["封禁", "解封", "变更角色"])("reports a failed %s after paging away without attributing it to another user", async label => {
+  const patch = deferred<Response>();
+  mocks.adminFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+    if (init?.method === "PATCH") return patch.promise;
+    return path.includes("page=2") ? pageOf([anotherMember], 2) : pageOf([{ ...member, banned: label === "解封" }]);
+  });
+  const root = await renderUi(createElement(UsersSection));
+  if (label === "变更角色") {
+    await chooseRole("管理员");
+    await click(action(document, "确认变更"));
+  } else {
+    await click(action(root, label));
+  }
+  await click(action(root, "下一页"));
+  patch.resolve(new Response(null, { status: 403 }));
+  await settleUi();
+  const alert = element('[role="alert"]', root);
+  expect(alert.textContent).toContain(member.name);
+  expect(alert.textContent).toContain(label);
+  expect(alert.textContent).toContain("操作失败");
+  expect(root.querySelector('[data-admin-user] [role="alert"]')).toBeNull();
+  await click(action(root, "上一页"));
+  expect(alert.isConnected).toBe(false);
+  expect(element('[data-admin-user] [role="alert"]', root).textContent).toContain("操作失败");
 });
 
 it("refreshes the current page when a previous page's mutation finishes", async () => {

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { ThemeProvider } from "@cqu-moe/ui";
+import type { BindingConnectionOptions } from "../lib/api/binding-events";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -14,7 +15,10 @@ vi.mock("../components/Layout", () => ({
 
 vi.mock("../components/AccountProfileSection", () => ({ default: () => <span>账户信息</span> }));
 vi.mock("../components/PasskeySettings", () => ({ default: () => null }));
-vi.mock("../lib/api/binding-events", () => ({ openBindingEvents: () => ({ close: vi.fn() }) }));
+const bindingEventsMock = vi.hoisted(() => ({
+  open: vi.fn<(options: BindingConnectionOptions) => { close(): void }>(),
+}));
+vi.mock("../lib/api/binding-events", () => ({ openBindingEvents: bindingEventsMock.open }));
 const quickloginProps = vi.hoisted(() => vi.fn());
 vi.mock("../components/quicklogin/QuickloginSettings", () => ({
   default: (props: unknown) => { quickloginProps(props); return null; },
@@ -80,6 +84,7 @@ function actionButton(label: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  bindingEventsMock.open.mockReturnValue({ close: vi.fn() });
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: false, media: query, onchange: null,
     addListener: () => undefined, removeListener: () => undefined,
@@ -393,6 +398,72 @@ it.each([["binding", "active"], ["relogging", "expired"]])("rechecks %s until %s
   expect(recoveryLink()?.getAttribute("href")).toBe("/cqu/bind?repair=1");
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(reads).toBe(2);
+});
+
+it.each([
+  ["a network error", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ["HTTP 503", () => Promise.resolve(new Response(null, { status: 503 }))],
+])("keeps live codes and the binding snapshot after a background refresh fails with %s", async (_, failRead) => {
+  vi.useFakeTimers();
+  let reads = 0;
+  let finishRetry: ((response: Response) => void) | undefined;
+  vi.mocked(fetch).mockImplementation(async () => {
+    reads++;
+    if (reads === 1) return bindingResponse("active", "relogging");
+    if (reads === 2) return failRead();
+    return new Promise<Response>((resolve) => { finishRetry = resolve; });
+  });
+  const close = vi.fn();
+  bindingEventsMock.open.mockImplementation(() => ({ close }));
+  await renderSettings();
+  await act(async () => { actionButton("实时验证码")?.click(); });
+  const [connection] = bindingEventsMock.open.mock.calls[0];
+  await act(async () => {
+    connection.onState("open");
+    connection.onEvent({ type: "login_2fa", code: "123456", ts: Date.now(), remainingMs: 600_000 });
+  });
+  const codeList = container.querySelector('[aria-label="验证码列表"]');
+
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+
+  expect(reads).toBe(2);
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("学校账号状态刷新失败，请重新查询。");
+  expect(container.textContent).toContain("123456");
+  expect(container.querySelector('[aria-label="验证码列表"]')).toBe(codeList);
+  expect(actionButton("实时验证码")?.getAttribute("aria-expanded")).toBe("true");
+  expect(container.textContent).not.toMatch(/状态未知|获取学校账号状态失败/);
+  expect(bindingEventsMock.open).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+  expect(Array.from(container.querySelectorAll("button")).filter(
+    (button) => /重新查询|正在查询/.test(button.textContent ?? ""),
+  )).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(reads).toBe(2);
+
+  await act(async () => { actionButton("重新查询")?.click(); });
+
+  expect(reads).toBe(3);
+  expect(finishRetry).toBeDefined();
+  expect(container.querySelector('[aria-label="验证码列表"]')).toBe(codeList);
+  expect(actionButton("实时验证码")?.getAttribute("aria-expanded")).toBe("true");
+  expect(bindingEventsMock.open).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+  const retryButtons = Array.from(container.querySelectorAll("button")).filter(
+    (button) => /重新查询|正在查询/.test(button.textContent ?? ""),
+  );
+  expect(retryButtons).toHaveLength(1);
+  expect(retryButtons[0]?.hasAttribute("disabled")).toBe(true);
+
+  await act(async () => { finishRetry?.(bindingResponse()); });
+
+  expect(container.querySelector('[aria-label="验证码列表"]')).toBe(codeList);
+  expect(container.textContent).toContain("123456");
+  expect(actionButton("实时验证码")?.getAttribute("aria-expanded")).toBe("true");
+  expect(container.textContent).not.toContain("学校账号状态刷新失败");
+  expect(bindingEventsMock.open).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(reads).toBe(3);
 });
 
 it("bounds login polling, lets the user retry and cancels an outstanding read on unbind", async () => {

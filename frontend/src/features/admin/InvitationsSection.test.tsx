@@ -407,6 +407,40 @@ it.each([503, 200])("keeps a confirmed revocation when refresh returns %i with s
   if (status === 503) expect(root.textContent).toContain("加载注册邀请失败");
 });
 
+it.each(["stale", "offline", "used"])("honors INVITATION_USED even when the next list is %s", async result => {
+  let deleted = false;
+  const root = await renderInvitations(method => {
+    if (method === "POST") return Response.json({ data: invite }, { status: 201 });
+    if (method === "DELETE") {
+      deleted = true;
+      return Response.json({ code: "INVITATION_USED", detail: "已使用的邀请码不能撤销" }, { status: 409 });
+    }
+    if (deleted && result === "offline") return new Response(null, { status: 503 });
+    const row = deleted && result === "used" ? { ...invite, status: "used", usedByUserId: "student-1" } : invite;
+    return Response.json({ data: [row, otherInvite] });
+  });
+  await click(button(root, "生成邀请"));
+  await click(button(root.querySelector("tbody tr")!, "撤销"));
+  const [row, other] = root.querySelectorAll("tbody tr");
+  expect(root.textContent).toContain("已使用的邀请码不能撤销");
+  expect(root.querySelector('[aria-label="注册链接"]')).toBeNull();
+  expect(row.textContent).toContain("已使用");
+  expect(row.querySelector("button")).toBeNull();
+  expect(other.querySelector('[aria-label="复制链接"]')).toBeTruthy();
+  if (result === "used") expect(row.textContent).toContain("student-1");
+});
+
+it("distinguishes an in-progress registration from a used invitation", async () => {
+  const root = await renderInvitations(method => method === "DELETE"
+    ? Response.json({ code: "INVITATION_IN_USE", detail: "注册中，暂时不能撤销" }, { status: 409 })
+    : Response.json({ data: [invite] }));
+  const row = root.querySelector("tbody tr")!;
+  await click(button(row, "撤销"));
+  expect(row.textContent).toContain("注册中");
+  expect(row.textContent).not.toContain("撤销");
+  expect(row.textContent).not.toContain("已使用");
+});
+
 it("keeps the link and allows retry when DELETE itself fails", async () => {
   const { root, row } = await setup(503, 200);
   expect(root.textContent).toContain("撤销邀请码失败");
