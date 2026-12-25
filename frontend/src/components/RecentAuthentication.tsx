@@ -116,7 +116,7 @@ export default function RecentAuthentication() {
             </select>
           </div>
           <div className="field">
-            <Label htmlFor="recent-code">验证码</Label>
+            <Label htmlFor="recent-code">{method === "totp" ? "验证码" : "备用恢复码"}</Label>
             {method === "totp" ? (
               <VerificationCodeInput
                 id="recent-code"

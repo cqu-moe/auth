@@ -89,7 +89,7 @@ function taskDescription(path: string, data: Overview) {
   if (path === "email") return data.email;
   if (path === "password") return data.hasPassword ? "已设置" : "尚未设置";
   if (path === "two-factor") {
-    return [data.passkeyCount ? `${data.passkeyCount} 把 Passkey` : "", data.totpEnabled ? "TOTP 已启用" : ""]
+    return [data.passkeyCount ? `${data.passkeyCount} 把 Passkey` : "", data.totpEnabled ? "已绑定身份验证器" : ""]
       .filter(Boolean).join(" · ") || "尚未启用";
   }
   return null;
@@ -97,6 +97,7 @@ function taskDescription(path: string, data: Overview) {
 
 export function SecurityOverview() {
   const [data, setData] = useState<Overview | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   useEffect(() => {
     const abort = new AbortController();
@@ -107,9 +108,12 @@ export function SecurityOverview() {
       setData((await response.json()).data);
     })().catch(() => { if (!abort.signal.aborted) setError("无法读取账号安全设置"); });
     return () => abort.abort();
-  }, []);
+  }, [attempt]);
   return <Layout><PageHeader title="账号安全" />
-    {error && <p role="alert" className="field-error">{error}</p>}
+    {error && <div className="flex flex-wrap items-center gap-3">
+      <p role="alert" className="field-error">{error}</p>
+      <Button variant="outline" onClick={() => { setError(""); setAttempt(n => n + 1); }}>重新加载</Button>
+    </div>}
     {!data && !error && <p role="status" className="field-hint">正在读取安全设置…</p>}
     {data && <nav aria-label="账号安全" className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface shadow-card">
       {Object.entries(securityTasks).map(([path, label]) => <Link key={path} className="security-task" to={root + "/" + path}>

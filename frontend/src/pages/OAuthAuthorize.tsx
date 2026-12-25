@@ -51,7 +51,7 @@ export default function OAuthAuthorize() {
     return () => { current = false; };
   }, [clientId, clientAttempt]);
 
-  const clientName = clientInfo?.name ?? clientId ?? "未知应用";
+  const clientName = clientInfo?.name || clientId || "未知应用";
   const clientLoading = clientStatus === "loading";
 
   const handleConsent = async (accept: boolean) => {
@@ -81,10 +81,10 @@ export default function OAuthAuthorize() {
           <div className="inline-flex flex-wrap items-center gap-2">
             <span className="sr-only" role="status">正在读取应用名称…</span>
             <Skeleton className="h-4 w-32 max-w-full" aria-hidden="true" />
-            <span>请求访问您的账户。</span>
+            <span>请求访问你的 CQU Moe 账号。</span>
           </div>
         ) : (
-          `${clientName} 请求访问您的账户。`
+          `${clientName} 请求访问你的 CQU Moe 账号。`
         )
       }
     >
@@ -99,7 +99,7 @@ export default function OAuthAuthorize() {
       {clientStatus === "error" && (
         <Alert variant="destructive" className="mb-4">
           <AlertDescription>
-            <span>{clientId ? "无法读取应用信息，当前显示客户端 ID。" : "缺少客户端 ID，无法读取应用信息。"}</span>
+            <span>{clientId ? "未能读取应用名称，上方显示的是应用 ID。" : "授权链接不完整，请回到原应用重新发起授权。"}</span>
             {clientId && (
               <Button
                 type="button"
@@ -154,7 +154,7 @@ export default function OAuthAuthorize() {
 
       <p className="mt-4 text-center text-xs text-muted-foreground">
         <ShieldAlert aria-hidden="true" size={12} className="mr-1 inline align-[-2px]" />
-        授权后，该应用将获得上述权限。您可以随时在设置中撤销授权。
+        请核对应用名称和所需权限。不认识这个应用，请选择「拒绝」。
       </p>
     </AuthLayout>
   );

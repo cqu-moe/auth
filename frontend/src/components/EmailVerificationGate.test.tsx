@@ -97,6 +97,8 @@ describe("email verification route integration", () => {
     expect(container.querySelector("h1")?.textContent).toContain("校园很大");
     const start = container.querySelector<HTMLAnchorElement>(".hero-actions a")!;
     expect(start.getAttribute("href")).toBe(authState.session ? "/settings" : "/login");
+    expect(container.querySelector('a[href="/register"]') !== null).toBe(!authState.session);
+    expect(container.querySelector('a[href="/settings/security/devices"]') !== null).toBe(Boolean(authState.session));
     if (state === "unverified") {
       await act(async () => start.click());
       expect(container.querySelector("[data-location]")?.textContent).toContain("verify:/verify-email");
@@ -110,7 +112,7 @@ describe("email verification route integration", () => {
     await act(async () => buttons[1].click());
     expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
     expect(buttons[0].getAttribute("aria-pressed")).toBe("false");
-    expect(container.querySelector('.service-detail [aria-hidden="false"]')?.textContent).toContain("需要对应服务权益");
+    expect(container.querySelector('.service-detail [aria-hidden="false"]')?.textContent).toContain("需开通快捷登录权限");
     expect(document.activeElement).toBe(buttons[1]);
   });
 

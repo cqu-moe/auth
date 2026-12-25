@@ -1,7 +1,8 @@
 import { selectEmail } from './auth-fixture';
+import { checkTouchTargets } from './touch-targets';
 import { test, beforeEach, afterEach } from '@e2e-dev/web';
 import { expect, credentials, secrets } from 'e2e';
-import { administrator, newMember, restore, request, setRole, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
+import { administrator, newMember, restore, request, setRole, userAction, userRow, login, saveCookies, adminProof, responseFor, surface, identity, sessionAfterRateLimit } from './admin-fixture';
 import { createVerifiedAccount, enrollTotp, protectArtifacts, signIn, unlockPersonalSudo } from './auth-fixture';
 import { authSecuritySecrets } from './secret-holder';
 import { authorization, concealCredentials, createClient, issueTokens, tokenRequest, userinfo } from './oauth-fixture';
@@ -40,10 +41,33 @@ test('strong ordinary administrators retain allowed actions but cannot acquire s
 
   await userRow(fixture, admin.user.email).getByRole('button', '权益').click();
   await screen.getByRole('checkbox', /^通知存档访问/).check();
+  if (process.env.AUTH_E2E_MOBILE) {
+    await screen.getByRole('button', '显示权益标识').click();
+    await expect(screen.getByText('feed', { exact: true })).toBeVisible();
+    await expect(screen.getByText('access', { exact: true })).toBeVisible();
+    await screen.getByRole('button', '隐藏权益标识').click();
+    expect(await browser.evaluate(() => {
+      const body = document.querySelector('.admin-dialog-body');
+      const dialog = body?.closest('[role="dialog"]');
+      if (!body || !dialog || dialog.scrollHeight > dialog.clientHeight + 1) return false;
+      body.scrollTop = body.scrollHeight;
+      return body.scrollTop > 0 && ![...body.querySelectorAll('code')]
+        .some(code => code.textContent === 'access' && code.getClientRects().length > 0);
+    })).toBe(true);
+  }
   const deniedSave = browser.waitForResponse(new RegExp(`/api/v1/admin/users/${admin.user.id}/entitlements$`));
   await screen.getByRole('button', '保存', { exact: true }).click();
   expect((await deniedSave).status).toBe(403);
   await expect(screen.getByText('需要 superAdmin 权限')).toBeVisible();
+  if (process.env.AUTH_E2E_MOBILE) {
+    // An alert above the scrolled body can have a layout box but still be clipped.
+    expect(await browser.evaluate(() => {
+      const alert = document.querySelector('[role="dialog"] [role="alert"]');
+      if (!alert) return false;
+      const box = alert.getBoundingClientRect();
+      return alert.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    })).toBe(true);
+  }
   await screen.getByRole('button', '取消', { exact: true }).click();
   const clientBefore = await request('/api/v1/admin/oauth-clients');
   expect(clientBefore.status).toBe(200);
@@ -133,8 +157,20 @@ test('managed invitations apply saved presets at real registration and revoked i
   authSecuritySecrets.managedInvitation = revoked.code;
   await protectArtifacts([revoked.code]);
   const row = screen.getByRole('row').filter({ hasText: 'E2E 通知权益' }).filter({ hasText: '可使用' });
+  await expect(row.getByRole('button', '复制链接')).toBeVisible();
+  if (process.env.AUTH_E2E_MOBILE) {
+    await expect(row.getByText('到期', { exact: true })).toBeVisible();
+    expect(await browser.evaluate(() => {
+      const table = document.querySelector('.admin-invitations table');
+      if (!table) return false;
+      const rect = table.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && table.scrollWidth <= table.clientWidth + 1;
+    })).toBe(true);
+  }
   await row.getByRole('button', '撤销').click();
   await expect(screen.getByRole('row').filter({ hasText: 'E2E 通知权益' }).getByText('已撤销')).toBeVisible();
+  await expect(screen.getByText('注册链接已生成')).toHaveCount(0);
+  await expect(screen.getByLabel('注册链接')).toHaveCount(0);
   const revokedRead = await request('/api/v1/admin/registration-invitations');
   expect(revokedRead.body.data.find((item: { code: string }) => item.code === revoked.code).status).toBe('revoked');
   await surface().context().clearCookies();
@@ -194,7 +230,19 @@ test('administrator ban and unban change real access while self ban is rejected'
   const admin = await administrator(fixture);
   const member = await newMember(fixture);
   await restore(fixture, admin.cookies);
-  await userRow(fixture, member.user.email).getByRole('button', '封禁').click();
+  if (process.env.AUTH_E2E_MOBILE) {
+    const page = surface().page();
+    const row = page.locator('[data-admin-user]').filter({ hasText: member.user.email });
+    await userRow(fixture, member.user.email).getByRole('button', '更多').click();
+    await checkTouchTargets(page, {
+      角色: row.getByRole('combobox'),
+      权益: row.getByRole('button', { name: '权益' }),
+      更多: row.getByRole('button', { name: '更多' }),
+      重置认证: row.getByRole('button', { name: '重置认证' }),
+      封禁: row.getByRole('button', { name: '封禁' }),
+    });
+  }
+  await userAction(fixture, member.user.email, '封禁');
   await expect(userRow(fixture, member.user.email)).toContainText('已封禁');
   await browser.reload();
   await expect(userRow(fixture, member.user.email)).toContainText('已封禁');
@@ -210,13 +258,15 @@ test('administrator ban and unban change real access while self ban is rejected'
   await expect(browser).toHaveURL(/login/);
 
   await restore(fixture, admin.cookies);
-  await userRow(fixture, member.user.email).getByRole('button', '解封').click();
+  await userAction(fixture, member.user.email, '解封');
   await expect(userRow(fixture, member.user.email)).toContainText('正常');
   await browser.reload();
   await expect(userRow(fixture, member.user.email)).toContainText('正常');
   expect((await request(`/api/v1/admin/users/${member.user.id}`)).body.data.banned).toBe(false);
-  await userRow(fixture, admin.user.email).getByRole('button', '封禁').click();
-  await expect(screen.getByText('操作失败，请稍后重试')).toBeVisible();
+  await userAction(fixture, admin.user.email, '封禁');
+  const rejection = userRow(fixture, admin.user.email).getByRole('alert');
+  await expect(rejection).toBeVisible();
+  await expect(rejection).toContainText('操作失败，请稍后重试');
   expect((await request(`/api/v1/admin/users/${admin.user.id}`)).body.data.banned).toBe(false);
   const self = await request('/api/v1/auth/admin/ban-user', 'POST', { userId: admin.user.id });
   expect({ status: self.status, code: self.body.code }).toEqual({ status: 400, code: 'YOU_CANNOT_BAN_YOURSELF' });
@@ -239,15 +289,16 @@ test('saved user entitlements and device quota affect only the intended account 
   await restore(fixture, admin.cookies);
   await userRow(fixture, member.user.email).getByRole('button', '权益').click();
   await screen.getByRole('checkbox', /^通知存档访问/).check();
+  await screen.getByLabel('设备数').fill('2');
+  await screen.getByRole('button', '预览调整').click();
+  await expect(screen.getByText('不会停用设备')).toBeVisible();
   await screen.getByRole('button', '保存', { exact: true }).click();
-  await expect(screen.getByRole('alert').filter({ hasText: /^已保存$/ })).toBeVisible();
+  await expect(screen.getByRole('dialog').getByRole('status').filter({ hasText: /^普通权益已保存$/ })).toBeVisible();
   const granted = await request(`/api/v1/admin/users/${member.user.id}/entitlements`);
   expect(granted.body.data.map(({ subsystem, capability, value }: { subsystem: string; capability: string; value: string }) => ({ subsystem, capability, value })))
     .toEqual([{ subsystem: 'feed', capability: 'access', value: '1' }]);
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, member.cookies)).body.caps.feed.access).toBe(true);
 
-  await screen.getByLabel('设备数').fill('2');
-  await screen.getByRole('button', '预览调整').click();
   await expect(screen.getByText('不会停用设备')).toBeVisible();
   await screen.getByRole('button', '确认保存额度').click();
   await expect(screen.getByText('设备额度已保存')).toBeVisible();
@@ -270,7 +321,7 @@ test('saved user entitlements and device quota affect only the intended account 
   expect({ status: bypass.status, code: bypass.body.code }).toEqual({ status: 409, code: 'QUICKLOGIN_PREVIEW_REQUIRED' });
   await screen.getByRole('checkbox', /^通知存档访问/).uncheck();
   await screen.getByRole('button', '保存', { exact: true }).click();
-  await expect(screen.getByRole('alert').filter({ hasText: /^已保存$/ })).toBeVisible();
+  await expect(screen.getByRole('dialog').getByRole('status').filter({ hasText: /^普通权益已保存$/ })).toBeVisible();
   expect((await request('/api/v1/cqu/quicklogin', 'PUT', { enabled: false }, member.cookies)).body.data.masterEnabled).toBe(false);
   await screen.getByLabel('设备数').fill('0');
   await screen.getByRole('button', '预览调整').click();
@@ -300,7 +351,7 @@ test('administrator session revocation preserves other devices and user session 
   await protectArtifacts([other.body.session.token]);
   await unlockPersonalSudo(fixture, member.account, '/settings/security/devices');
   await expect(screen.getByRole('heading', '登录设备', { exact: true })).toBeVisible();
-  await screen.getByRole('button', '查看登录设备').click();
+  await screen.getByRole('button', '刷新列表').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(2);
   const ownSessions = await request('/api/v1/auth/list-sessions');
   expect(ownSessions.body.map((session: { id: string }) => session.id).sort()).toEqual([member.session.id, other.body.session.id].sort());
@@ -321,8 +372,8 @@ test('administrator session revocation preserves other devices and user session 
   expect((await request('/api/v1/auth/get-session', 'GET', undefined, admin.cookies)).body.user.id).toBe(admin.user.id);
   await browser.reload();
   // Sudo survives a reload inside its fixed window, so the list reloads unlocked.
-  await expect(screen.getByRole('button', '查看登录设备')).toBeVisible();
-  await screen.getByRole('button', '查看登录设备').click();
+  await expect(screen.getByRole('button', '刷新列表')).toBeVisible();
+  await screen.getByRole('button', '刷新列表').click();
   await expect(screen.getByRole('button', '退出此设备')).toHaveCount(1);
 });
 

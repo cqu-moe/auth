@@ -4,7 +4,7 @@ import { AccountRecovery } from "./AccountRecovery";
 // 仅把勾选的 flag 与非空 quota 发给 PUT,未勾/空缺省即「false / 无限」。
 // 预设从 GET /admin/entitlement-presets 读(管理台「权益预设」页可编辑)。
 import { useState, useEffect, useCallback } from "react";
-import { Ban, ShieldCheck } from "lucide-react";
+import { Ban, ChevronDown, ShieldCheck } from "lucide-react";
 import {
   ActionButton,
   Alert,
@@ -28,65 +28,32 @@ import {
 } from "../../components/entitlement-form";
 import { canAccessAdmin, USER_ROLE_OPTIONS } from "../../../../shared/user-roles";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
-import type { EntitlementPreset, EntitlementRow } from "../../lib/api/types";
+import type { EntitlementRow } from "../../lib/api/types";
+import type { DeviceListData } from "../../lib/api/quicklogin";
 import { authClient } from "../../lib/auth-client";
 import QuotaEditor from "../../components/quicklogin/QuotaEditor";
 import { UserEntitlementsSkeleton, UsersSkeleton } from "./AdminSkeletons";
-import { FieldLabel, Modal } from "./ui";
+import { AdminLoadError, FieldLabel, Modal } from "./ui";
+import { useEntitlementPresets } from "./useEntitlementPresets";
+import { useAdminUsers, type User } from "./useAdminUsers";
 
-interface User {
-  id: string;
-  name: string;
-  email: string;
-  role: string;
-  banned: boolean;
-  createdAt: string;
-}
-
-interface UsersResponse {
-  data: User[];
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-}
+const MOBILE_TOUCH_TARGET_CLASS = "max-lg:h-11 max-lg:min-w-11";
 
 // 角色的展示元数据:权限说明。值与 shared/user-roles.ts 的 USER_ROLE_OPTIONS 对齐。
 const ROLE_META: Record<string, { hint: string }> = {
-  user: { hint: "普通使用,无管理入口" },
+  user: { hint: "无管理权限" },
   admin: { hint: "可管理用户与邀请" },
   superAdmin: { hint: "含权益与客户端写权限" },
 };
 
-// 角色选择:共享 Select(原生 select 在表格里样式不可控)。
-function RoleSelect({
-  value,
-  disabled,
-  onChange,
-  ariaLabel,
-}: {
-  value: string;
-  disabled: boolean;
-  onChange: (role: string) => void;
-  ariaLabel: string;
-}) {
-  const options = USER_ROLE_OPTIONS.map((opt) => ({
-    value: opt.value as string,
-    label: opt.label,
-    hint: ROLE_META[opt.value]?.hint,
-  }));
-  return (
-    <MenuSelect
-      value={value}
-      options={options}
-      onChange={onChange}
-      disabled={disabled}
-      aria-label={ariaLabel}
-      size="sm"
-    />
-  );
+const roleOptions = USER_ROLE_OPTIONS.map(option => ({
+  ...option,
+  hint: ROLE_META[option.value].hint,
+}));
+
+function UserEmail({ email }: { email: string }) {
+  const at = email.lastIndexOf("@");
+  return at < 0 ? email : <>{email.slice(0, at)}<wbr />{email.slice(at)}</>;
 }
 
 // --- Users Section ---
@@ -94,172 +61,160 @@ export function UsersSection() {
   const { data: session } = authClient.useSession();
   const canEditQuota =
     (session?.user as { role?: string } | undefined)?.role === "superAdmin";
-  const [users, setUsers] = useState<User[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, total: 0, totalPages: 1 });
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
+  const {
+    list, listError, navigating, actions, fetchUsers, updateUser, dismissFailure,
+    selectedUser: entitlementUser, setSelectedUser: setEntitlementUser,
+  } = useAdminUsers();
   const [recoveryUser, setRecoveryUser] = useState<User | null>(null);
-  const [entitlementUser, setEntitlementUser] = useState<User | null>(null);
   const [roleChange, setRoleChange] = useState<{ user: User; role: string } | null>(null);
 
-  const fetchUsers = useCallback(async (page = 1) => {
-    setRefreshing(true);
-    setError("");
-    try {
-      const res = await adminFetch(`/admin/users?page=${page}&limit=20`);
-      if (res.ok) {
-        const data = await res.json() as UsersResponse;
-        setUsers(data.data);
-        setPagination({ page, total: data.pagination.total, totalPages: data.pagination.totalPages });
-        setHasLoaded(true);
-      } else {
-        setError("加载用户列表失败");
-      }
-    } catch {
-      setError("网络错误，请稍后重试");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchUsers(1);
-  }, [fetchUsers]);
-
-  const updateUser = async (id: string, payload: { banned: boolean } | { role: string }) => {
-    setActionLoading(id);
-    try {
-      const res = await adminFetch(`/admin/users/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok) {
-        await fetchUsers(pagination.page);
-      } else if (res.status === 409) {
-        setError(await adminErrorMessage(res, "操作失败，请稍后重试"));
-      } else {
-        setError("操作失败，请稍后重试");
-      }
-    } catch {
-      setError("网络错误，请稍后重试");
-    } finally {
-      setActionLoading(null);
-    }
-  };
-
-  if (loading) {
-    return (
-      <UsersSkeleton canEditQuota={canEditQuota} />
-    );
-  }
-
-  if (error && !hasLoaded) {
-    return (
-      <PageState
-        state="error"
+  if (!list) {
+    return listError ? (
+      <AdminLoadError
         title="加载用户列表失败"
-        description={error}
-        action={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setLoading(true);
-              void fetchUsers(1);
-            }}
-          >
-            重试
-          </Button>
-        }
+        error={listError}
+        refreshing={navigating}
+        onRetry={() => void fetchUsers(1)}
       />
-    );
+    ) : <UsersSkeleton canEditQuota={canEditQuota} />;
   }
 
-  const requestRoleChange = (user: User, role: string) => {
-    if (role !== user.role) setRoleChange({ user, role });
-  };
+  const { data: users, pagination } = list;
 
   const confirmRoleChange = async () => {
     if (!roleChange) return;
     const { user, role } = roleChange;
     setRoleChange(null);
-    await updateUser(user.id, { role });
+    await updateUser(user, { role });
+  };
+
+  // Both layouts share the same permission checks, event handlers and pending state.
+  const renderUser = (user: User, layout: "mobile" | "desktop") => {
+    const mobile = layout === "mobile";
+    const nameId = `admin-name-${layout}-${user.id}`;
+    const { pending, error } = actions[user.id] ?? {};
+    const disabled = navigating || pending !== undefined;
+    const banning = pending && "banned" in pending ? pending : null;
+    const feedback = error && <p role="alert" className="mt-1 text-sm text-destructive">{error}</p>;
+    const registered = new Date(user.createdAt).toLocaleDateString("zh-CN");
+    const target = mobile ? MOBILE_TOUCH_TARGET_CLASS : undefined;
+    const name = <span id={nameId} className="wrap-anywhere font-medium">{user.name}</span>;
+    const status = (
+      <span className={`badge shrink-0 ${user.banned ? "badge-destructive" : "badge-success"}`}>
+        <i aria-hidden="true" />
+        {user.banned ? "已封禁" : "正常"}
+      </span>
+    );
+    const role = (
+      <MenuSelect
+        value={user.role}
+        options={roleOptions}
+        onChange={value => { if (value !== user.role) setRoleChange({ user, role: value }); }}
+        disabled={disabled}
+        aria-label={`${user.name} 的角色`}
+        size={mobile ? "default" : "sm"}
+        className={mobile ? "min-w-0 flex-1 min-h-11 px-2" : undefined}
+      />
+    );
+    const entitlement = (
+      <Button variant="outline" size="sm" disabled={navigating || (pending && "role" in pending)} aria-describedby={nameId}
+        className={mobile ? `${target} px-2` : undefined} onClick={() => setEntitlementUser(user)}>
+        权益
+      </Button>
+    );
+    const recovery = canEditQuota && (
+      <Button variant="outline" size="sm" disabled={navigating} aria-describedby={nameId}
+        className={target} onClick={() => setRecoveryUser(user)}>
+        重置认证
+      </Button>
+    );
+    const ban = (
+      <Button
+        type="button" variant="outline" size="sm"
+        className={`${target ?? ""} ${user.banned ? "" : "text-destructive hover:text-destructive"}`}
+        onClick={() => updateUser(user, { banned: !user.banned })}
+        disabled={disabled} aria-describedby={nameId} aria-busy={banning !== null}
+      >
+        {user.banned ? <ShieldCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
+        <span aria-live="polite" aria-atomic="true">
+          {banning ? (banning.banned ? "正在封禁…" : "正在解封…") : (user.banned ? "解封" : "封禁")}
+        </span>
+      </Button>
+    );
+
+    if (!mobile) {
+      return (
+        <TableRow key={user.id}>
+          <TableCell className="whitespace-normal wrap-anywhere">
+            {name}
+            <div className="text-xs text-muted-foreground"><UserEmail email={user.email} /></div>
+            {feedback}
+          </TableCell>
+          <TableCell>{role}</TableCell>
+          <TableCell>{status}</TableCell>
+          <TableCell className="text-xs text-muted-foreground">{registered}</TableCell>
+          <TableCell className="text-right">
+            <div className="flex items-center justify-end gap-2">{recovery}{entitlement}{ban}</div>
+          </TableCell>
+        </TableRow>
+      );
+    }
+
+    const expanded = expandedUserId === user.id;
+    const detailsId = `admin-details-${user.id}`;
+    return (
+      <div key={user.id} data-admin-user className="py-4 first:pt-0 last:pb-0">
+        <div className="flex items-start justify-between gap-3">{name}{status}</div>
+        <div className="mt-1 wrap-anywhere text-sm text-muted-foreground">
+          <UserEmail email={user.email} />
+        </div>
+        {feedback}
+        <div className="mt-3 flex items-center gap-2">
+          {role}
+          {entitlement}
+          <Button type="button" variant="ghost" size="sm" aria-expanded={expanded}
+            aria-controls={detailsId} aria-describedby={nameId} className={target}
+            onClick={() => setExpandedUserId(expanded ? null : user.id)}>
+            更多
+            <ChevronDown aria-hidden="true" className={`disclosure-chevron ${expanded ? "rotate-180" : ""}`} />
+          </Button>
+        </div>
+        <div id={detailsId} hidden={!expanded} className="mt-3">
+          <p className="mb-2 text-xs text-muted-foreground">注册于 {registered}</p>
+          <div className="flex flex-wrap gap-2">{recovery}{ban}</div>
+        </div>
+      </div>
+    );
   };
 
   return (
-    <div aria-busy={refreshing}>
-      {error && (
+    <div aria-busy={navigating}>
+      {listError && (
         <Alert variant="destructive" className="mb-4">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{listError}</AlertDescription>
         </Alert>
       )}
 
-      {/* 手机端：分组列表，操作直达，无需横向滚动 */}
-      <div className="divide-y divide-border sm:hidden">
-        {users.map((user) => (
-          <div key={user.id} className="py-4 first:pt-0 last:pb-0">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="font-medium text-foreground">{user.name}</div>
-                <div className="truncate text-xs text-muted-foreground">{user.email}</div>
-              </div>
-              <span className={`badge ${user.banned ? "badge-destructive" : "badge-success"}`}>
-                <i aria-hidden="true" />
-                {user.banned ? "已封禁" : "正常"}
-              </span>
-            </div>
-            <div className="mt-4 flex items-center justify-between gap-3">
-              <RoleSelect
-                value={user.role}
-                disabled={actionLoading === user.id || refreshing}
-                onChange={(role) => requestRoleChange(user, role)}
-                ariaLabel={`${user.name} 的角色`}
-              />
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {new Date(user.createdAt).toLocaleDateString("zh-CN")}
-              </span>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {canEditQuota && (
-                <Button
-                  variant="outline"
-                  onClick={() => setRecoveryUser(user)}
-                  disabled={refreshing}
-                >
-                  重置认证
-                </Button>
-              )}
-              <Button
-                variant="outline"
-                onClick={() => setEntitlementUser(user)}
-                disabled={refreshing}
-              >
-                权益
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className={user.banned ? undefined : "text-destructive hover:text-destructive"}
-                onClick={() => updateUser(user.id, { banned: !user.banned })}
-                disabled={refreshing || actionLoading === user.id}
-                aria-busy={actionLoading === user.id}
-              >
-                {user.banned ? <ShieldCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
-                <span aria-live="polite" aria-atomic="true">
-                  {actionLoading === user.id ? (user.banned ? "正在解封…" : "正在封禁…") : (user.banned ? "解封" : "封禁")}
-                </span>
-              </Button>
-            </div>
-          </div>
-        ))}
+      {Object.entries(actions).map(([id, action]) => {
+        if (!action?.error || users.some(user => user.id === id)) return null;
+        const verb = "role" in action.change ? "变更角色" : action.change.banned ? "封禁" : "解封";
+        return (
+          <Alert key={id} variant="destructive" className="mb-4">
+            <AlertDescription className="flex flex-wrap items-center gap-2">
+              <span className="wrap-anywhere">{action.name} · {verb} · {action.error}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => dismissFailure(id)}>知道了</Button>
+            </AlertDescription>
+          </Alert>
+        );
+      })}
+
+      <div className="divide-y divide-border lg:hidden">
+        {users.map(user => renderUser(user, "mobile"))}
       </div>
 
       {/* 桌面端：表格 */}
-      <div className="hidden overflow-x-auto sm:block">
+      <div className="hidden overflow-x-auto lg:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -271,67 +226,7 @@ export function UsersSection() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {users.map((user) => (
-              <TableRow key={user.id}>
-                <TableCell>
-                  <div className="font-medium text-foreground">{user.name}</div>
-                  <div className="text-xs text-muted-foreground">{user.email}</div>
-                </TableCell>
-                <TableCell>
-                  <RoleSelect
-                    value={user.role}
-                    disabled={actionLoading === user.id || refreshing}
-                    onChange={(role) => requestRoleChange(user, role)}
-                    ariaLabel={`${user.name} 的角色`}
-                  />
-                </TableCell>
-                <TableCell>
-                  <span className={`badge ${user.banned ? "badge-destructive" : "badge-success"}`}>
-                    <i aria-hidden="true" />
-                    {user.banned ? "已封禁" : "正常"}
-                  </span>
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">
-                  {new Date(user.createdAt).toLocaleDateString("zh-CN")}
-                </TableCell>
-                <TableCell className="text-right">
-                  <div className="flex items-center justify-end gap-2">
-                    {canEditQuota && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setRecoveryUser(user)}
-                        disabled={refreshing}
-                      >
-                        重置认证
-                      </Button>
-                    )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setEntitlementUser(user)}
-                      disabled={refreshing}
-                    >
-                      权益
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className={user.banned ? undefined : "text-destructive hover:text-destructive"}
-                      size="sm"
-                    onClick={() => updateUser(user.id, { banned: !user.banned })}
-                      disabled={refreshing || actionLoading === user.id}
-                      aria-busy={actionLoading === user.id}
-                    >
-                      {user.banned ? <ShieldCheck aria-hidden="true" /> : <Ban aria-hidden="true" />}
-                      <span aria-live="polite" aria-atomic="true">
-                        {actionLoading === user.id ? (user.banned ? "正在解封…" : "正在封禁…") : (user.banned ? "解封" : "封禁")}
-                      </span>
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+            {users.map(user => renderUser(user, "desktop"))}
           </TableBody>
         </Table>
       </div>
@@ -341,16 +236,17 @@ export function UsersSection() {
       )}
 
       {pagination.totalPages > 1 && (
-        <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
           <span className="text-xs text-muted-foreground">
             共 {pagination.total} 个用户
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
               size="sm"
+              className={MOBILE_TOUCH_TARGET_CLASS}
               onClick={() => fetchUsers(pagination.page - 1)}
-              disabled={pagination.page <= 1 || refreshing}
+              disabled={pagination.page <= 1 || navigating}
             >
               上一页
             </Button>
@@ -360,8 +256,9 @@ export function UsersSection() {
             <Button
               variant="outline"
               size="sm"
+              className={MOBILE_TOUCH_TARGET_CLASS}
               onClick={() => fetchUsers(pagination.page + 1)}
-              disabled={pagination.page >= pagination.totalPages || refreshing}
+              disabled={pagination.page >= pagination.totalPages || navigating}
             >
               下一页
             </Button>
@@ -400,6 +297,7 @@ export function UsersSection() {
       )}
       {entitlementUser && (
         <EntitlementPanel
+          key={entitlementUser.id}
           user={entitlementUser}
           canEditQuota={canEditQuota}
           onClose={() => setEntitlementUser(null)}
@@ -418,53 +316,60 @@ export function EntitlementPanel({
   canEditQuota: boolean;
   onClose: () => void;
 }) {
-  const [form, setForm] = useState<EntitlementForm>({});
-  const [initLoading, setInitLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  // A full replacement is safe only after reading the latest post-write snapshot.
+  const [form, setForm] = useState<EntitlementForm | null>(null);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [quota, setQuota] = useState<Pick<DeviceListData, "deviceLimit" | "revision"> | null>(null);
+  const observeQuota = useCallback((next: Pick<DeviceListData, "deviceLimit" | "revision">) => {
+    setQuota(current => current && current.revision > next.revision ? current : next);
+  }, []);
+  const [refreshing, setRefreshing] = useState(true);
   const [saving, setSaving] = useState(false);
   const [applyingPreset, setApplyingPreset] = useState(false);
-  const [presets, setPresets] = useState<EntitlementPreset[]>([]);
-  const [preset, setPreset] = useState("");
+  const { options: presetOptions, phase: presetPhase, reload: reloadPresets } = useEntitlementPresets();
+  const [selectedPreset, setPreset] = useState("");
+  const preset = selectedPreset || presetOptions[0]?.value || "";
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
   const load = useCallback(async () => {
     setRefreshing(true);
+    setForm(null);
     setError("");
     try {
-      const [res, presetsRes] = await Promise.all([
-        adminFetch(`/admin/users/${user.id}/entitlements`),
-        adminFetch("/admin/entitlement-presets"),
-      ]);
+      const res = await adminFetch(`/admin/users/${user.id}/entitlements`);
       if (res.ok) {
         const data = (await res.json()) as { data: EntitlementRow[] };
-        setForm(formFromItems(data.data ?? []));
-        setLoaded(true);
+        if (!Array.isArray(data.data)) throw new Error("Invalid entitlements response");
+        const next = formFromItems(data.data);
+        // Projection can skip over our write. Compare revisions with the same
+        // account's previews and saves, regardless of response order.
+        const projected = data.data.find(row =>
+          row.subsystem === "cqu" && row.capability === "quicklogin_device_limit");
+        if (projected?.quickloginRevision !== undefined) {
+          observeQuota({ deviceLimit: Number(projected.value), revision: projected.quickloginRevision });
+        } else {
+          // Legacy rows have no projection revision.
+          setQuota(current => current && projected?.value === String(current.deviceLimit) ? null : current);
+        }
+        setForm(next);
+        setHasLoaded(true);
       } else {
         setError(await adminErrorMessage(res, "加载权益失败"));
-      }
-      if (presetsRes.ok) {
-        const data = (await presetsRes.json()) as { data: EntitlementPreset[] };
-        const list = data.data ?? [];
-        setPresets(list);
-        setPreset((prev) =>
-          prev && list.some((p) => p.name === prev) ? prev : (list[0]?.name ?? "")
-        );
       }
     } catch {
       setError("网络错误，请稍后重试");
     } finally {
-      setInitLoading(false);
       setRefreshing(false);
     }
-  }, [user.id]);
+  }, [user.id, observeQuota]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const handleSave = async () => {
+    if (!form || refreshing || saving || applyingPreset) return;
     setError("");
     setSuccess("");
     const invalid = validateEntitlementForm(form);
@@ -486,7 +391,7 @@ export function EntitlementPanel({
         }),
       });
       if (res.ok) {
-        setSuccess("已保存");
+        setSuccess("普通权益已保存");
         await load();
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
@@ -501,7 +406,7 @@ export function EntitlementPanel({
   };
 
   const handleApplyPreset = async () => {
-    if (!preset) return;
+    if (!form || refreshing || saving || applyingPreset || !preset) return;
     setError("");
     setSuccess("");
     setApplyingPreset(true);
@@ -532,18 +437,22 @@ export function EntitlementPanel({
   return (
     <Modal
       onClose={onClose}
-      title="分级权益 / 能力授权"
+      title="用户权益"
       description={`${user.name} · ${user.email}`}
+      error={form ? error : undefined}
+      success={form ? success : undefined}
       footer={
         <>
-            <p className="mr-auto text-xs text-muted-foreground">开关与配额按行授权；外部配额请选择未授予、无限或指定数值。保存为整组替换。</p>
+            <p className="mr-auto text-xs text-muted-foreground max-sm:basis-full">
+              {canEditQuota ? "保存会替换普通权益，设备额度需单独确认。" : "保存会替换该用户的普通权益。"}
+            </p>
             <Button variant="outline" onClick={onClose} disabled={saving}>
               取消
             </Button>
             <ActionButton
               type="button"
               onClick={handleSave}
-              disabled={!loaded || refreshing || applyingPreset}
+              disabled={!form || refreshing || applyingPreset}
               state={saving ? "loading" : "idle"}
               labels={{
                 idle: "保存",
@@ -556,54 +465,39 @@ export function EntitlementPanel({
       }
     >
       <div className="space-y-5">
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-        {success && (
-          <Alert className="border-success/40 bg-success/10">
-            <AlertDescription className="text-success">{success}</AlertDescription>
-          </Alert>
-        )}
-
-        {initLoading ? (
-          <UserEntitlementsSkeleton canEditQuota={canEditQuota} />
-        ) : error && !loaded ? (
+        {refreshing ? (
+          <UserEntitlementsSkeleton canEditQuota={canEditQuota && !hasLoaded} />
+        ) : !form ? (
           <PageState
             state="error"
-            title="加载权益失败"
-            description={error}
+            title={success ? `${success}，刷新权益失败` : "加载权益失败"}
+            description={success ? "请重新查询最新权益，无需重复提交。" : error}
             action={
-              <Button
-                disabled={refreshing}
-                onClick={() => {
-                  setInitLoading(true);
-                  void load();
-                }}
-              >
-                重试
-              </Button>
+              <Button onClick={() => void load()}>{success ? "重新查询" : "重试"}</Button>
             }
           />
         ) : (
           <fieldset
-            className="space-y-5"
-            aria-busy={refreshing}
-            disabled={refreshing}
+            className="min-w-0 space-y-5"
+            aria-busy={saving || applyingPreset}
+            disabled={saving || applyingPreset}
           >
-            {presets.length > 0 && (
-              <div className="flex items-end gap-2 rounded-lg border border-border bg-muted p-3">
-                <div className="flex-1">
-                  <FieldLabel hint="一键写入预设权益,之后仍可逐项调整">套用预设</FieldLabel>
+            {presetPhase === "error" && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p role="alert" className="text-sm text-destructive">无法读取权益预设，仍可编辑普通权益。</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => void reloadPresets()}>
+                  重新加载预设
+                </Button>
+              </div>
+            )}
+            {presetOptions.length > 0 && (
+              <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1">
+                  <FieldLabel hint="立即生效，可继续调整">套用预设</FieldLabel>
                   <MenuSelect
                     value={preset}
                     onChange={setPreset}
-                    options={presets.map((p) => ({
-                      value: p.name,
-                      label: p.name,
-                      hint: `${p.items.length} 项能力`,
-                    }))}
+                    options={presetOptions}
                     aria-label="选择要套用的预设"
                     className="w-full"
                   />
@@ -626,24 +520,25 @@ export function EntitlementPanel({
 
             <div className="border-t border-border pt-4">
               <EntitlementMatrix
-                form={form}
-                onChange={setForm}
+                form={!quota ? form : {
+                  ...form,
+                  "cqu.quicklogin_device_limit": { quota: String(quota.deviceLimit) },
+                }}
+                onChange={(next) => {
+                  setSuccess("");
+                  setError("");
+                  setForm(next);
+                }}
                 quickloginPolicyReadOnly
                 inheritedKeys={canAccessAdmin(user.role)
                   ? ["feed.admin"]
                   : []}
               />
             </div>
-            {canEditQuota && (
-              <QuotaEditor
-                userId={user.id}
-                onSaved={(deviceLimit) => setForm((current) => ({
-                  ...current,
-                  "cqu.quicklogin_device_limit": { quota: String(deviceLimit) },
-                }))}
-              />
-            )}
           </fieldset>
+        )}
+        {canEditQuota && hasLoaded && (
+          <QuotaEditor userId={user.id} currentQuota={quota} onQuota={observeQuota} />
         )}
       </div>
     </Modal>

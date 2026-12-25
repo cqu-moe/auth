@@ -6,8 +6,10 @@ import type { QuotaPreview } from "../../lib/api/quicklogin";
 import {
   cleanupUi,
   click,
+  deferred,
   renderUi,
   setInputValue,
+  settleUi,
   submit,
 } from "../../lib/api/quicklogin.testbots";
 import QuotaEditor, { PREVIEW_CHANGED_MESSAGE } from "./QuotaEditor";
@@ -72,7 +74,7 @@ async function requestPreview(container: HTMLElement, value = "3") {
 beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
     .IS_REACT_ACT_ENVIRONMENT = true;
-  vi.clearAllMocks();
+  vi.resetAllMocks();
 });
 
 afterEach(async () => {
@@ -80,10 +82,81 @@ afterEach(async () => {
 });
 
 describe("QuickLogin quota editor", () => {
+  it("keeps the input tied to the confirmed value while applying, then clears the notice on edit", async () => {
+    const applying = deferred<{ deviceLimit: number }>();
+    api.previewQuickloginQuota.mockResolvedValueOnce(PREVIEW);
+    api.applyQuickloginQuota.mockReturnValueOnce(applying.promise);
+    const root = await renderUi(createElement(QuotaEditor, { userId: "user", onQuota: vi.fn() }));
+    await requestPreview(root);
+    await click(button(root, "确认保存额度"));
+    const input = root.querySelector("input")!;
+    expect(input.readOnly).toBe(true);
+    applying.resolve({ deviceLimit: 3 });
+    await settleUi();
+    expect(input.readOnly).toBe(false);
+    expect(root.textContent).toContain("设备额度已保存");
+    await setInputValue(input, "4");
+    expect(root.textContent).not.toContain("设备额度已保存");
+  });
+
+  it("does not restore a pending preview after editing away and back", async () => {
+    const preview = deferred<QuotaPreview>();
+    api.previewQuickloginQuota.mockReturnValueOnce(preview.promise);
+    const root = await renderUi(createElement(QuotaEditor, { userId: "user", onQuota: vi.fn() }));
+    await requestPreview(root);
+    const input = root.querySelector("input")!;
+    await setInputValue(input, "4");
+    await setInputValue(input, "3");
+    preview.resolve(PREVIEW);
+    await settleUi();
+    expect(root.textContent).not.toContain("确认保存额度");
+    expect(button(root, "预览调整").disabled).toBe(false);
+  });
+
+  it("invalidates the previous confirmation immediately on edit, including an edit back to the same value", async () => {
+    api.previewQuickloginQuota.mockResolvedValueOnce(PREVIEW);
+    const root = await renderUi(createElement(QuotaEditor, { userId: "user", onQuota: vi.fn() }));
+    await requestPreview(root);
+    const input = root.querySelector("input")!;
+    expect(root.textContent).toContain("确认保存额度");
+    await setInputValue(input, "4");
+    expect(root.textContent).not.toContain("确认保存额度");
+    await setInputValue(input, "3");
+    expect(root.textContent).not.toContain("确认保存额度");
+    expect(api.applyQuickloginQuota).not.toHaveBeenCalled();
+  });
+
+  it.each(["3", "4"])("discards the old preview when a new preview of %s fails", async value => {
+    api.previewQuickloginQuota.mockResolvedValueOnce(PREVIEW).mockRejectedValueOnce(new Error("预览失败"));
+    const root = await renderUi(createElement(QuotaEditor, { userId: "user", onQuota: vi.fn() }));
+    await requestPreview(root);
+    await requestPreview(root, value);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("预览失败");
+    expect(root.textContent).not.toContain("确认保存额度");
+    expect(root.textContent).not.toContain("旧电脑 Chrome");
+  });
+
+  it.each(["success", "failure"])("ignores a late preview %s after editing and requesting a different limit", async outcome => {
+    const old = deferred<QuotaPreview>();
+    const current = { ...PREVIEW, token: "new-token", newLimit: 4 };
+    api.previewQuickloginQuota.mockReturnValueOnce(old.promise).mockResolvedValueOnce(current);
+    api.applyQuickloginQuota.mockResolvedValueOnce({ deviceLimit: 4 });
+    const root = await renderUi(createElement(QuotaEditor, { userId: "user", onQuota: vi.fn() }));
+    await requestPreview(root);
+    await requestPreview(root, "4");
+    if (outcome === "success") old.resolve(PREVIEW);
+    else old.reject(new Error("过时的错误"));
+    await settleUi();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(root.textContent).toContain("额度从 5 调整为 4");
+    await click(button(root, "确认保存额度"));
+    expect(api.applyQuickloginQuota).toHaveBeenCalledWith("user", current);
+  });
+
   it("focuses and describes an invalid quota, then clears its error when corrected", async () => {
     const container = await renderUi(createElement(QuotaEditor, {
       userId: "synthetic-user",
-      onSaved: () => undefined,
+      onQuota: () => undefined,
     }));
     const input = container.querySelector<HTMLInputElement>('input[type="number"]')!;
 
@@ -107,7 +180,7 @@ describe("QuickLogin quota editor", () => {
     api.previewQuickloginQuota.mockResolvedValue(PREVIEW);
     const container = await renderUi(createElement(QuotaEditor, {
       userId: "synthetic-user",
-      onSaved: () => undefined,
+      onQuota: () => undefined,
     }));
     const input = container.querySelector('input[type="number"]');
     expect(input?.getAttribute("min")).toBe("0");
@@ -132,7 +205,7 @@ describe("QuickLogin quota editor", () => {
     ));
     const container = await renderUi(createElement(QuotaEditor, {
       userId: "synthetic-user",
-      onSaved: () => undefined,
+      onQuota: () => undefined,
     }));
 
     await requestPreview(container);
@@ -146,6 +219,21 @@ describe("QuickLogin quota editor", () => {
     expect(container.textContent).toContain("实验室 Chrome");
   });
 
+  it.each(["missing", "mismatched"])("requires a fresh preview if the replacement is %s", async kind => {
+    const replacement = kind === "missing" ? {} : { preview: { ...LATEST_PREVIEW, newLimit: 4 } };
+    api.previewQuickloginQuota.mockResolvedValueOnce(PREVIEW).mockResolvedValueOnce(LATEST_PREVIEW);
+    api.applyQuickloginQuota.mockRejectedValueOnce(new ApiError(409, "PREVIEW_CHANGED", "设备状态已变化", replacement));
+    const root = await renderUi(createElement(QuotaEditor, { userId: "user", onQuota: vi.fn() }));
+    await requestPreview(root);
+    await click(button(root, "确认保存额度"));
+    expect(root.textContent).not.toContain(PREVIEW_CHANGED_MESSAGE);
+    expect(root.textContent).not.toContain("重新保存");
+    await click(button(root, "重新检查"));
+    expect(root.textContent).toContain("当前 Chrome");
+    expect(root.textContent).toContain("确认保存额度");
+    expect(api.applyQuickloginQuota).toHaveBeenCalledTimes(1);
+  });
+
   it("does not announce success when apply fails", async () => {
     api.previewQuickloginQuota.mockResolvedValue(PREVIEW);
     api.applyQuickloginQuota.mockRejectedValue(new ApiError(
@@ -153,10 +241,10 @@ describe("QuickLogin quota editor", () => {
       "TEMPORARY_UNAVAILABLE",
       "服务暂时不可用"
     ));
-    const saved = vi.fn();
+    const observed = vi.fn();
     const container = await renderUi(createElement(QuotaEditor, {
       userId: "synthetic-user",
-      onSaved: saved,
+      onQuota: observed,
     }));
 
     await requestPreview(container);
@@ -164,7 +252,7 @@ describe("QuickLogin quota editor", () => {
 
     expect(container.textContent).toContain("服务暂时不可用");
     expect(container.textContent).not.toContain("设备额度已保存");
-    expect(saved).not.toHaveBeenCalled();
+    expect(observed.mock.calls).toEqual([[{ deviceLimit: 5, revision: 4 }]]);
     await setInputValue(container.querySelector<HTMLInputElement>('input[type="number"]')!, "4");
     expect(container.textContent).toContain("服务暂时不可用");
   });

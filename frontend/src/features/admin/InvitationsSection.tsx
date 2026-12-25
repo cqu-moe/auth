@@ -1,25 +1,19 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { TicketPlus } from "lucide-react";
 import {
-  ActionButton,
   Alert,
   AlertDescription,
   Button,
-  Switch,
   Input,
   PageState,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "@cqu-moe/ui";
-import MenuSelect from "../../components/MenuSelect";
-import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
-import type { EntitlementPreset, RegistrationInvitation } from "../../lib/api/types";
-import { InvitationsSkeleton } from "./AdminSkeletons";
-import { CopyButton, FieldLabel, Toggle } from "./ui";
+import { InvitationRow, InvitationTable } from "./InvitationTable";
+import { adminErrorMessage, adminFetch, adminProblem } from "../../lib/api/admin";
+import type { RegistrationInvitation } from "../../lib/api/types";
+import { InvitationListSkeleton } from "./AdminSkeletons";
+import { RegistrationPolicy } from "./RegistrationPolicy";
+import { InvitationPresetSelect } from "./InvitationPresetSelect";
+import { AdminLoadError, CopyButton, FieldLabel } from "./ui";
 
 type InvitationStatus = "active" | "in_use" | "expired" | "used" | "revoked";
 
@@ -45,53 +39,55 @@ const statusBadge: Record<InvitationStatus, { label: string; variant: string }> 
   revoked: { label: "已撤销", variant: "badge-destructive" },
 };
 
+function canCopyInvitation(status: InvitationStatus) {
+  return status === "active" || status === "in_use";
+}
+
 export function InvitationsSection() {
-  const [invitations, setInvitations] = useState<UiInvitation[]>([]);
-  const [created, setCreated] = useState<CreatedRegistrationInvitation | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  return (
+    <div className="space-y-5">
+      <RegistrationPolicy />
+      <InvitationManager />
+    </div>
+  );
+}
+
+function InvitationManager() {
+  const [invitations, setInvitations] = useState<UiInvitation[] | null>(null);
+  const [created, setCreated] = useState<Pick<CreatedRegistrationInvitation, "code" | "registrationUrl"> | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [listError, setListError] = useState("");
+  const listRequest = useRef(0);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
   const [revoking, setRevoking] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  // 注册政策:是否强制邀请码;savingPolicy 期间禁用开关防连点。
-  const [invitationRequired, setInvitationRequired] = useState(true);
-  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [revokeError, setRevokeError] = useState("");
   // 生成邀请时可选的权益预设("" = 跟随全局默认权益)。
-  const [presets, setPresets] = useState<EntitlementPreset[]>([]);
   const [createPreset, setCreatePreset] = useState("");
 
   const fetchInvitations = useCallback(async () => {
+    const request = ++listRequest.current;
     setRefreshing(true);
-    setError("");
+    setListError("");
     try {
-      const [res, settingsRes, presetsRes] = await Promise.all([
-        adminFetch("/admin/registration-invitations"),
-        adminFetch("/admin/registration-settings"),
-        adminFetch("/admin/entitlement-presets"),
-      ]);
+      const res = await adminFetch("/admin/registration-invitations");
       if (!res.ok) {
-        setError(await adminErrorMessage(res, "加载注册邀请失败"));
+        const message = await adminErrorMessage(res, "加载注册邀请失败");
+        if (request === listRequest.current) setListError(message);
         return;
       }
       const body = (await res.json()) as { data: UiInvitation[] };
-      setInvitations(body.data ?? []);
-      setHasLoaded(true);
-      if (settingsRes.ok) {
-        const settings = (await settingsRes.json()) as { data: { invitationRequired?: boolean } };
-        if (typeof settings.data.invitationRequired === "boolean") {
-          setInvitationRequired(settings.data.invitationRequired);
-        }
-      }
-      if (presetsRes.ok) {
-        const data = (await presetsRes.json()) as { data: EntitlementPreset[] };
-        setPresets(data.data ?? []);
-      }
+      if (request !== listRequest.current) return;
+      setInvitations((current) => {
+        // Preserve terminal states across stale reads, but accept fresh usage details.
+        const terminal = new Map(current?.filter(item => item.status === "used" || item.status === "revoked")
+          .map(item => [item.code, item.status]));
+        return (body.data ?? []).map(item => ({ ...item, status: terminal.get(item.code) ?? item.status }));
+      });
     } catch {
-      setError("网络错误，请稍后重试");
+      if (request === listRequest.current) setListError("网络错误，请稍后重试");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (request === listRequest.current) setRefreshing(false);
     }
   }, []);
 
@@ -99,32 +95,9 @@ export function InvitationsSection() {
     void fetchInvitations();
   }, [fetchInvitations]);
 
-  const togglePolicy = async (required: boolean) => {
-    setSavingPolicy(true);
-    setError("");
-    try {
-      const res = await adminFetch("/admin/registration-settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ invitationRequired: required }),
-      });
-      if (res.ok) {
-        setInvitationRequired(required);
-      } else if (res.status === 403) {
-        setError("需要 superAdmin 权限");
-      } else {
-        setError(await adminErrorMessage(res, "保存注册政策失败"));
-      }
-    } catch {
-      setError("网络错误，请稍后重试");
-    } finally {
-      setSavingPolicy(false);
-    }
-  };
-
   const createInvitation = async () => {
     setCreating(true);
-    setError("");
+    setCreateError("");
     try {
       const res = await adminFetch("/admin/registration-invitations", {
         method: "POST",
@@ -132,14 +105,17 @@ export function InvitationsSection() {
         body: JSON.stringify({ preset: createPreset || null }),
       });
       if (!res.ok) {
-        setError(await adminErrorMessage(res, "生成邀请码失败"));
+        setCreateError(await adminErrorMessage(res, "生成邀请码失败"));
         return;
       }
       const body = (await res.json()) as { data: CreatedRegistrationInvitation };
-      setCreated(body.data);
-      await fetchInvitations();
+      // POST is authoritative even when the following list read fails.
+      const { code, registrationUrl } = body.data;
+      setCreated({ code, registrationUrl });
+      setInvitations(current => [body.data, ...(current ?? []).filter(item => item.code !== code)]);
+      void fetchInvitations();
     } catch {
-      setError("网络错误，请稍后重试");
+      setCreateError("生成邀请码失败，请稍后重试");
     } finally {
       setCreating(false);
     }
@@ -147,109 +123,51 @@ export function InvitationsSection() {
 
   const revokeInvitation = async (code: string) => {
     setRevoking(code);
-    setError("");
+    setRevokeError("");
     try {
       const res = await adminFetch(
         `/admin/registration-invitations/${encodeURIComponent(code)}`,
         { method: "DELETE" }
       );
+      let status: InvitationStatus = "revoked";
       if (!res.ok) {
-        setError(await adminErrorMessage(res, "撤销邀请码失败"));
-        return;
+        const problem = await adminProblem(res, "撤销邀请码失败");
+        setRevokeError(`${code} · ${problem.detail}`);
+        if (res.status !== 409) return;
+        if (problem.code === "INVITATION_USED") status = "used";
+        else if (problem.code === "INVITATION_IN_USE") status = "in_use";
+        else return;
       }
-      await fetchInvitations();
+      if (status !== "in_use") setCreated(current => current?.code === code ? null : current);
+      setInvitations(current => current && current.map(item =>
+        item.code === code ? { ...item, status } : item
+      ));
+      if (status !== "in_use") void fetchInvitations();
     } catch {
-      setError("网络错误，请稍后重试");
+      setRevokeError(`${code} · 撤销邀请码失败，请稍后重试`);
     } finally {
       setRevoking(null);
     }
   };
 
-  if (loading) {
-    return (
-      <InvitationsSkeleton />
-    );
-  }
-
-  if (error && !hasLoaded) {
-    return (
-      <PageState
-        state="error"
-        title="加载注册邀请失败"
-        description={error}
-        action={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setLoading(true);
-              void fetchInvitations();
-            }}
-          >
-            重试
-          </Button>
-        }
-      />
-    );
-  }
+  const canCopyCreated = created && invitations?.some(item =>
+    item.code === created.code && canCopyInvitation(item.status)
+  );
 
   return (
-    <div className="space-y-5" aria-busy={refreshing}>
-      <div className="border-b border-border pb-5">
-        {refreshing || savingPolicy ? (
-          <div className="flex items-center justify-between gap-3 py-1">
-            <span>
-              <span className="text-sm text-foreground">强制邀请码注册</span>
-              <span className="block text-xs text-muted-foreground">
-                {invitationRequired
-                  ? "未填写邀请码无法注册;邀请码可携带指定权益预设。"
-                  : "任何人都能注册,未填邀请码的新用户套用「权益预设」页的默认权益。"}
-              </span>
-            </span>
-            <Switch
-              checked={invitationRequired}
-              disabled
-              aria-label="强制邀请码注册"
-            />
-          </div>
-        ) : (
-          <Toggle
-            checked={invitationRequired}
-            onChange={(v) => void togglePolicy(v)}
-            label="强制邀请码注册"
-            hint={
-              invitationRequired
-                ? "未填写邀请码无法注册;邀请码可携带指定权益预设。"
-                : "任何人都能注册,未填邀请码的新用户套用「权益预设」页的默认权益。"
-            }
-          />
-        )}
-        {savingPolicy && (
-          <p className="mt-1 text-xs text-muted-foreground">保存中…</p>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0 max-w-xs flex-1">
-          <FieldLabel hint="使用该邀请码注册的用户获得对应权益">注册后权益</FieldLabel>
-          <MenuSelect
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0 flex-1 sm:max-w-xs">
+          <FieldLabel>注册后权益</FieldLabel>
+          <InvitationPresetSelect
             value={createPreset}
             onChange={setCreatePreset}
-            options={[
-              { value: "", label: "跟随默认权益" },
-              ...presets.map((p) => ({
-                value: p.name,
-                label: p.name,
-                hint: `${p.items.length} 项能力`,
-              })),
-            ]}
-            aria-label="新邀请的权益预设"
-            className="w-full"
           />
         </div>
         <Button
           type="button"
           onClick={createInvitation}
-          disabled={refreshing || creating}
+          disabled={creating}
           aria-busy={creating}
         >
           <TicketPlus aria-hidden="true" />
@@ -257,14 +175,14 @@ export function InvitationsSection() {
         </Button>
       </div>
 
-      {error && (
+      {createError && (
         <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
+          <AlertDescription>{createError}</AlertDescription>
         </Alert>
       )}
 
-      {created && (
-        <div className="rounded-lg border border-link/40 bg-link/10 p-4">
+      {canCopyCreated && (
+        <div key={created.code} className="rounded-lg border border-link/40 bg-link/10 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-foreground">注册链接已生成</p>
@@ -272,88 +190,77 @@ export function InvitationsSection() {
                 {created.code}
               </p>
             </div>
-            <CopyButton value={created.code} />
+            <CopyButton value={created.code} label="复制邀请码" />
           </div>
           <div className="mt-3 flex items-center gap-2">
             <Input
               readOnly
               value={created.registrationUrl}
-              className="flex-1"
+              className="min-w-0 flex-1"
               aria-label="注册链接"
             />
-            <CopyButton value={created.registrationUrl} />
+            <CopyButton value={created.registrationUrl} label="复制链接" />
           </div>
         </div>
       )}
 
-      {invitations.length === 0 ? (
-        <PageState state="empty" title="暂无注册邀请" description="生成邀请码后，会显示在这里。" />
-      ) : (
-        <div className="overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="text-left">邀请码</TableHead>
-                <TableHead className="text-left">状态</TableHead>
-                <TableHead className="text-left">权益</TableHead>
-                <TableHead className="text-left">过期时间</TableHead>
-                <TableHead className="text-left">使用情况</TableHead>
-                <TableHead className="text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {invitations.map((invitation) => {
-                const meta = statusBadge[invitation.status];
-                const registrationUrl = `${window.location.origin}/register?code=${encodeURIComponent(invitation.code)}`;
-                return (
-                  <TableRow key={invitation.code}>
-                    <TableCell>
-                      <span className="font-mono font-semibold tracking-wider text-foreground">
-                        {invitation.code}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <span className={`badge ${meta.variant}`}>{meta.label}</span>
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {invitation.preset ?? "默认"}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                      {new Date(invitation.expiresAt).toLocaleString("zh-CN")}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {invitation.usedByUserId
-                        ? `用户 ${invitation.usedByUserId}`
-                        : invitation.claimedByEmail ?? "—"}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center justify-end gap-2">
-                        <CopyButton value={registrationUrl} />
-                        {(invitation.status === "active" || invitation.status === "expired") && (
-                          <ActionButton
-                            variant="destructive"
-                            size="sm"
-                            type="button"
-                            onClick={() => revokeInvitation(invitation.code)}
-                            disabled={refreshing}
-                            state={revoking === invitation.code ? "loading" : "idle"}
-                            labels={{
-                              idle: "撤销",
-                              loading: "撤销中…",
-                              success: "已撤销",
-                              error: "重试撤销",
-                            }}
-                          />
-                        )}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+      {revokeError && <p role="alert" className="text-sm text-destructive">{revokeError}</p>}
+      {!invitations && listError && (
+        <AdminLoadError
+          title="加载注册邀请失败"
+          error={listError}
+          refreshing={refreshing}
+          onRetry={() => void fetchInvitations()}
+        />
+      )}
+      {invitations && listError && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p role="alert" className="text-sm text-destructive">{listError}</p>
+          <Button variant="outline" onClick={() => void fetchInvitations()}>刷新列表</Button>
         </div>
       )}
+      {!invitations && !listError && <InvitationListSkeleton />}
+      {invitations && <div aria-busy={refreshing}>
+        {invitations.length === 0 ? (
+          <PageState state="empty" title="暂无注册邀请" description="生成邀请码后，会显示在这里。" />
+        ) : (
+          <InvitationTable>
+            {invitations.map((invitation) => {
+              const { code, status } = invitation;
+              const meta = statusBadge[status];
+              const canCopy = canCopyInvitation(status);
+              const canRevoke = status === "active" || status === "expired";
+              return (
+                <InvitationRow
+                  key={code}
+                  code={<span className="font-mono font-semibold tracking-wider">{code}</span>}
+                  status={<span className={`badge ${meta.variant}`}>{meta.label}</span>}
+                  preset={invitation.preset ?? "默认"}
+                  expires={new Date(invitation.expiresAt).toLocaleString("zh-CN")}
+                  user={invitation.usedByUserId ?? invitation.claimedByEmail}
+                  userLabel={invitation.usedByUserId ? "用户 ID" : "使用人"}
+                  actions={(canCopy || canRevoke) && (
+                    <>
+                      {canCopy && (
+                        <CopyButton value={`${window.location.origin}/register?code=${encodeURIComponent(code)}`} label="复制链接" />
+                      )}
+                      {canRevoke && (
+                        <Button type="button" size="sm" variant="outline"
+                          className="text-destructive hover:text-destructive"
+                          onClick={() => revokeInvitation(code)}
+                          disabled={revoking !== null}
+                          aria-busy={revoking === code}>
+                          {revoking === code ? "撤销中…" : "撤销"}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                />
+              );
+            })}
+          </InvitationTable>
+        )}
+      </div>}
     </div>
   );
 }

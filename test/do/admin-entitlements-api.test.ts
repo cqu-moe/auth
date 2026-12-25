@@ -277,6 +277,38 @@ describe("admin entitlements API v1", () => {
     }
   });
 
+  it("returns a projection revision only on the corresponding QuickLogin quota row", async () => {
+    const fixture = await createApiFixture();
+    try {
+      const member = await fixture.signIn("user");
+      const { user } = await fixture.request("/api/v1/auth/get-session", { headers: member })
+        .then(response => response.json() as Promise<{ user: { id: string } }>);
+      const headers = await fixture.signIn("superAdmin");
+      const read = async () => {
+        const response = await fixture.request(`/api/v1/admin/users/${user.id}/entitlements`, { headers });
+        expect(response.status).toBe(200);
+        return (await response.json() as { data: { capability: string; value: string; quickloginRevision?: number }[] }).data;
+      };
+      await fixture.database.prepare(
+        `INSERT INTO user_entitlement (user_id, subsystem, capability, value)
+         VALUES (?, 'cqu', 'quicklogin_device_limit', '4'), (?, 'calendar', 'sync', '1')`
+      ).bind(user.id, user.id).run();
+      const legacy = await read();
+      expect(legacy.find(row => row.capability === "quicklogin_device_limit")).toMatchObject({ value: "4" });
+      expect(legacy.every(row => !("quickloginRevision" in row))).toBe(true);
+      await fixture.database.prepare(
+        `INSERT INTO quicklogin_account_projection (user_id, revision, device_limit, master_enabled, updated_at)
+         VALUES (?, 7, 4, 1, ?)`
+      ).bind(user.id, Date.now()).run();
+      const projected = await read();
+      expect(projected.find(row => row.capability === "quicklogin_device_limit"))
+        .toMatchObject({ value: "4", quickloginRevision: 7 });
+      expect(projected.find(row => row.capability === "sync")).not.toHaveProperty("quickloginRevision");
+    } finally {
+      await fixture.close();
+    }
+  });
+
   it("preserves existing QuickLogin policy while replacing ordinary entitlements", async () => {
     const fixture = await createApiFixture();
     try {

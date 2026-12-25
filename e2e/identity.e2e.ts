@@ -24,7 +24,7 @@ test('register, verify, persist, sign out and sign in with slow Turnstile comple
   await app.open('/');
   await expect(screen.getByRole('heading', '校园很大， 一个账号就够。')).toBeVisible();
   await browser.evaluate(() => (localStorage.setItem('__E2E_TURNSTILE_DELAY__', '4000'), null));
-  await screen.getByRole('link', '初次见面？创建账号').click();
+  await screen.getByRole('link', '创建账号', { exact: true }).click();
   await expect(browser).toHaveURL(/\/login(?:\?|$)/);
   await app.open('/two-factor');
   await expect(screen.getByRole('heading', '注册或登录', { exact: true })).toBeVisible();
@@ -104,6 +104,8 @@ test('register, verify, persist, sign out and sign in with slow Turnstile comple
   expect(verified).toEqual({ email: account.username, verified: true });
   await app.open('/');
   await expect(screen.getByRole('heading', '校园很大， 一个账号就够。')).toBeVisible();
+  await expect(screen.getByRole('link', '管理学校账号', { exact: true })).toBeVisible();
+  await expect(screen.getByRole('link', '创建账号', { exact: true })).toHaveCount(0);
   await screen.getByRole('link', '账号设置', { exact: true }).click();
   await expect(browser).toHaveURL(/\/settings$/);
   await screen.getByRole('button', '退出登录', { exact: true }).click();

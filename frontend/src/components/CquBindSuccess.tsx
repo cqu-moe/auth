@@ -55,11 +55,11 @@ export default function CquBindSuccess({
         </Button>
       ) : (
         <Button asChild className="w-full">
-          <Link to="/settings/cqu">返回 CQU 集成</Link>
+          <Link to="/settings/cqu">返回学校账号设置</Link>
         </Button>
       )}
       {running && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs tabular-nums text-muted-foreground">
           {seconds} 秒后自动返回 ·{" "}
           <Button type="button" variant="link" size="sm" onClick={() => setPaused(true)}>
             留在此页

@@ -530,6 +530,11 @@ export function buildOpenApiDocument(operations: readonly HttpOperation[]) {
           properties: {
             userId: { type: "string" }, subsystem: { type: "string" },
             capability: { type: "string" }, value: { type: "string" },
+            updatedAt: { type: "string" },
+            quickloginRevision: {
+              type: "integer", minimum: 0,
+              description: "Account revision for the projected cqu.quicklogin_device_limit row, when available.",
+            },
           },
         },
         ApiUser: {

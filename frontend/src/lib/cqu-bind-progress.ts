@@ -30,6 +30,14 @@ interface ProgressRemover {
   removeItem(key: string): void;
 }
 
+export function progressStorage(): Storage | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function bindProgressKey(userId: string) {
   return `cqu-bind-progress:${userId}`;
 }

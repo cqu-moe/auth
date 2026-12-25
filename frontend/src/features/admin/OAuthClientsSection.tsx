@@ -16,7 +16,7 @@ import type { OAuthClientView } from "../../lib/api/types";
 import { CQU_SERVICES } from "../../../../shared/cqu-service-scopes";
 import MenuSelect from "../../components/MenuSelect";
 import { OAuthClientEditorSkeleton, OAuthClientsSkeleton } from "./AdminSkeletons";
-import { CopyButton, FieldLabel, Modal, StringListInput, Toggle } from "./ui";
+import { AdminLoadError, CopyButton, FieldLabel, Modal, StringListInput, Toggle } from "./ui";
 
 // Body sent to POST/PATCH /admin/oauth-clients (snake_case, flat).
 // Optional fields are omitted entirely when empty rather than sent as null/[]:
@@ -154,7 +154,7 @@ function DeleteConfirmModal({
       }
     >
       <p className="text-sm text-muted-foreground">
-        确定要删除客户端 <span className="font-medium text-foreground">{clientName}</span> 吗？此操作不可撤销，相关的 CQU 服务权限也会一并清除。
+        确定要删除客户端 <span className="font-medium text-foreground">{clientName}</span> 吗？
       </p>
     </Modal>
   );
@@ -507,6 +507,7 @@ function OAuthClientEditor({
     <Modal
       onClose={onClose}
       title={isEdit ? "编辑 OAuth 客户端" : "新建 OAuth 客户端"}
+      error={error}
       description={isEdit && client ? `Client ID：${client.client_id}` : "配置回调、授权类型与 CQU 服务权限。"}
       footer={
         <>
@@ -538,12 +539,6 @@ function OAuthClientEditor({
       }
     >
       <div className="space-y-5">
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
         {initLoading ? (
           <OAuthClientEditorSkeleton isEdit={isEdit} />
         ) : initError ? (
@@ -592,7 +587,7 @@ function OAuthClientEditor({
               />
             </div>
 
-            <fieldset>
+            <fieldset className="min-w-0">
               <legend className="mb-1.5 text-xs font-medium text-foreground">授权类型 (grant_types)</legend>
               <div className="space-y-1.5">
                 {GRANT_TYPE_OPTIONS.map((opt) => (
@@ -716,7 +711,7 @@ function OAuthClientEditor({
               </div>
             )}
 
-            <fieldset className="border-t border-border pt-4">
+            <fieldset className="min-w-0 border-t border-border pt-4">
               <legend className="mb-2 text-xs font-medium text-foreground">CQU 服务权限</legend>
               <div className="space-y-1">
                 {CQU_SERVICES.map((service) => (
@@ -840,21 +835,11 @@ export function OAuthClientsSection() {
 
   if (error && !hasLoaded) {
     return (
-      <PageState
-        state="error"
+      <AdminLoadError
         title="加载 OAuth 客户端失败"
-        description={error}
-        action={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setLoading(true);
-              void fetchClients();
-            }}
-          >
-            重试
-          </Button>
-        }
+        error={error}
+        refreshing={refreshing}
+        onRetry={() => { setLoading(true); void fetchClients(); }}
       />
     );
   }
@@ -880,19 +865,19 @@ export function OAuthClientsSection() {
       )}
 
       {clients.map((client) => (
-        <div key={client.client_id} className="flex flex-col gap-4 border-b border-border py-5 first:pt-0 last:border-b-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
+        <div key={client.client_id} className="flex flex-col gap-3 border-b border-border pb-4 last:border-b-0 last:pb-0 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <h4 className="truncate text-sm font-semibold text-foreground">
+              <h4 className="wrap-anywhere text-sm font-semibold text-foreground">
                 {client.client_name || client.client_id}
               </h4>
               {client.disabled && (
-                <span className="badge badge-muted">已停用</span>
+                <span className="badge badge-muted shrink-0">已停用</span>
               )}
             </div>
             <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{client.client_id}</p>
           </div>
-          <div className="flex shrink-0 items-center gap-2 sm:ml-4">
+          <div className="flex shrink-0 items-center gap-2 max-sm:justify-end sm:ml-4">
             <Button
               variant="outline"
               size="sm"

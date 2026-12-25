@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { Loader2, Plus } from "lucide-react";
 import {
   ActionButton,
@@ -18,9 +18,9 @@ import {
   type EntitlementForm,
 } from "../../components/entitlement-form";
 import { adminErrorMessage, adminFetch } from "../../lib/api/admin";
-import type { EntitlementPreset } from "../../lib/api/types";
+import { useEntitlementPresets } from "./useEntitlementPresets";
 import { EntitlementsSkeleton } from "./AdminSkeletons";
-import { FieldLabel, Modal } from "./ui";
+import { AdminLoadError, FieldLabel, Modal } from "./ui";
 
 function PresetEditor({
   name,
@@ -79,7 +79,8 @@ function PresetEditor({
     <Modal
       onClose={onClose}
       title={isEdit ? `编辑预设「${name}」` : "新建预设"}
-      description="勾选/填值即授权;留空数量表示无限。"
+      description="勾选可用功能，标有「无限」的数量可留空。"
+      error={error}
       footer={
         <>
           <Button variant="outline" onClick={onClose} disabled={saving}>
@@ -100,15 +101,9 @@ function PresetEditor({
       }
     >
       <div className="space-y-5">
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
         {!isEdit && (
           <div>
-            <FieldLabel htmlFor="preset-name" hint="例如:学生、助教、特邀教师">预设名称</FieldLabel>
+            <FieldLabel htmlFor="preset-name" hint="例如学生、助教、特邀教师">预设名称</FieldLabel>
             <Input
               id="preset-name"
               type="text"
@@ -135,14 +130,13 @@ function PresetEditor({
 // 预设事实源在 D1(entitlement_preset 表);默认预设名存 entitlement_config,
 // 注册钩子按它给新用户写初始权益行。删除默认预设时后端会顺带清掉默认配置。
 export function EntitlementsSection() {
-  const [presets, setPresets] = useState<EntitlementPreset[]>([]);
+  const { presets, options, phase, reload } = useEntitlementPresets();
+  const refreshing = phase === "loading";
   const [defaultPreset, setDefaultPreset] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+  const [defaultRead, setDefaultRead] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [defaultState, setDefaultState] = useState<"idle" | "saving" | "saved">("idle");
+  const [defaultState, setDefaultState] = useState<"loading" | "error" | "idle" | "saving" | "saved">("loading");
   const [editing, setEditing] = useState<{
     name: string | null;
     form: EntitlementForm;
@@ -151,36 +145,39 @@ export function EntitlementsSection() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setRefreshing(true);
-    setError("");
-    try {
-      const [presetsRes, defaultRes] = await Promise.all([
-        adminFetch("/admin/entitlement-presets"),
-        adminFetch("/admin/entitlement-default"),
-      ]);
-      if (presetsRes.ok) {
-        const data = (await presetsRes.json()) as { data: EntitlementPreset[] };
-        setPresets(data.data ?? []);
-        setHasLoaded(true);
-      } else {
-        setError(await adminErrorMessage(presetsRes, "加载预设失败"));
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function readDefault() {
+      try {
+        const response = await adminFetch("/admin/entitlement-default", { signal });
+        const body = response.ok ? await response.json() : null;
+        const value = body?.data?.preset;
+        if (signal.aborted) return;
+        if (value !== null && typeof value !== "string") {
+          setDefaultState("error");
+          return;
+        }
+        setDefaultPreset(value);
+        setDefaultState("idle");
+      } catch {
+        if (!signal.aborted) setDefaultState("error");
       }
-      if (defaultRes.ok) {
-        const data = (await defaultRes.json()) as { data: { preset: string | null } };
-        setDefaultPreset(data.data.preset);
-      }
-    } catch {
-      setError("网络错误，请稍后重试");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
     }
-  }, []);
+    void readDefault();
+    return () => controller.abort();
+  }, [defaultRead]);
+
+  const reloadDefault = () => {
+    setDefaultState("loading");
+    setDefaultRead(n => n + 1);
+  };
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (defaultState !== "saved") return;
+    const timer = window.setTimeout(() => setDefaultState("idle"), 2000);
+    return () => window.clearTimeout(timer);
+  }, [defaultState]);
 
   // 选择即保存:新默认预设(空串 = 无默认权益)。
   const changeDefault = async (value: string) => {
@@ -197,7 +194,6 @@ export function EntitlementsSection() {
       if (res.ok) {
         setDefaultPreset(next);
         setDefaultState("saved");
-        setTimeout(() => setDefaultState("idle"), 2000);
       } else if (res.status === 403) {
         setDefaultState("idle");
         setError("需要 superAdmin 权限");
@@ -222,7 +218,8 @@ export function EntitlementsSection() {
       );
       if (res.ok) {
         setNotice(`已删除预设「${name}」`);
-        await load();
+        reloadDefault();
+        await reload();
       } else if (res.status === 403) {
         setError("需要 superAdmin 权限");
       } else {
@@ -236,35 +233,25 @@ export function EntitlementsSection() {
     }
   };
 
-  if (loading) {
-    return (
-      <EntitlementsSkeleton />
-    );
-  }
-
-  if (error && !hasLoaded) {
-    return (
-      <PageState
-        state="error"
+  if (!presets) {
+    return phase === "error" ? (
+      <AdminLoadError
         title="加载预设失败"
-        description={error}
-        action={
-          <Button
-            disabled={refreshing}
-            onClick={() => {
-              setLoading(true);
-              void load();
-            }}
-          >
-            重试
-          </Button>
-        }
+        error="无法读取权益预设，请稍后重试。"
+        refreshing={refreshing}
+        onRetry={() => void reload()}
       />
-    );
+    ) : <EntitlementsSkeleton />;
   }
 
   return (
     <div className="space-y-6" aria-busy={refreshing}>
+      {phase === "error" && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">预设列表刷新失败。</p>
+          <Button variant="outline" size="sm" onClick={() => void reload()}>重新加载预设</Button>
+        </div>
+      )}
       {error && (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
@@ -280,31 +267,34 @@ export function EntitlementsSection() {
         <div className="min-w-0">
           <p className="text-sm font-medium text-foreground">新用户默认权益</p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            注册成功后自动套用的预设;选「无」则新用户不带任何权益。
+            未指定邀请权益时，新用户将获得这组权益。
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-2 max-sm:w-full">
           {defaultState === "saving" && (
             <Loader2 className="animate-spin text-muted-foreground" aria-hidden="true" size={14} />
           )}
           {defaultState === "saved" && (
             <span className="text-xs text-success">已保存</span>
           )}
-          <MenuSelect
-            value={defaultPreset ?? ""}
-            onChange={(v) => void changeDefault(v)}
-            disabled={defaultState === "saving" || refreshing}
-            options={[
-              { value: "", label: "无默认权益" },
-              ...presets.map((p) => ({
-                value: p.name,
-                label: p.name,
-                hint: `${p.items.length} 项能力`,
-              })),
-            ]}
-            aria-label="新用户默认权益"
-            size="sm"
-          />
+          {defaultState === "loading" ? (
+            <span role="status" className="text-sm text-muted-foreground">正在读取默认权益…</span>
+          ) : defaultState === "error" ? (
+            <>
+              <span role="alert" className="text-sm text-destructive">默认权益读取失败</span>
+              <Button variant="outline" size="sm" onClick={reloadDefault}>重新读取默认权益</Button>
+            </>
+          ) : (
+            <MenuSelect
+              value={defaultPreset ?? ""}
+              onChange={(v) => void changeDefault(v)}
+              disabled={defaultState === "saving" || refreshing}
+              options={[{ value: "", label: "无默认权益" }, ...options]}
+              aria-label="新用户默认权益"
+              className="min-w-0 max-w-full max-sm:flex-1"
+              size="sm"
+            />
+          )}
         </div>
       </div>
 
@@ -327,32 +317,32 @@ export function EntitlementsSection() {
         {presets.length === 0 ? (
           <PageState state="empty" title="暂无预设" description="新建预设后，可为用户一键套用权益。" />
         ) : (
-          <div className="divide-y divide-border rounded-lg border border-border">
+          <div className="divide-y divide-border sm:rounded-lg sm:border sm:border-border">
             {presets.map((p) => (
-              <div key={p.name} className="flex flex-col gap-4 px-4 py-3 sm:flex-row sm:items-center">
+              <div key={p.name} className="flex flex-col gap-3 py-4 sm:flex-row sm:px-4 sm:items-center">
                 <div className="min-w-0 flex-1">
                   <div className="flex min-h-7 items-center gap-2">
-                    <span className="text-sm font-medium text-foreground">{p.name}</span>
+                    <span className="wrap-anywhere text-sm font-medium text-foreground">{p.name}</span>
                     {defaultPreset === p.name && (
-                      <span className="badge badge-success">默认</span>
+                      <span className="badge badge-success shrink-0">默认</span>
                     )}
                   </div>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                  <p className="mt-1 wrap-anywhere text-xs leading-relaxed text-muted-foreground">
                     {summarizeItems(p.items)}
                     {p.updatedAt && ` · 更新于 ${new Date(p.updatedAt + "Z").toLocaleDateString("zh-CN")}`}
                   </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2 max-sm:justify-end">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={refreshing}
-                    onClick={() =>
-                      setEditing({ name: p.name, form: formFromItems(p.items) })
-                    }
+                    disabled={refreshing || deleting === p.name}
+                    onClick={() => confirmDelete === p.name
+                      ? setConfirmDelete(null)
+                      : setEditing({ name: p.name, form: formFromItems(p.items) })}
                   >
-                    编辑
+                    {confirmDelete === p.name ? "取消" : "编辑"}
                   </Button>
                   {confirmDelete === p.name ? (
                     <ActionButton
@@ -396,7 +386,7 @@ export function EntitlementsSection() {
           onSaved={() => {
             setEditing(null);
             setNotice(editing.name ? `已保存预设「${editing.name}」` : "预设已创建");
-            void load();
+            void reload();
           }}
         />
       )}

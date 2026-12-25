@@ -9,7 +9,7 @@ import TurnstileVerification from "./TurnstileVerification";
 
 export function FlowEmailStatus({ sent, children }: { sent?: boolean; children: ReactNode }) {
   return <p className="text-sm text-muted-foreground" role="status">
-    {sent === false ? "本次申请的确认邮件尚未发送。请在倒计时结束后重新发送。"
+    {sent === false ? "确认邮件尚未发送，请在下方重新发送。"
       : sent === true ? children : "正在确认邮件发送状态…"}
   </p>;
 }
@@ -50,7 +50,7 @@ export default function ResendFlowEmail({ flowId, resendAt, onResent }: {
   return (
     <>
       <TurnstileVerification verification={verification} />
-      <Button type="button" variant="outline" className="w-full" disabled={busy || seconds > 0} onClick={() => void resend()}>
+      <Button type="button" variant="outline" className="w-full tabular-nums" aria-busy={busy} disabled={busy || seconds > 0} onClick={() => void resend()}>
         {busy ? "正在发送…" : seconds ? `${seconds} 秒后可重新发送` : "重新发送邮件"}
       </Button>
       {message && (

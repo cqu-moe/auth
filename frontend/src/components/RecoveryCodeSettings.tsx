@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
-import { ActionButton, Alert, AlertDescription } from "@cqu-moe/ui";
+import { ActionButton, Alert, AlertDescription, Button } from "@cqu-moe/ui";
 import { pendingCodeRegeneration, regenerateRecoveryCodes } from "../lib/save-issued-codes";
 import { authClient } from "../lib/auth-client";
 import SettingsCard from "./SettingsCard";
@@ -46,6 +46,7 @@ export default function RecoveryCodeSettings() {
   return <SettingsCard title="恢复码" headingId="recovery-codes">
     {!overview && !error && <p role="status" className="field-hint">正在读取恢复码…</p>}
     {error && <Alert variant="destructive"><AlertDescription role="alert">{error}</AlertDescription></Alert>}
+    {!overview && error && <Button variant="outline" onClick={() => { setError(""); setRevision(n => n + 1); }}>重新加载</Button>}
     {overview && (overview.allowedActions.includes("manage_recovery_codes") ? <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="security-recovery-count" data-empty={overview.recoveryCodesRemaining === 0}>剩余 <strong>{overview.recoveryCodesRemaining}</strong> 枚恢复码</p>

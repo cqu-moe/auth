@@ -1,0 +1,61 @@
+.admin-invitations {
+  container: invitations / inline-size;
+}
+
+.invite-label {
+  display: none;
+}
+.invite-detail {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container invitations (width < 46rem) {
+  .invite-table,
+  .invite-body {
+    display: block;
+  }
+  .invite-header {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .invite-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2);
+    align-items: center;
+    padding-block: var(--space-4);
+  }
+  .invite-row:last-child {
+    padding-bottom: 0;
+  }
+  .invite-code,
+  .invite-status,
+  .invite-detail,
+  .invite-actions {
+    padding: 0;
+    min-width: 0;
+  }
+  .invite-code {
+    font-size: var(--text-base);
+  }
+  .invite-actions,
+  .invite-detail {
+    grid-column: 1 / -1;
+  }
+  .invite-detail {
+    display: flex;
+    gap: var(--space-2);
+    line-height: 1.5;
+  }
+  .invite-label {
+    display: inline;
+    flex: 0 0 4em;
+  }
+  .invite-empty {
+    display: none;
+  }
+}

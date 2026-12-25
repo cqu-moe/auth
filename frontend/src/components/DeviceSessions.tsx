@@ -73,7 +73,7 @@ export default function DeviceSessions() {
         <p className="text-sm text-muted-foreground">可单独退出不再使用的设备。</p>
       </div>
       <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => void load()} aria-busy={busy === "load"}>
-        <span aria-live="polite" aria-atomic="true">{busy === "load" ? "正在读取…" : error && devices === null ? "重试读取" : "查看登录设备"}</span>
+        <span aria-live="polite" aria-atomic="true">{busy === "load" ? "正在读取…" : error && devices === null ? "重试读取" : "刷新列表"}</span>
       </Button>
     </div>
     {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
@@ -89,13 +89,13 @@ export default function DeviceSessions() {
     </div> : devices && <>
       <div className="content-panel">
       {devices.length === 0 && <p className="field-hint">当前没有登录设备记录。</p>}
-      <ul className="divide-y divide-border">{devices.map(device => <li key={device.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 max-sm:grid-cols-1">
+      <ul className="divide-y divide-border">{devices.map((device, index) => <li key={device.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 max-sm:grid-cols-1">
         <div className="min-w-0 break-words">
-          <p className="text-sm font-medium">{deviceLabel(device)}</p>
+          <p id={`login-device-${index}`} className="text-sm font-medium">{deviceLabel(device)}</p>
           {device.ip && <p className="mt-1 field-hint">IP {device.ip}</p>}
         </div>
         <div className="flex justify-end">
-          <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => setConfirming({ id: device.id, current: device.current, label: deviceLabel(device) })}>
+          <Button type="button" variant="outline" size="sm" disabled={busy !== null} aria-describedby={`login-device-${index}`} onClick={() => setConfirming({ id: device.id, current: device.current, label: deviceLabel(device) })}>
             退出此设备
           </Button>
         </div>
@@ -111,10 +111,10 @@ export default function DeviceSessions() {
       aria-labelledby="revoke-device-title" aria-describedby="revoke-device-target revoke-device-impact">
       {confirming && <form className="grid gap-3 p-6" method="dialog" onSubmit={event => { event.preventDefault(); void revoke(); }}>
         <h2 id="revoke-device-title">{confirming.id === "all" ? "退出全部设备？" : "退出此设备？"}</h2>
-        <p id="revoke-device-target">{confirming.label}</p>
+        <p id="revoke-device-target">{confirming.id === "all" ? "包括你正在使用的这台设备。" : confirming.label}</p>
         <p className="text-sm text-muted-foreground" id="revoke-device-impact">所选设备上的应用需要重新登录，后台课表同步保持运行。</p>
         <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-          <Button type="button" variant="outline" onClick={() => setConfirming(null)}>取消</Button>
+          <Button type="button" variant="outline" disabled={busy !== null} onClick={() => setConfirming(null)}>取消</Button>
           <Button type="submit" variant="destructive" disabled={busy !== null}>{busy ? "正在退出…" : "确认退出"}</Button>
         </div>
       </form>}

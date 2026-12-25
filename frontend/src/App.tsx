@@ -52,7 +52,7 @@ const pageTitles = {
   "/auth/error": "认证未完成",
   "/settings": "账户",
   ...securityPageTitles,
-  "/settings/cqu": "CQU 集成",
+  "/settings/cqu": "学校账号",
   "/settings/email": "修改登录邮箱",
   "/settings/two-factor": "设置二次验证",
   "/settings/security/recovery-codes": "恢复码",
@@ -62,7 +62,7 @@ const pageTitles = {
   "/admin/invitations": "注册邀请",
   "/admin/oauth": "OAuth 客户端",
   "/oauth/authorize": "授权请求",
-  "/cqu/bind": "绑定 CQU 账号",
+  "/cqu/bind": "绑定学校账号",
 };
 
 function LoginAlias() {
@@ -87,14 +87,16 @@ function LoginAlias() {
 }
 
 function DocumentTitle() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   useEffect(() => {
     const reset = (event: Event) => navigate("/recover", { replace: true, state: (event as CustomEvent).detail });
     window.addEventListener("auth:password-reset-required", reset);
     return () => window.removeEventListener("auth:password-reset-required", reset);
   }, [navigate]);
-  const title = Object.entries(pageTitles).find(([path]) => matchPath(path, pathname))?.[1] ?? "找不到这个页面";
+  const title = pathname === "/cqu/bind" && new URLSearchParams(search).get("repair") === "1"
+    ? "重新登录学校账号"
+    : Object.entries(pageTitles).find(([path]) => matchPath(path, pathname))?.[1] ?? "找不到这个页面";
   useEffect(() => {
     // Reuse the HTML fallback title, including while a lazy route is loading.
     document.title = `${title} · CQU Auth`;

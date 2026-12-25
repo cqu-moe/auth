@@ -56,6 +56,18 @@ async function submit(ui: HTMLElement) {
 }
 
 describe("password login safety verification", () => {
+  it.each([
+    ["PASSWORD_RATE_LIMITED", "密码提交次数过多，请在 60 秒后重试", "密码提交次数过多，请在 60 秒后重试"],
+    ["TOO_MANY_REQUESTS", "Too Many Requests", "登录尝试过于频繁，请稍后重试。"],
+  ])("shows the appropriate retry guidance for %s", async (code, message, expected) => {
+    authClient.signIn.email.mockResolvedValueOnce({ error: { status: 429, code, message } });
+    const ui = await renderLogin();
+    await submit(ui);
+    await act(async () => widgets[0].callback("fresh-token"));
+    expect(ui.querySelector("#login-error")?.textContent).toBe(expected);
+    expect(ui.querySelector("#password")?.getAttribute("aria-describedby")).toBe("login-error");
+  });
+
   it("waits for a slow challenge, announces manual interaction, and submits one captured form once", async () => {
     const ui = await renderLogin();
     expect(widgets[0].appearance).toBe("interaction-only");
@@ -131,6 +143,11 @@ describe("password login safety verification", () => {
       method: "GET", query: { email: "user@example.com" },
     });
     expect(authClient.signIn.email).not.toHaveBeenCalled();
+    expect(ui.textContent).toContain("Passkey 登录未完成");
+    expect(ui.querySelector('button[type="submit"]')?.getAttribute("aria-label")).toBe("登录");
+    expect(ui.querySelector("#password")?.hasAttribute("aria-describedby")).toBe(false);
+    await setInputValue(ui.querySelector<HTMLInputElement>("#password")!, "another password");
+    expect(ui.textContent).not.toContain("Passkey 登录未完成");
   });
 
   it("stops waiting after a bounded timeout and keeps the form editable", async () => {

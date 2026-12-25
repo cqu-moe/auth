@@ -23,7 +23,7 @@ function contactTime(value: number | null): string {
 
 const actionLabels: Partial<Record<ActionCode, string>> = {
   bind_school: "绑定学校账号",
-  update_password: "更新学校密码",
+  update_password: "重新登录学校账号",
   open_auth: "查看总开关",
   manage_devices: "管理设备",
 };
@@ -54,7 +54,7 @@ export default function DeviceList({
   if (data.devices.length === 0) return (
     <div className="py-3 text-sm text-muted-foreground">
       <p className="font-medium text-foreground">还没有授权的浏览器</p>
-      <p className="mt-1">安装插件并登录 Auth 后，设备会出现在这里。</p>
+      <p className="mt-1">在浏览器中安装 QuickLogin 插件，登录 CQU Moe 并授权后即可在这里管理设备。</p>
     </div>
   );
 
@@ -85,13 +85,15 @@ export default function DeviceList({
               <div className={`mt-1 text-sm ${presentation.statusCode === "ready" ? "text-success" : "text-muted-foreground"}`}>
                 {revoking ? "正在退出设备…" : title}
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {presentation.actionCode === "complete_verification"
-                  ? "请在对应设备的插件中选择「前往学校手动登录」，完成本次验证。"
-                  : presentation.detail}
-              </p>
+              {presentation.statusCode !== "ready" && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {presentation.actionCode === "complete_verification"
+                    ? "请在对应设备的插件中选择「前往学校手动登录」，完成本次验证。"
+                    : presentation.detail}
+                </p>
+              )}
               <p className="mt-1 text-xs tabular-nums text-muted-foreground">
-                {client && `插件 ${client.extensionVersion} · `}
+                {client && <span className={presentation.statusCode === "update_required" ? undefined : "max-sm:hidden"}>插件 {client.extensionVersion} · </span>}
                 最近联系：
                 <time dateTime={device.presence.lastSeenAt === null
                   ? undefined : new Date(device.presence.lastSeenAt).toISOString()}>

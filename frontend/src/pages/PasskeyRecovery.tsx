@@ -91,17 +91,17 @@ export default function PasskeyRecovery({ initialEmail }: { initialEmail?: strin
 
   return <PassportStep title={title} description={stage === "awaiting_email"
     ? <FlowEmailStatus sent={flow?.emailSent}>{description}</FlowEmailStatus> : description}>
-    <form className="grid gap-4" onSubmit={submit} aria-busy={busy}>
+    <form method="post" className="grid gap-4" onSubmit={submit} aria-busy={busy}>
       {stage === "request" && <div className="field">
         <Label htmlFor="recover-key-email">登录邮箱</Label>
         <Input id="recover-key-email" name="email" type="email" autoComplete="email" autoCapitalize="none"
-          spellCheck={false} required readOnly={busy} value={email} onChange={event => setEmail(event.target.value)} />
+          spellCheck={false} required readOnly={busy} value={email} onChange={event => { setEmail(event.target.value); setError(""); }} />
         <TurnstileVerification verification={verification} />
       </div>}
       {stage === "email_verified" && <div className="field">
         <Label htmlFor="recover-key-code">恢复码</Label>
         <Input id="recover-key-code" name="recoveryCode" autoComplete="off" autoCapitalize="none" spellCheck={false}
-          required readOnly={busy} value={code} onChange={event => setCode(event.target.value)}
+          required readOnly={busy} value={code} autoCorrect="off" onChange={event => { setCode(event.target.value); setError(""); }}
           aria-describedby={error ? "recover-key-error" : undefined} />
       </div>}
       {error && <p role="alert" id="recover-key-error" className="field-error">{error}</p>}

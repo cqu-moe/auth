@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import {
   Button,
@@ -10,9 +10,25 @@ import {
   DialogTitle,
   Input,
   Label,
+  PageState,
   Switch,
 } from "@cqu-moe/ui";
 import SharedCopyButton from "../../components/CopyButton";
+import "./admin.css";
+
+export function AdminLoadError({ title, error, refreshing, onRetry }: {
+  title: string;
+  error: string;
+  refreshing: boolean;
+  onRetry: () => void;
+}) {
+  return <PageState
+    state="error"
+    title={title}
+    description={error === title ? "请稍后重试。" : error}
+    action={<Button disabled={refreshing} onClick={onRetry}>重试</Button>}
+  />;
+}
 
 export function FieldLabel({
   children,
@@ -103,11 +119,13 @@ export function Toggle({
   onChange,
   label,
   hint,
+  disabled,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
   hint?: string;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-3 py-1">
@@ -115,14 +133,14 @@ export function Toggle({
         <span className="text-sm text-foreground">{label}</span>
         {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
       </span>
-      <Switch checked={checked} onCheckedChange={onChange} aria-label={label} />
+      <Switch checked={checked} onCheckedChange={onChange} aria-label={label} disabled={disabled} />
     </div>
   );
 }
 
 // Compact wrapper preserves the admin surface while sharing clipboard lifecycle.
-export function CopyButton({ value }: { value: string }) {
-  return <SharedCopyButton value={value} compact />;
+export function CopyButton({ value, label }: { value: string; label?: string }) {
+  return <SharedCopyButton value={value} label={label} compact />;
 }
 
 // Centered modal shell built on the shared Dialog primitives.
@@ -130,6 +148,8 @@ export function Modal({
   onClose,
   title,
   description,
+  error,
+  success,
   children,
   footer,
   maxWidth = "max-w-xl",
@@ -137,25 +157,45 @@ export function Modal({
   onClose: () => void;
   title: string;
   description?: string;
+  error?: string;
+  success?: string;
   children: ReactNode;
   footer?: ReactNode;
   maxWidth?: string;
 }) {
   const returnFocus = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // Short screens scroll the whole dialog, including the action bar.
+    feedback.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error, success]);
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className={maxWidth} onCloseAutoFocus={(event) => {
+      <DialogContent className={`admin-dialog ${maxWidth}`} onCloseAutoFocus={(event) => {
         if (returnFocus.current?.isConnected) {
           event.preventDefault();
           returnFocus.current.focus();
         }
       }}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader className="admin-dialog-header">
+          <DialogTitle className="max-sm:pr-10">{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
-        {children}
-        {footer && <DialogFooter>{footer}</DialogFooter>}
+        <div className="admin-dialog-body">{children}</div>
+        {footer && (
+          <div className="admin-dialog-actions">
+            {(error || success) && (
+              <p
+                ref={feedback}
+                role={error ? "alert" : "status"}
+                className={`mb-2 text-sm ${error ? "text-destructive" : "text-success"}`}
+              >
+                {error || success}
+              </p>
+            )}
+            <DialogFooter className="admin-dialog-footer">{footer}</DialogFooter>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -62,7 +62,9 @@ it("renders browser names without session tokens and revokes another device by m
   const container = await renderPage();
   expect(container.textContent).toContain("Firefox");
   expect(container.textContent).not.toContain("other-session");
-  await click(container.querySelectorAll("li button")[1]!);
+  const other = container.querySelectorAll("li button")[1]!;
+  expect(document.getElementById(other.getAttribute("aria-describedby")!)?.textContent).toContain("Firefox");
+  await click(other);
   expect(container.querySelector("dialog")?.getAttribute("open")).toBe("");
   const dialog = container.querySelector("dialog")!;
   expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe("退出此设备？");

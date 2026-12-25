@@ -21,11 +21,14 @@ export async function adminFetch(path: string, init: RequestInit = {}) {
   return response;
 }
 
+export async function adminProblem(response: Response, fallback: string) {
+  const body = await response.json().catch(() => null) as { code?: unknown; detail?: unknown } | null;
+  return {
+    code: typeof body?.code === "string" ? body.code : undefined,
+    detail: typeof body?.detail === "string" ? body.detail : fallback,
+  };
+}
+
 export async function adminErrorMessage(response: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await response.json()) as { detail?: unknown };
-    return typeof body?.detail === "string" ? body.detail : fallback;
-  } catch {
-    return fallback;
-  }
+  return (await adminProblem(response, fallback)).detail;
 }

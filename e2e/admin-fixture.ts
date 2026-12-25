@@ -104,8 +104,17 @@ export async function newMember(fixture: Fixture, name = 'member') {
 
 export function userRow(fixture: Fixture, email: string) {
   return process.env.AUTH_E2E_MOBILE
-    ? fixture.browser.locator('[class~="sm:hidden"] > div').filter({ hasText: email })
+    ? fixture.browser.locator('[data-admin-user]').filter({ hasText: email })
     : fixture.screen.getByRole('row').filter({ hasText: email });
+}
+
+export async function userAction(fixture: Fixture, email: string, action: '封禁' | '解封' | '重置认证') {
+  const row = userRow(fixture, email);
+  if (process.env.AUTH_E2E_MOBILE) {
+    const more = row.getByRole('button', '更多');
+    if (await more.getAttribute('aria-expanded') !== 'true') await more.click();
+  }
+  await row.getByRole('button', action).click();
 }
 
 export async function setRole(fixture: Fixture, name: string, label: string, verify: 'passkey' | 'password' = 'password') {

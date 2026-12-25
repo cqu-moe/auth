@@ -135,6 +135,7 @@ code {
   padding: var(--space-10) var(--space-4);
 }
 .auth-wrap {
+  min-width: 0;
   width: 100%;
   max-width: 26rem;
   display: flex;
@@ -152,6 +153,7 @@ code {
   text-wrap: balance;
 }
 .auth-intro .auth-description {
+  overflow-wrap: anywhere;
   margin: var(--space-2) 0 0;
   font-size: var(--text-sm);
   color: var(--muted-foreground);

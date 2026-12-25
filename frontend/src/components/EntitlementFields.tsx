@@ -1,7 +1,8 @@
 // 按子系统分组的能力编辑矩阵:flag 渲染为勾选行,quota 渲染为数字输入(空=无限)。
 // per-user 权益面板与预设编辑器共用。
 // 表单态与纯函数在 ./entitlement-form(该文件无组件导出,满足 fast-refresh 约束)。
-import { Input } from "@cqu-moe/ui";
+import { useState } from "react";
+import { Button, Input } from "@cqu-moe/ui";
 import {
   CAPABILITIES,
   type CapDef,
@@ -27,6 +28,8 @@ export function EntitlementMatrix({
   manualOnlyHidden?: boolean;
   inheritedKeys?: string[];
 }) {
+  const [showIdentifiers, setShowIdentifiers] = useState(false);
+  const identifierClass = `wrap-anywhere text-xs font-normal text-muted-foreground ${showIdentifiers ? "" : "max-sm:hidden"}`;
   type OptionalQuotaOption = {
     value: OptionalQuotaState;
     label: string;
@@ -60,15 +63,22 @@ export function EntitlementMatrix({
 
   return (
     <div className="space-y-5">
+      <Button
+        type="button" variant="outline" size="sm" className="min-h-11 sm:hidden"
+        aria-expanded={showIdentifiers}
+        onClick={() => setShowIdentifiers(value => !value)}
+      >
+        {showIdentifiers ? "隐藏权益标识" : "显示权益标识"}
+      </Button>
       {(Object.keys(CAPABILITIES) as Subsystem[]).map((subsystem) => {
         const caps = CAPABILITIES[subsystem] as Record<string, CapDef>;
         return (
           <div key={subsystem}>
             <p className="mb-2 text-xs font-semibold text-foreground">
               {SUBSYSTEM_LABELS[subsystem] ?? subsystem}
-              <span className="ml-2 font-mono font-normal text-muted-foreground">
+              <code className={`ml-2 ${identifierClass}`}>
                 {subsystem}
-              </span>
+              </code>
             </p>
             <div className="space-y-1">
               {Object.keys(caps).map((capability) => {
@@ -88,7 +98,7 @@ export function EntitlementMatrix({
                   return (
                     <div key={key} className="flex flex-wrap items-center gap-2 p-2 text-sm">
                       <span className="text-foreground">{def.label}</span>
-                      <span className="font-mono text-xs text-muted-foreground">{capability}</span>
+                      <code className={identifierClass}>{capability}</code>
                       <output
                         aria-label={`${def.label}当前值`}
                         className="ml-auto text-sm font-medium text-foreground"
@@ -104,7 +114,7 @@ export function EntitlementMatrix({
                   return (
                     <label
                       key={key}
-                      className={`flex items-center gap-3 rounded-lg p-2 ${
+                      className={`flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg p-2 ${
                         isInherited ? "opacity-80" : "cursor-pointer hover:bg-muted"
                       }`}
                     >
@@ -116,9 +126,9 @@ export function EntitlementMatrix({
                         className="size-4 accent-primary"
                       />
                       <span className="text-sm text-foreground">{def.label}</span>
-                      <span className="ml-auto font-mono text-xs text-muted-foreground">
+                      <code className={`ml-auto ${identifierClass}`}>
                         {capability}
-                      </span>
+                      </code>
                       {isInherited && (
                         <span className="basis-full text-xs text-muted-foreground">
                           由当前角色继承，不能通过权益撤销移除
@@ -143,10 +153,8 @@ export function EntitlementMatrix({
                   return (
                     <div key={key} className="flex flex-wrap items-center gap-3 rounded-lg p-2">
                       <span className="text-sm text-foreground">{def.label}</span>
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {capability}
-                      </span>
-                      <div className="ml-auto flex items-center gap-1.5">
+                      <code className={identifierClass}>{capability}</code>
+                      <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
                         <MenuSelect
                           value={state}
                           options={options}
@@ -177,12 +185,10 @@ export function EntitlementMatrix({
                 }
                 // quota:数字输入框,空=无限。
                 return (
-                  <div key={key} className="flex items-center gap-3 rounded-lg p-2">
+                  <div key={key} className="flex flex-wrap items-center gap-3 rounded-lg p-2">
                     <span className="text-sm text-foreground">{def.label}</span>
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {capability}
-                    </span>
-                    <div className="ml-auto flex items-center gap-1.5">
+                    <code className={identifierClass}>{capability}</code>
+                    <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">
                       <Input
                         type="number"
                         min={0}
