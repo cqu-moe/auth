@@ -183,9 +183,10 @@ export function syncPostHogIdentity(
   if (action.identify) posthog.identify(action.identify);
 }
 
-export function capturePostHogSessionReady(timestamp: Date): void {
+export function capturePostHogSessionReady(timestamp: Date, url: string): void {
   if (!initialized) return;
   posthog.capture("app_session_ready", {
+    $current_url: safeUrl(url),
     operation: "session",
     stage: "ready",
     outcome: "success",

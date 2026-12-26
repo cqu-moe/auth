@@ -48,9 +48,9 @@ let current;
 const server = createServer(async (req, res) => {
   const { build, route, calls } = current;
   const path = new URL(req.url, "http://localhost").pathname;
+  if (path.startsWith("/api/")) calls.push(path);
   const session = path === "/api/v1/auth/get-session";
   if (session || path === "/api/v1/auth/oauth2/public-client") {
-    calls.push(path);
     const signedIn = route === "oauth" || route === "account";
     const data = session ? (signedIn ? fixture : null) : { client_id: "fixture", name: "Perf App" };
     await wait(conditions.apiDelay);
@@ -104,6 +104,16 @@ async function measure(browser, build, route) {
   current = { build, route, calls };
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
   try {
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.name));
+    page.on("requestfailed", request => {
+      const { pathname } = new URL(request.url());
+      if (pathname.startsWith("/assets/")) errors.push(`${pathname} failed`);
+    });
+    page.on("response", response => {
+      const { pathname } = new URL(response.url());
+      if (pathname.startsWith("/assets/") && !response.ok()) errors.push(`${pathname} ${response.status()}`);
+    });
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Network.enable");
     await cdp.send("Network.setBlockedURLs", { urls: ["https://*"] });
@@ -122,11 +132,17 @@ async function measure(browser, build, route) {
         path: new URL(r.name).pathname, start: Math.round(r.startTime), end: Math.round(r.responseEnd), bytes: r.encodedBodySize,
       })),
     }));
-    assert.equal(calls.filter(path => path.endsWith("/get-session")).length, 1, "Unexpected session request count");
+    assert.deepEqual(errors, [], "Page or asset error during measurement");
+    const expected = ["/api/v1/auth/get-session"];
+    if (route === "oauth") expected.push("/api/v1/auth/oauth2/public-client");
+    assert.deepEqual(calls, expected, "Unexpected API requests during measurement");
     const session = trace.resources.find(r => r.path.endsWith("/get-session"));
     const client = trace.resources.find(r => r.path.endsWith("/public-client"));
-    if (route === "oauth") assert(client.start >= session.end, "Client metadata requested before authentication");
-    else assert(!client);
+    assert(session?.end > 0, "Session request did not finish during measurement");
+    if (route === "oauth") {
+      assert(client?.end > 0, "Missing OAuth client response");
+      assert(client.start >= session.end, "Client metadata requested before authentication");
+    }
     return { build: build.dir, route, calls, ...trace };
   } finally {
     await page.close();

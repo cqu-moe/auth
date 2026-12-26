@@ -4,9 +4,10 @@ import { Button } from "@cqu-moe/ui";
 import { ShieldCheck } from "lucide-react";
 import { requestAuthentication } from "../lib/recent-authentication";
 import AdminLayout, { AdminPage } from "../pages/Admin";
-import SessionPending from "./SessionPending";
 
-export default function AdminAuthentication({ children }: { children: ReactNode }) {
+export { default as AdminLayout, AdminPending } from "../pages/Admin";
+
+export default function AdminAuthentication({ children, pending }: { children: ReactNode; pending: ReactNode }) {
   const [strong, setStrong] = useState(false);
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
@@ -17,7 +18,7 @@ export default function AdminAuthentication({ children }: { children: ReactNode 
       .catch(() => {}).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, []);
-  if (loading) return <SessionPending message="正在验证管理权限…" />;
+  if (loading) return pending;
   if (strong) return <>{children}</>;
   return <AdminLayout>
     <AdminPage title="验证管理身份" description="进入管理控制台前，需要再确认一次身份。">

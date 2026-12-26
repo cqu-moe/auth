@@ -10,8 +10,13 @@ import AuthLayout from "./AuthLayout";
 import SettingsCard from "./SettingsCard";
 import { AccountSkeleton, CquBindingSkeleton, QuickloginSkeleton } from "./SettingsSkeletons";
 import { BindingSkeleton } from "./BindingSkeleton";
+import { loadAdmin } from "../lib/route-loaders";
 
-const AdminPending = lazy(() => import("../pages/Admin").then(m => ({ default: m.AdminPending })));
+// A failed placeholder must not interrupt the login redirect for a signed-out visitor.
+const AdminPending = lazy(() => loadAdmin().then(
+  m => ({ default: m.AdminPending }),
+  () => ({ default: EntryFormPending }),
+));
 
 /** Only public layout and placeholders: never mounts a protected page or its requests. */
 export default function RouteSkeleton() {

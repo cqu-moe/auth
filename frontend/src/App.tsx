@@ -16,21 +16,18 @@ import EmailVerificationGate from "./components/EmailVerificationGate";
 import AuthError from "./pages/AuthError";
 import NotFound from "./pages/NotFound";
 import { withTelemetry } from "./lib/deferred-telemetry";
+import { loadAccount, loadAdmin, loadAuthorize, loadSchool, loadSecurity, preloadInitialRoute } from "./lib/route-loaders";
 import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-redirect";
 
-const loadSecurity = () => import("./pages/AccountSecurity");
 const PersonalSudoGate = lazy(() => loadSecurity().then(m => ({ default: m.PersonalSudoGate })));
 const SecurityOverview = lazy(() => loadSecurity().then(m => ({ default: m.SecurityOverview })));
 const SecurityDevices = lazy(() => loadSecurity().then(m => ({ default: m.SecurityDevices })));
-const AdminLayout = lazy(() => import("./pages/Admin"));
-const loadAccount = () => import("./pages/Account");
+const AdminLayout = lazy(() => loadAdmin().then(m => ({ default: m.AdminLayout })));
 const Account = lazy(loadAccount);
-const loadSchool = () => import("./pages/Settings");
 const SettingsCqu = lazy(loadSchool);
 const SecurityPassword = lazy(() => import("./pages/SecurityPassword"));
 const SecurityActivity = lazy(() => import("./pages/SecurityActivity"));
 const Recover = lazy(() => import("./pages/Recover"));
-const loadAuthorize = () => import("./pages/OAuthAuthorize");
 const OAuthAuthorize = lazy(loadAuthorize);
 const EmailProof = lazy(() => import("./pages/EmailProof"));
 
@@ -42,18 +39,8 @@ const EntitlementsSection = lazy(() => import("./features/admin/EntitlementsSect
 const InvitationsSection = lazy(() => import("./features/admin/InvitationsSection").then(module => ({ default: module.InvitationsSection })));
 const OAuthClientsSection = lazy(() => import("./features/admin/OAuthClientsSection").then(module => ({ default: module.OAuthClientsSection })));
 
-// Fetch only the initial route's code while the guards resolve. These modules
-// fetch user/client data only after the guarded component actually mounts.
 if (typeof window !== "undefined") {
-  const loaders = {
-    "/oauth/authorize": loadAuthorize,
-    "/settings/security/*": loadSecurity,
-    "/settings": loadAccount,
-    "/settings/cqu": loadSchool,
-    "/admin/*": () => import("./components/AdminAuthentication"),
-  };
-  const initial = Object.entries(loaders).find(([path]) => matchPath(path, window.location.pathname));
-  if (initial) void initial[1]().catch(() => {}); // React.lazy handles errors on render.
+  void preloadInitialRoute(window.location.pathname)?.catch(() => {}); // React.lazy handles errors on render.
 }
 
 const pageTitles = {
@@ -139,12 +126,13 @@ function PostHogLifecycle() {
     if (isPending) return;
     const currentUserId = (session?.user as { id?: string } | undefined)?.id ?? null;
     const previous = previousUserId.current;
-    const readyAt = currentUserId && readyUserId.current !== currentUserId ? new Date() : null;
-    if (readyAt) readyUserId.current = currentUserId;
+    const ready = currentUserId && readyUserId.current !== currentUserId
+      ? { timestamp: new Date(), url: window.location.origin + window.location.pathname } : null;
+    if (ready) readyUserId.current = currentUserId;
     previousUserId.current = currentUserId;
     withTelemetry(sdk => {
       sdk.syncPostHogIdentity(previous, currentUserId);
-      if (readyAt) sdk.capturePostHogSessionReady(readyAt);
+      if (ready) sdk.capturePostHogSessionReady(ready.timestamp, ready.url);
     });
   }, [isPending, session]);
 

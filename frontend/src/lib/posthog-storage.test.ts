@@ -9,7 +9,7 @@ describe("browser PostHog persistence", () => {
     vi.resetModules();
   });
 
-  it("preserves the original session time when the SDK loads later", async () => {
+  it("preserves the original session time and safe route when the SDK loads after navigation", async () => {
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "test");
     vi.stubEnv("VITE_POSTHOG_ALLOW_NON_PRODUCTION", "true");
     const telemetry = await import("./posthog");
@@ -17,8 +17,16 @@ describe("browser PostHog persistence", () => {
     const capture = vi.spyOn(telemetry.posthog, "capture").mockReturnValue(undefined);
     const occurredAt = new Date(Date.now() - 1500);
     telemetry.initPostHog();
-    telemetry.capturePostHogSessionReady(occurredAt);
-    expect(capture).toHaveBeenCalledWith("app_session_ready", expect.any(Object), { timestamp: occurredAt });
+    telemetry.capturePostHogSessionReady(occurredAt, "https://auth.cqu.moe/oauth/authorize?code=private#fragment");
+    expect(capture).toHaveBeenCalledWith("app_session_ready", expect.objectContaining({
+      $current_url: "https://auth.cqu.moe/oauth/authorize",
+    }), { timestamp: occurredAt });
+    for (const url of ["/unknown/private-id", "https://other.example/login"]) {
+      telemetry.capturePostHogSessionReady(occurredAt, url);
+      expect(capture).toHaveBeenLastCalledWith("app_session_ready", expect.objectContaining({
+        $current_url: "https://auth.cqu.moe/unknown",
+      }), { timestamp: occurredAt });
+    }
   });
 
   it("uses localStorage only and removes the legacy PostHog cookie", async () => {

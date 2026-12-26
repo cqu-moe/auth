@@ -31,7 +31,7 @@ async function setup(token = "test") {
 it("does not schedule analytics in an unconfigured build", async () => {
   const warning = vi.spyOn(console, "error").mockImplementation(() => {});
   const { idle, withTelemetry } = await setup("");
-  withTelemetry(sdk => sdk.capturePostHogSessionReady(new Date()));
+  withTelemetry(sdk => sdk.capturePostHogSessionReady(new Date(), "/"));
   expect(idle).not.toHaveBeenCalled();
   expect(telemetry.initPostHog).not.toHaveBeenCalled();
   expect(warning).toHaveBeenCalledWith(expect.stringContaining("VITE_POSTHOG_PROJECT_TOKEN"));
@@ -55,7 +55,7 @@ it("initializes once after idle and preserves the order of early identity and se
   startTelemetry();
   withTelemetry(sdk => sdk.syncPostHogIdentity(undefined, "first"));
   const occurredAt = new Date();
-  withTelemetry(sdk => sdk.capturePostHogSessionReady(occurredAt));
+  withTelemetry(sdk => sdk.capturePostHogSessionReady(occurredAt, "/login"));
   withTelemetry(sdk => sdk.syncPostHogIdentity("first", null));
   const error = new Error("early");
   window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: error }));
@@ -71,7 +71,7 @@ it("initializes once after idle and preserves the order of early identity and se
   const [login, logout] = telemetry.syncPostHogIdentity.mock.invocationCallOrder;
   expect(telemetry.capturePostHogSessionReady.mock.invocationCallOrder[0]).toBeGreaterThan(login);
   expect(telemetry.capturePostHogSessionReady.mock.invocationCallOrder[0]).toBeLessThan(logout);
-  expect(telemetry.capturePostHogSessionReady).toHaveBeenCalledWith(occurredAt);
+  expect(telemetry.capturePostHogSessionReady).toHaveBeenCalledWith(occurredAt, "/login");
   expect(telemetry.posthog.captureException).toHaveBeenCalledWith(error);
   expect(telemetry.posthog.captureException).toHaveBeenCalledWith(second);
   window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: error }));
@@ -86,7 +86,7 @@ it("keeps the app independent of SDK failure without requestIdleCallback", async
   telemetry.initPostHog.mockImplementationOnce(() => { throw new Error("offline"); });
   const { startTelemetry, withTelemetry } = await import("./deferred-telemetry");
   startTelemetry();
-  withTelemetry(sdk => sdk.capturePostHogSessionReady(new Date()));
+  withTelemetry(sdk => sdk.capturePostHogSessionReady(new Date(), "/"));
   await vi.waitFor(() => expect(telemetry.initPostHog).toHaveBeenCalledOnce());
   expect(telemetry.capturePostHogSessionReady).not.toHaveBeenCalled();
 });

@@ -18,9 +18,9 @@ import { getAuthEntry, type AuthEntry } from "../lib/api/auth-entry";
 import { usePasskeyLogin } from "../lib/use-flow-passkey";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useLoginCompletion } from "../lib/use-login-completion";
+import { loadRegister } from "../lib/route-loaders";
 
 const LegacyEmailVerification = lazy(() => import("../components/LegacyEmailVerification"));
-const loadRegister = () => import("./Register");
 const Register = lazy(loadRegister);
 const TwoFactorChallenge = lazy(() => import("./TwoFactorChallenge"));
 

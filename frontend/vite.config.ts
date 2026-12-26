@@ -3,6 +3,7 @@ import posthog from '@posthog/rollup-plugin'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { themeInitScript } from '@cqu-moe/theme'
+import { staticAssetHeaders } from './asset-headers'
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env }
@@ -22,16 +23,7 @@ export default defineConfig(({ mode }) => {
         name: 'static-asset-headers',
         enforce: 'post',
         generateBundle(_, bundle) {
-          // A missing /assets/* navigation can return index.html. Never make that fallback immutable.
-          const headers = ['/assets/*', '/brand/*'].map(path =>
-            `${path}\n  Content-Security-Policy: frame-ancestors 'none'\n  X-Frame-Options: DENY`
-          )
-          for (const file of Object.keys(bundle)) {
-            if (/^assets\/[^/]+-[\w-]{8}\.(js|css)$/.test(file)) {
-              headers.push(`/${file}\n  Cache-Control: public, max-age=31536000, immutable`)
-            }
-          }
-          this.emitFile({ type: 'asset', fileName: '_headers', source: headers.join('\n') + '\n' })
+          this.emitFile({ type: 'asset', fileName: '_headers', source: staticAssetHeaders(Object.keys(bundle)) })
         },
       },
       ...(uploadMaps ? [posthog({
