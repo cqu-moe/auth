@@ -83,7 +83,7 @@ describe("real posthog-js event sanitization", () => {
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", token);
     // Use the real SDK client above with a local, uncompressed transport.
     vi.spyOn(instance, "init").mockReturnValue(instance);
-    vi.doMock("posthog-js", () => ({ default: instance }));
+    vi.doMock("./posthog-client", () => ({ posthog: instance }));
     try {
       const { startTelemetry, reportAppError, telemetryContext, withTelemetry } = await import("./deferred-telemetry");
       history.replaceState(null, "", "/login?code=private-code#private-fragment");
@@ -108,7 +108,7 @@ describe("real posthog-js event sanitization", () => {
       });
     } finally {
       vi.useRealTimers();
-      vi.doUnmock("posthog-js");
+      vi.doUnmock("./posthog-client");
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
       history.replaceState(null, "", original);
