@@ -1,27 +1,29 @@
-import { StrictMode } from 'react'
+import { Component, StrictMode, type PropsWithChildren } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@cqu-moe/theme/styles.css'
 import '@cqu-moe/ui/styles.css'
 import './index.css'
 import App from './App.tsx'
-import { PostHogErrorBoundary, PostHogProvider } from '@posthog/react'
 import { ThemeProvider, Toaster } from '@cqu-moe/ui'
-import { initPostHog, isPostHogEnabled, posthog } from './lib/posthog'
+import { reportAppError, startTelemetry } from './lib/deferred-telemetry'
 
-initPostHog()
+class AppErrorBoundary extends Component<PropsWithChildren> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error: Error) { reportAppError(error) }
+  render() {
+    return this.state.failed ? <div role="alert">页面暂时不可用，请刷新后重试。</div> : this.props.children
+  }
+}
 
-const app = isPostHogEnabled() ? (
-  <PostHogProvider client={posthog}>
-    <PostHogErrorBoundary fallback={<div>页面暂时不可用，请刷新后重试。</div>}>
-      <App />
-    </PostHogErrorBoundary>
-  </PostHogProvider>
-) : <App />
+startTelemetry()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ThemeProvider>
-      {app}
+      <AppErrorBoundary>
+        <App />
+      </AppErrorBoundary>
       <Toaster />
     </ThemeProvider>
   </StrictMode>,

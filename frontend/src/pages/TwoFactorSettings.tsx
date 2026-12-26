@@ -1,5 +1,4 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import QRCode from "qrcode";
 import { Alert, AlertDescription, Button, Label, Skeleton } from "@cqu-moe/ui";
 import SettingsCard from "../components/SettingsCard";
 import { SecurityPage } from "./AccountSecurity";
@@ -13,6 +12,8 @@ import { authClient } from "../lib/auth-client";
 export { BackupCodes } from "../components/BackupCodes";
 
 interface Enrollment { totpURI: string; enrollmentId?: string; backupCodes?: string[] }
+const loadEncoder = () => import("qrcode");
+
 export default function TwoFactorSettings({ initialEnrollment }: { initialEnrollment?: Enrollment }) {
   const [secret, setSecret] = useState<Enrollment | null>(initialEnrollment ?? null);
   const [error, setError] = useState("");
@@ -39,7 +40,7 @@ export default function TwoFactorSettings({ initialEnrollment }: { initialEnroll
     setQrFailed(false);
     setQrDataUrl("");
     // Keep the encoder's four-module quiet zone and integer pixels per module.
-    void QRCode.toDataURL(secret.totpURI).then((dataUrl) => {
+    void loadEncoder().then(({ default: QRCode }) => QRCode.toDataURL(secret.totpURI)).then((dataUrl) => {
       if (current) setQrDataUrl(dataUrl);
     }).catch(() => {
       if (current) setQrFailed(true);
@@ -106,7 +107,11 @@ export default function TwoFactorSettings({ initialEnrollment }: { initialEnroll
         </div>
       </div> : <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">{enabled ? "已绑定身份验证器。" : "使用验证器应用生成 6 位验证码。"}</p>
-        <Button disabled={loading} onClick={() => run(async () => setSecret(await securityRequest<Enrollment>("two-factor/enable", {})))}>
+        <Button disabled={loading} onClick={() => run(async () => {
+          // Load in parallel with enrollment. The effect also supports manual entry on failure.
+          void loadEncoder().catch(() => {});
+          setSecret(await securityRequest<Enrollment>("two-factor/enable", {}));
+        })}>
           {enabled ? "更换身份验证器" : "绑定身份验证器"}
         </Button>
       </div>}

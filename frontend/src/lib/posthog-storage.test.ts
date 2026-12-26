@@ -9,6 +9,18 @@ describe("browser PostHog persistence", () => {
     vi.resetModules();
   });
 
+  it("preserves the original session time when the SDK loads later", async () => {
+    vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "test");
+    vi.stubEnv("VITE_POSTHOG_ALLOW_NON_PRODUCTION", "true");
+    const telemetry = await import("./posthog");
+    vi.spyOn(telemetry.posthog, "init").mockReturnValue(telemetry.posthog);
+    const capture = vi.spyOn(telemetry.posthog, "capture").mockReturnValue(undefined);
+    const occurredAt = new Date(Date.now() - 1500);
+    telemetry.initPostHog();
+    telemetry.capturePostHogSessionReady(occurredAt);
+    expect(capture).toHaveBeenCalledWith("app_session_ready", expect.any(Object), { timestamp: occurredAt });
+  });
+
   it("uses localStorage only and removes the legacy PostHog cookie", async () => {
     vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "test");
     vi.stubEnv("VITE_POSTHOG_ALLOW_NON_PRODUCTION", "true");

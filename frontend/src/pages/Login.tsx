@@ -1,7 +1,7 @@
 import { TURNSTILE_TOKEN_HEADER } from "../../../shared/turnstile";
 import { useTurnstile } from "../lib/use-turnstile";
 import TurnstileVerification from "../components/TurnstileVerification";
-import { useState, useRef, FormEvent } from "react";
+import { lazy, useState, useRef, FormEvent } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { ActionButton, Button, Input, Label } from "@cqu-moe/ui";
 import { Fingerprint } from "lucide-react";
@@ -18,9 +18,11 @@ import { getAuthEntry, type AuthEntry } from "../lib/api/auth-entry";
 import { usePasskeyLogin } from "../lib/use-flow-passkey";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import { useLoginCompletion } from "../lib/use-login-completion";
-import LegacyEmailVerification from "../components/LegacyEmailVerification";
-import Register from "./Register";
-import TwoFactorChallenge from "./TwoFactorChallenge";
+
+const LegacyEmailVerification = lazy(() => import("../components/LegacyEmailVerification"));
+const loadRegister = () => import("./Register");
+const Register = lazy(loadRegister);
+const TwoFactorChallenge = lazy(() => import("./TwoFactorChallenge"));
 
 type LoginStep = { entry: AuthEntry; email: string; challenge?: boolean };
 
@@ -68,6 +70,8 @@ export default function Login() {
       setError("");
       try {
         const selected = email.trim();
+        // Overlap the possible sign-up step with the email lookup.
+        void loadRegister().catch(() => {}); // React.lazy handles failures if registration is needed.
         const entry = await getAuthEntry(selected);
         setStep({ entry, email: selected });
       } catch {

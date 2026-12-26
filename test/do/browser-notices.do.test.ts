@@ -35,6 +35,14 @@ async function createAccount() {
   return { email, userId };
 }
 
+function readSetCookies(response: Response) {
+  return (response.headers as Headers & { getSetCookie(): string[] }).getSetCookie();
+}
+
+function noticeCookies(response: Response) {
+  return readSetCookies(response).filter(cookie => cookie.includes("browser_notice="));
+}
+
 /** Each call is a fresh browser login and therefore a fresh session. */
 async function login(email: string, userAgent: string, cookie = ""): Promise<Browser & { setCookies: string[] }> {
   const response = await withFakeResend(() => handler(new Request(`${ORIGIN}/api/v1/auth/sign-in/email`, {
@@ -42,7 +50,7 @@ async function login(email: string, userAgent: string, cookie = ""): Promise<Bro
     body: JSON.stringify({ email, password: "local-test-password" }),
   })));
   expect(response.status, await response.clone().text()).toBe(200);
-  const setCookies = (response.headers as Headers & { getSetCookie(): string[] }).getSetCookie();
+  const setCookies = readSetCookies(response);
   return { cookie: cookieHeader(response.headers), userId: "", email, setCookies };
 }
 
@@ -125,18 +133,66 @@ it("rolls the marker only for the signed-in account and never for anonymous requ
   const browser = await signInBrowser(account.email, CHROME);
   const started = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(started);
+  const prepare = vi.spyOn(env.DATABASE, "prepare");
   const expiry = async () => (await env.DATABASE.prepare("SELECT expiresAt FROM browser_notice_marker WHERE userId=?").bind(browser.userId).first<number>("expiresAt"))!;
   const initial = await expiry();
+  prepare.mockClear();
   const read = (cookie: string) => handler(new Request(`${ORIGIN}/api/v1/auth/get-session`, { headers: { cookie } }));
+  const markerQueries = () => prepare.mock.calls.map(([query]) => query).filter(query => query.includes("browser_notice_marker"));
   // A request the same day writes nothing.
-  expect((await read(browser.cookie)).status).toBe(200);
+  const sameDay = await read(browser.cookie);
+  expect(sameDay.status).toBe(200);
+  expect(markerQueries()).toEqual([expect.stringMatching(/^\s*SELECT /i)]);
+  expect(noticeCookies(sameDay)).toHaveLength(0);
   expect(await expiry()).toBe(initial);
   clock.mockReturnValue(started + 30 * 86_400_000);
-  expect((await read(browser.cookie)).status).toBe(200);
+  prepare.mockClear();
+  const renewed = await read(browser.cookie);
+  expect(renewed.status).toBe(200);
+  expect(markerQueries()).toEqual([
+    expect.stringMatching(/^\s*SELECT /i),
+    expect.stringContaining("UPDATE browser_notice_marker"),
+  ]);
+  expect(noticeCookies(renewed)).toHaveLength(1);
   expect(await expiry()).toBe(started + 30 * 86_400_000 + 90 * 86_400_000);
   clock.mockReturnValue(started + 31 * 86_400_000);
+  prepare.mockClear();
   expect((await read("")).status).toBe(200);
+  expect(markerQueries()).toHaveLength(0);
   expect(await expiry()).toBe(started + 30 * 86_400_000 + 90 * 86_400_000);
+});
+
+it("renews only after the marker passes the daily threshold", async () => {
+  const account = await createAccount();
+  const browser = await signInBrowser(account.email, CHROME);
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const threshold = now + 90 * 86_400_000 - 86_400_000;
+  const prepare = vi.spyOn(env.DATABASE, "prepare");
+  const read = () => handler(new Request(`${ORIGIN}/api/v1/auth/get-session`, { headers: { cookie: browser.cookie } }));
+  const noticeUpdates = () => prepare.mock.calls.map(([query]) => query)
+    .filter(query => query.includes("browser_notice_marker") && query.trimStart().startsWith("UPDATE"));
+  const setExpiry = (expiresAt: number) => env.DATABASE.prepare("UPDATE browser_notice_marker SET expiresAt=? WHERE userId=?")
+    .bind(expiresAt, browser.userId).run();
+  const storedExpiry = async () => (await env.DATABASE.prepare("SELECT expiresAt FROM browser_notice_marker WHERE userId=?")
+    .bind(browser.userId).first<number>("expiresAt"))!;
+
+  await setExpiry(threshold);
+  prepare.mockClear();
+  const atThreshold = await read();
+  expect(atThreshold.status).toBe(200);
+  expect(noticeUpdates()).toHaveLength(0);
+  expect(noticeCookies(atThreshold)).toHaveLength(0);
+  expect(await storedExpiry()).toBe(threshold);
+
+  await setExpiry(threshold - 1);
+  prepare.mockClear();
+  const belowThreshold = await read();
+  expect(belowThreshold.status).toBe(200);
+  expect(noticeUpdates()).toHaveLength(1);
+  expect(noticeCookieAttributes(readSetCookies(belowThreshold)))
+    .toContain("Max-Age=7776000");
+  expect(await storedExpiry()).toBe(now + 90 * 86_400_000);
 });
 
 it("expires markers at ninety days and treats the next login as new", async () => {
@@ -154,7 +210,7 @@ it("keeps the session cookie when the notice cookie is cleared on sign-out", asy
   const browser = await signInBrowser(account.email, CHROME);
   const response = await post("/sign-out", browser.cookie, {});
   expect(response.status).toBe(200);
-  const cookies = (response.headers as Headers & { getSetCookie(): string[] }).getSetCookie();
+  const cookies = readSetCookies(response);
   // The session is cleared and the marker list is untouched; neither header replaces the other.
   expect(cookies.filter(cookie => cookie.includes("session_token="))).toHaveLength(1);
   expect(cookies.filter(cookie => cookie.includes("browser_notice="))).toHaveLength(0);
@@ -165,8 +221,11 @@ it("leaves response headers alone when a read carries only lapsed markers", asyn
   const account = await createAccount();
   const browser = await signInBrowser(account.email, CHROME);
   await env.DATABASE.prepare("UPDATE browser_notice_marker SET expiresAt=? WHERE userId=?").bind(Date.now() - 1000, account.userId).run();
+  const prepare = vi.spyOn(env.DATABASE, "prepare");
   const read = await handler(new Request(`${ORIGIN}/api/v1/auth/get-session`, { headers: { cookie: browser.cookie } }));
-  expect((read.headers as Headers & { getSetCookie(): string[] }).getSetCookie().filter(cookie => cookie.includes("browser_notice="))).toHaveLength(0);
+  expect(noticeCookies(read)).toHaveLength(0);
+  expect(prepare.mock.calls.map(([query]) => query))
+    .not.toContainEqual(expect.stringMatching(/^UPDATE browser_notice_marker/));
 });
 
 it("writes a single audit event when the same browser signs in twice at once", async () => {

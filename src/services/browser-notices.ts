@@ -158,22 +158,28 @@ export async function renewBrowserNoticeMarker(env: Env, ctx: NoticeContext, use
   );
   const rows = await db
     .prepare(
-      `SELECT markerHash FROM browser_notice_marker
+      `SELECT markerHash, expiresAt FROM browser_notice_marker
     WHERE userId=? AND markerHash IN (${digests.map(() => "?").join(",")}) AND expiresAt>?`,
     )
     .bind(userId, ...digests, now)
-    .all<{ markerHash: string }>();
-  const live = new Set(rows.results.map((row) => row.markerHash));
-  if (!live.size) return;
-  const active = digests.findIndex((digest) => live.has(digest));
-  // At most one write per day keeps every authenticated read from turning into a D1 mutation.
-  const changed = await db
-    .prepare(
-      "UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>? AND expiresAt<?",
-    )
-    .bind(now + noticeLifetime, userId, digests[active], now, now + noticeLifetime - 86_400_000)
-    .run();
-  if (changed.meta.changes) await writeBrowserNoticeMarkers(ctx, orderedMarkers(markers, markers[active]));
+    .all<{ markerHash: string; expiresAt: number }>();
+  const live = new Map(rows.results.map(row => [row.markerHash, row.expiresAt]));
+  const renewalThreshold = now + noticeLifetime - 86_400_000;
+  // Only the first live marker in cookie order is eligible. Recheck expiry
+  // in SQL in case another request renewed or revoked it since the read.
+  for (const [index, digest] of digests.entries()) {
+    const expiresAt = live.get(digest);
+    if (expiresAt === undefined) continue;
+    if (expiresAt >= renewalThreshold) return;
+    const changed = await db
+      .prepare(
+        "UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>? AND expiresAt<?",
+      )
+      .bind(now + noticeLifetime, userId, digest, now, renewalThreshold)
+      .run();
+    if (changed.meta.changes) await writeBrowserNoticeMarkers(ctx, orderedMarkers(markers, markers[index]));
+    return;
+  }
 }
 
 export async function maintainBrowserNoticeMarkers(env: Env, now = Date.now()) {

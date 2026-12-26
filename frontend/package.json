@@ -16,7 +16,6 @@
     "@better-auth/passkey": "1.7.29",
     "@cqu-moe/theme": "file:.design/cqu-moe-theme-1.2.0.tgz",
     "@cqu-moe/ui": "file:.design/cqu-moe-ui-1.2.0.tgz",
-    "@posthog/react": "^1.11.0",
     "@simplewebauthn/browser": "13.3.0",
     "better-auth": "1.7.29",
     "lucide-react": "1.48.0",

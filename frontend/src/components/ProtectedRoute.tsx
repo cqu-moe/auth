@@ -1,10 +1,11 @@
-import AdminAuthentication from "./AdminAuthentication";
-import { ReactNode } from "react";
+import { lazy, type ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import SessionPending from "./SessionPending";
 import { authClient } from "../lib/auth-client";
 import { canAccessAdmin } from "../../../shared/user-roles";
 import { protectedLoginUrl } from "../lib/cqu-bind-continuation";
+
+const AdminAuthentication = lazy(() => import("./AdminAuthentication"));
 
 interface ProtectedRouteProps {
   children: ReactNode;

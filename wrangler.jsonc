@@ -25,7 +25,8 @@
     "directory": "./frontend/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": true
+    // Only public asset directories can skip the Worker. HTML and API routing stay in Hono.
+    "run_worker_first": ["/*", "!/assets/*", "!/brand/*"]
   },
 
   "r2_buckets": [{ "binding": "QUICKLOGIN_RELEASES", "bucket_name": "cqu-quicklogin-releases" }],
