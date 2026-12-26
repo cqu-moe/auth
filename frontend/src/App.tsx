@@ -15,7 +15,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import EmailVerificationGate from "./components/EmailVerificationGate";
 import AuthError from "./pages/AuthError";
 import NotFound from "./pages/NotFound";
-import { withTelemetry } from "./lib/deferred-telemetry";
+import { telemetryContext, withTelemetry } from "./lib/deferred-telemetry";
 import { loadAccount, loadAdmin, loadAuthorize, loadSchool, loadSecurity, preloadInitialRoute } from "./lib/route-loaders";
 import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-redirect";
 
@@ -126,8 +126,7 @@ function PostHogLifecycle() {
     if (isPending) return;
     const currentUserId = (session?.user as { id?: string } | undefined)?.id ?? null;
     const previous = previousUserId.current;
-    const ready = currentUserId && readyUserId.current !== currentUserId
-      ? { timestamp: new Date(), url: window.location.origin + window.location.pathname } : null;
+    const ready = currentUserId && readyUserId.current !== currentUserId ? telemetryContext() : null;
     if (ready) readyUserId.current = currentUserId;
     previousUserId.current = currentUserId;
     withTelemetry(sdk => {

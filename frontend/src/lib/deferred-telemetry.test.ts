@@ -72,8 +72,9 @@ it("initializes once after idle and preserves the order of early identity and se
   expect(telemetry.capturePostHogSessionReady.mock.invocationCallOrder[0]).toBeGreaterThan(login);
   expect(telemetry.capturePostHogSessionReady.mock.invocationCallOrder[0]).toBeLessThan(logout);
   expect(telemetry.capturePostHogSessionReady).toHaveBeenCalledWith(occurredAt, "/login");
-  expect(telemetry.posthog.captureException).toHaveBeenCalledWith(error);
-  expect(telemetry.posthog.captureException).toHaveBeenCalledWith(second);
+  const context = expect.objectContaining({ $current_url: location.origin + location.pathname, __authOccurredAt: expect.any(Number) });
+  expect(telemetry.posthog.captureException).toHaveBeenCalledWith(error, context);
+  expect(telemetry.posthog.captureException).toHaveBeenCalledWith(second, context);
   window.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: error }));
   await Promise.resolve();
   expect(telemetry.posthog.captureException).toHaveBeenCalledTimes(2);

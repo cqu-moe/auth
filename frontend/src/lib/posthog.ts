@@ -63,12 +63,17 @@ export function sanitizePostHogEvent<T extends EventLike>(event: T | null): T | 
     Object.assign(properties, { telemetry_version: 2, product: "auth", surface: "web", environment, release,
       ...(isTestEvent ? { is_test: true } : {}) });
   }
+  let timestamp = event.timestamp;
   if (event.event === "$exception") {
     Object.assign(properties, sanitizedExceptionProperties(source, "web"));
+    // captureException only accepts extra properties. Restore the event time
+    // here and keep the temporary field out of the outbound allowlist.
+    const occurredAt = source.__authOccurredAt;
+    if (typeof occurredAt === "number" && Number.isFinite(occurredAt)) timestamp = new Date(occurredAt);
   }
   // SDK-generated $set and $set_once may contain initial URLs and referrers.
   return { event: event.event, ...(event.uuid === undefined ? {} : { uuid: event.uuid }),
-    ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }), properties } as T;
+    ...(timestamp === undefined ? {} : { timestamp }), properties } as T;
 }
 
 export function identityTransition(

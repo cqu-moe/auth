@@ -8,8 +8,15 @@ export function withTelemetry(report: (sdk: Telemetry) => void | Promise<void>) 
   void ready?.then(sdk => sdk && report(sdk)).catch(() => {});
 }
 
+export function telemetryContext() {
+  return { timestamp: new Date(), url: window.location.origin + window.location.pathname };
+}
+
 export function reportAppError(error: unknown) {
-  withTelemetry(({ posthog }) => { posthog.captureException(error); });
+  const { timestamp, url } = telemetryContext();
+  withTelemetry(({ posthog }) => {
+    posthog.captureException(error, { $current_url: url, __authOccurredAt: timestamp.getTime() });
+  });
 }
 
 export function startTelemetry() {

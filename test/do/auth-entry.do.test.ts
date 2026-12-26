@@ -33,7 +33,11 @@ it("reads all login methods in one query and checks invitation policy only for a
     expect(await resolveAuthEntry(env.DATABASE, { email: current.user.email }))
       .toEqual({ next: "login", methods: ["password"] });
     expect(prepare).toHaveBeenCalledOnce();
-    expect(prepare.mock.calls[0]![0]).not.toContain(current.user.email);
+    const query = prepare.mock.calls[0]![0];
+    expect(query).not.toContain(current.user.email);
+    // The read itself must only return availability flags, even before API serialization.
+    expect(await env.DATABASE.prepare(query).bind(current.user.email).first())
+      .toEqual({ hasPassword: 1, hasPasskey: 0, hasTotp: 0 });
 
     prepare.mockClear();
     expect(await resolveAuthEntry(env.DATABASE, { email: "missing-entry@example.com" }))
