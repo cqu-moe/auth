@@ -2,10 +2,15 @@ import { PostHog, type CaptureOptions, type EventName, type Properties } from "p
 
 // Limit synchronous work using the recorder's size estimate. The SDK checks
 // the actual encoded size against its shared keepalive budget.
-const MAX_SYNC_SNAPSHOT_BYTES = 48 * 1024;
+const MAX_SYNC_SNAPSHOT_BYTES = 64 * 1024;
 
 class AuthPostHog extends PostHog {
   override capture(event: EventName, properties?: Properties | null, options?: CaptureOptions) {
+    // Exceptions used to drain with the batch on pagehide. The sanitized
+    // payload is bounded, so start its request even during a last-moment error.
+    if (event === "$exception") {
+      return super.capture(event, properties, { ...options, send_instantly: true });
+    }
     if (event !== "$snapshot") return super.capture(event, properties, options);
 
     // A short visit can end before async gzip finishes its first snapshot.
