@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://auth.cqu.moe/"}
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PostHog } from "posthog-js/dist/module.no-external";
 let PostHogClass: typeof PostHog;
@@ -72,6 +73,48 @@ function requestBody(body: unknown): Record<string, unknown> {
 }
 
 describe("real posthog-js event sanitization", () => {
+  it("serializes the original route and time for errors and sessions queued before navigation", async () => {
+    const instance = initClient();
+    const idle = vi.fn();
+    const original = location.href;
+    const occurredAt = new Date(Date.now() - 1500);
+    vi.stubGlobal("requestIdleCallback", idle);
+    vi.stubEnv("VITE_POSTHOG_ALLOW_NON_PRODUCTION", "true");
+    vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", token);
+    // Use the real SDK client above with a local, uncompressed transport.
+    vi.spyOn(instance, "init").mockReturnValue(instance);
+    vi.doMock("posthog-js", () => ({ default: instance }));
+    try {
+      const { startTelemetry, reportAppError, telemetryContext, withTelemetry } = await import("./deferred-telemetry");
+      history.replaceState(null, "", "/login?code=private-code#private-fragment");
+      startTelemetry();
+      vi.setSystemTime(occurredAt);
+      reportAppError(new Error("private-message"));
+      const ready = telemetryContext();
+      withTelemetry(sdk => sdk.capturePostHogSessionReady(ready.timestamp, ready.url));
+      vi.useRealTimers();
+      history.replaceState(null, "", "/settings");
+      idle.mock.calls[0][0]();
+      await vi.waitFor(() => {
+        const events = requests.filter(r => r.url.includes("/e/") && r.body)
+          .flatMap(r => requestBody(r.body).batch as RawEvent[]);
+        for (const name of ["$exception", "app_session_ready"]) {
+          expect(events.find(e => e.event === name)).toMatchObject({
+            timestamp: occurredAt.toISOString(),
+            properties: { $current_url: "https://auth.cqu.moe/login" },
+          });
+        }
+        expect(JSON.stringify(events)).not.toMatch(/private-|__authOccurredAt/);
+      });
+    } finally {
+      vi.useRealTimers();
+      vi.doUnmock("posthog-js");
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+      history.replaceState(null, "", original);
+    }
+  });
+
   it("sends source-map-ready frames and separates operations without sending error text", async () => {
     vi.stubGlobal("_posthogChunkIds", { "Error\n    at https://auth.cqu.moe/assets/index-abc123.js?token=private-token:1:1": "11111111-2222-4333-8444-555555555555" });
     const instance = initClient();

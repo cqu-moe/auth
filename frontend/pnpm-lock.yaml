@@ -23,9 +23,6 @@ importers:
       '@cqu-moe/ui':
         specifier: file:.design/cqu-moe-ui-1.2.0.tgz
         version: file:.design/cqu-moe-ui-1.2.0.tgz(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.0)(react@19.3.0)(redux@5.0.1)(typescript@5.9.3)
-      '@posthog/react':
-        specifier: ^1.11.0
-        version: 1.11.2(@types/react@19.3.0)(posthog-js@1.434.15(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@simplewebauthn/browser':
         specifier: 13.3.0
         version: 13.3.0
@@ -638,16 +635,6 @@ packages:
 
   '@posthog/plugin-utils@2.0.0':
     resolution: {integrity: sha512-PC94+3zeEQ2IkhiU+pskOIOEkAFKZvwVixvrwpRfy+cl4b6gkTuHN44vp5OeG5ndfQOLJQF5onx8/K7yZC3i1g==}
-
-  '@posthog/react@1.11.2':
-    resolution: {integrity: sha512-6iO+dbmm9x31lhnmxBWKJlI5iWaCRx9fsUfVyrYz2zRhG9QcUmQr22jj2DKK2zaWNTp1gO1GCE7VxiqBqYwTxA==}
-    peerDependencies:
-      '@types/react': '>=16.8.0'
-      posthog-js: '>=1.257.2'
-      react: '>=16.8.0'
-    peerDependenciesMeta:
-      '@types/react':
-        optional: true
 
   '@posthog/rollup-plugin@1.6.1':
     resolution: {integrity: sha512-oVViFAZnIT3YVPahXzvvZtsPHISWikoYpqF+Hb4YMvufeVmTeljhFeg/hH5Y7b9UYhYbbv0JE7UQRfeSZZ6R+A==}
@@ -3298,13 +3285,6 @@ snapshots:
   '@posthog/plugin-utils@2.0.0':
     dependencies:
       cross-spawn: 7.0.6
-
-  '@posthog/react@1.11.2(@types/react@19.3.0)(posthog-js@1.434.15(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
-    dependencies:
-      posthog-js: 1.434.15(@types/react@19.3.0)(react@19.3.0)
-      react: 19.3.0
-    optionalDependencies:
-      '@types/react': 19.3.0
 
   '@posthog/rollup-plugin@1.6.1(rollup@4.63.5)':
     dependencies:

@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 import { createOTP } from "@better-auth/utils/otp";
 import { base32 } from "@better-auth/utils/base32";
+import { resolveAuthEntry } from "../../src/services/auth-entry";
 import { createApiFixture } from "./api-fixture";
 
 it("routes an email to login without sending mail or creating a session", async () => {
@@ -21,6 +22,31 @@ it("routes an email to login without sending mail or creating a session", async 
   expect(body.data).toEqual({ next: "login", methods: ["password"] });
   expect(response.headers.get("set-cookie")).toBeNull();
   expect(send.mock.calls.map(call => String(call[0]))).not.toContain("https://api.resend.com/emails");
+});
+
+it("reads all login methods in one query and checks invitation policy only for a missing account", async () => {
+  const api = await createApiFixture();
+  const headers = await api.signIn("user");
+  const current = await api.request("/api/v1/auth/get-session", { headers }).then(r => r.json() as Promise<{ user: { email: string } }>);
+  const prepare = vi.spyOn(env.DATABASE, "prepare");
+  try {
+    expect(await resolveAuthEntry(env.DATABASE, { email: current.user.email }))
+      .toEqual({ next: "login", methods: ["password"] });
+    expect(prepare).toHaveBeenCalledOnce();
+    const query = prepare.mock.calls[0]![0];
+    expect(query).not.toContain(current.user.email);
+    // The read itself must only return availability flags, even before API serialization.
+    expect(await env.DATABASE.prepare(query).bind(current.user.email).first())
+      .toEqual({ hasPassword: 1, hasPasskey: 0, hasTotp: 0 });
+
+    prepare.mockClear();
+    expect(await resolveAuthEntry(env.DATABASE, { email: "missing-entry@example.com" }))
+      .toEqual({ next: "register", invitationRequired: true });
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(prepare.mock.calls[1]![0]).toContain("entitlement_config");
+  } finally {
+    prepare.mockRestore();
+  }
 });
 
 it("routes a new email to registration and reports the invitation policy", async () => {

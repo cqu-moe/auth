@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { useLocation } from "react-router-dom";
 import { ActionButton, PageHeader, Skeleton } from "@cqu-moe/ui";
 import { ShieldAlert } from "lucide-react";
@@ -7,29 +8,20 @@ import EntryFormPending from "./EntryFormPending";
 import { securityPageTitles } from "../lib/security-tasks";
 import AuthLayout from "./AuthLayout";
 import SettingsCard from "./SettingsCard";
-import AdminLayout, { AdminPage } from "../pages/Admin";
-import { UsersSkeleton, EntitlementsSkeleton, InvitationsSkeleton, OAuthClientsSkeleton } from "../features/admin/AdminSkeletons";
 import { AccountSkeleton, CquBindingSkeleton, QuickloginSkeleton } from "./SettingsSkeletons";
 import { BindingSkeleton } from "./BindingSkeleton";
-import { authClient } from "../lib/auth-client";
+import { loadAdmin } from "../lib/route-loaders";
 
-export function UsersRouteSkeleton() {
-  const { data: session } = authClient.useSession();
-  return <UsersSkeleton canEditQuota={(session?.user as { role?: string } | undefined)?.role === "superAdmin"} />;
-}
-
-export function AdminContentSkeleton() {
-  const { pathname } = useLocation();
-  if (pathname.endsWith("/presets")) return <AdminPage title="权益预设" description="维护能力预设与新用户默认权益。"><EntitlementsSkeleton /></AdminPage>;
-  if (pathname.endsWith("/invitations")) return <AdminPage title="注册邀请" description="生成与管理注册邀请码。"><InvitationsSkeleton /></AdminPage>;
-  if (pathname.endsWith("/oauth")) return <AdminPage title="OAuth 客户端" description="管理第三方应用的 OAuth 接入。"><OAuthClientsSkeleton /></AdminPage>;
-  return <AdminPage title="用户管理" description="查看用户、调整角色与封禁状态。"><UsersRouteSkeleton /></AdminPage>;
-}
+// A failed placeholder must not interrupt the login redirect for a signed-out visitor.
+const AdminPending = lazy(() => loadAdmin().then(
+  m => ({ default: m.AdminPending }),
+  () => ({ default: EntryFormPending }),
+));
 
 /** Only public layout and placeholders: never mounts a protected page or its requests. */
 export default function RouteSkeleton() {
   const { pathname, search } = useLocation();
-  if (pathname.startsWith("/admin")) return <AdminLayout><AdminContentSkeleton /></AdminLayout>;
+  if (pathname.startsWith("/admin")) return <Suspense fallback={<EntryFormPending />}><AdminPending /></Suspense>;
   if (pathname === "/settings/cqu") return <Layout>
     <PageHeader title="学校账号" />
     <div className="space-y-8">

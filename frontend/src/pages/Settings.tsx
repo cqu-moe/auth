@@ -1,6 +1,6 @@
 import { CquBindingSkeleton } from "../components/SettingsSkeletons";
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Link, Navigate, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ChevronDown, ExternalLink, Link2, LogIn, Mail, Settings2, Unlink } from "lucide-react";
 import { Alert, AlertDescription, Button, PageHeader } from "@cqu-moe/ui";
 import { authClient } from "../lib/auth-client";
@@ -11,7 +11,6 @@ import {
 import { clearBindProgress, progressStorage } from "../lib/cqu-bind-progress";
 import { openBindingEvents } from "../lib/api/binding-events";
 import Layout from "../components/Layout";
-import AccountProfileSection from "../components/AccountProfileSection";
 import SettingsCard from "../components/SettingsCard";
 import QuickloginSettings from "../components/quicklogin/QuickloginSettings";
 
@@ -483,29 +482,7 @@ function CquBindingSection({ requestedAction }: { requestedAction: string | null
   );
 }
 
-export default function Settings() {
-  const { data: session, refetch: refetchSession } = authClient.useSession();
-  const user = session?.user as { email?: string; name?: string } | undefined;
-  const location = useLocation();
-  const search = new URLSearchParams(location.search);
-
-  if (["cqu", "quicklogin", "quickloginDevice", "quickloginReconnect"].some((key) => search.has(key))) {
-    return <Navigate to={`/settings/cqu${location.search}${location.hash}`} replace />;
-  }
-
-  return (
-    <Layout>
-      <PageHeader title="账户" description="管理 CQU Moe 的昵称和登录邮箱。" />
-      <AccountProfileSection
-        name={user?.name ?? ""}
-        email={user?.email ?? ""}
-        onSessionRefresh={refetchSession}
-      />
-    </Layout>
-  );
-}
-
-export function SettingsCqu() {
+export default function SettingsCqu() {
   const location = useLocation();
   const search = new URLSearchParams(location.search);
   const currentDeviceHint = search.get("quickloginDevice") ?? undefined;

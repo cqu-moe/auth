@@ -1,6 +1,7 @@
 import posthog from "posthog-js";
 import "posthog-js/dist/exception-autocapture";
 import { sanitizedExceptionProperties } from "../../../shared/posthog-exception";
+import { isTestEvent, telemetryToken as token } from "./telemetry-config";
 
 type EventLike = {
   event: string;
@@ -62,12 +63,17 @@ export function sanitizePostHogEvent<T extends EventLike>(event: T | null): T | 
     Object.assign(properties, { telemetry_version: 2, product: "auth", surface: "web", environment, release,
       ...(isTestEvent ? { is_test: true } : {}) });
   }
+  let timestamp = event.timestamp;
   if (event.event === "$exception") {
     Object.assign(properties, sanitizedExceptionProperties(source, "web"));
+    // captureException only accepts extra properties. Restore the event time
+    // here and keep the temporary field out of the outbound allowlist.
+    const occurredAt = source.__authOccurredAt;
+    if (typeof occurredAt === "number" && Number.isFinite(occurredAt)) timestamp = new Date(occurredAt);
   }
   // SDK-generated $set and $set_once may contain initial URLs and referrers.
   return { event: event.event, ...(event.uuid === undefined ? {} : { uuid: event.uuid }),
-    ...(event.timestamp === undefined ? {} : { timestamp: event.timestamp }), properties } as T;
+    ...(timestamp === undefined ? {} : { timestamp }), properties } as T;
 }
 
 export function identityTransition(
@@ -86,9 +92,7 @@ export function identityTransition(
   };
 }
 
-const token = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN?.trim();
 const host = import.meta.env.VITE_POSTHOG_HOST?.trim() || "https://p.cqu.moe";
-const isTestEvent = !import.meta.env.PROD || (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("telemetry_test") === "1");
 const environment = import.meta.env.PROD ? "production" : import.meta.env.MODE === "test" ? "test" : "development";
 const release = import.meta.env.VITE_RELEASE?.trim() || "development";
 let initialized = false;
@@ -105,15 +109,7 @@ function clearLegacyPostHogCookie(projectToken: string): void {
 
 export function initPostHog(): boolean {
   if (initialized) return true;
-  if (!import.meta.env.PROD && import.meta.env.VITE_POSTHOG_ALLOW_NON_PRODUCTION !== "true") return false;
-  if (!token) {
-    if (import.meta.env.DEV) {
-      console.error(
-        "VITE_POSTHOG_PROJECT_TOKEN is not configured; PostHog events will be missed in this development build."
-      );
-    }
-    return false;
-  }
+  if (!token) return false;
 
   clearLegacyPostHogCookie(token);
   posthog.init(token, {
@@ -181,10 +177,6 @@ export function initPostHog(): boolean {
   return true;
 }
 
-export function isPostHogEnabled(): boolean {
-  return initialized;
-}
-
 export function syncPostHogIdentity(
   previousUserId: string | null | undefined,
   currentUserId: string | null
@@ -196,13 +188,14 @@ export function syncPostHogIdentity(
   if (action.identify) posthog.identify(action.identify);
 }
 
-export function capturePostHogSessionReady(): void {
+export function capturePostHogSessionReady(timestamp: Date, url: string): void {
   if (!initialized) return;
   posthog.capture("app_session_ready", {
+    $current_url: safeUrl(url),
     operation: "session",
     stage: "ready",
     outcome: "success",
-  });
+  }, { timestamp });
 }
 
 export async function syncPostHogReplay(pathname: string): Promise<void> {

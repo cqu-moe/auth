@@ -1,3 +1,4 @@
+import { authClient } from "../lib/auth-client";
 import { authenticateWithPasskey } from "../lib/passkey-operations";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -63,7 +64,7 @@ export default function RecentAuthentication() {
       const result = await response.json();
       setPassword("");
       if (result.code === "PASSWORD_RESET_REQUIRED") {
-        const session = await import("../lib/auth-client").then(({ authClient }) => authClient.getSession());
+        const session = await authClient.getSession();
         finish(false);
         const email = session.data?.user.email;
         window.dispatchEvent(new CustomEvent("auth:password-reset-required", { detail: { email, resetReason: result.message,

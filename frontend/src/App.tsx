@@ -1,12 +1,9 @@
 import { securityRequest } from "./lib/security-request";
 import { securityPageTitles } from "./lib/security-tasks";
 import RecoveryCodeDelivery from "./components/RecoveryCodeDelivery";
-import { PersonalSudoGate, SecurityOverview, SecurityDevices } from "./pages/AccountSecurity";
 import RecentAuthentication from "./components/RecentAuthentication";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { BrowserRouter, Routes, Route, Navigate, Outlet, matchPath, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { EntitlementsSkeleton, InvitationsSkeleton, OAuthClientsSkeleton } from "./features/admin/AdminSkeletons";
-import { UsersRouteSkeleton } from "./components/RouteSkeleton";
 import SessionPending from "./components/SessionPending";
 import { authClient } from "./lib/auth-client";
 import EntryLayout from "./components/EntryLayout";
@@ -18,22 +15,22 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import EmailVerificationGate from "./components/EmailVerificationGate";
 import AuthError from "./pages/AuthError";
 import NotFound from "./pages/NotFound";
-import AdminLayout, { AdminPage } from "./pages/Admin";
-import {
-  capturePostHogSessionReady,
-  syncPostHogIdentity,
-  syncPostHogReplay,
-} from "./lib/posthog";
+import { telemetryContext, withTelemetry } from "./lib/deferred-telemetry";
+import { loadAccount, loadAdmin, loadAuthorize, loadSchool, loadSecurity, preloadInitialRoute } from "./lib/route-loaders";
 import { sanitizePostLoginRedirect, withRedirectParam } from "./lib/post-login-redirect";
 
-const Settings = lazy(() => import("./pages/Settings"));
+const PersonalSudoGate = lazy(() => loadSecurity().then(m => ({ default: m.PersonalSudoGate })));
+const SecurityOverview = lazy(() => loadSecurity().then(m => ({ default: m.SecurityOverview })));
+const SecurityDevices = lazy(() => loadSecurity().then(m => ({ default: m.SecurityDevices })));
+const AdminLayout = lazy(() => loadAdmin().then(m => ({ default: m.AdminLayout })));
+const Account = lazy(loadAccount);
+const SettingsCqu = lazy(loadSchool);
 const SecurityPassword = lazy(() => import("./pages/SecurityPassword"));
 const SecurityActivity = lazy(() => import("./pages/SecurityActivity"));
 const Recover = lazy(() => import("./pages/Recover"));
-const OAuthAuthorize = lazy(() => import("./pages/OAuthAuthorize"));
+const OAuthAuthorize = lazy(loadAuthorize);
 const EmailProof = lazy(() => import("./pages/EmailProof"));
 
-const SettingsCqu = lazy(() => import("./pages/Settings").then(module => ({ default: module.SettingsCqu })));
 const ChangeEmail = lazy(() => import("./pages/ChangeEmail"));
 const CquBindWizard = lazy(() => import("./pages/CquBindWizard"));
 const TwoFactorSettings = lazy(() => import("./pages/TwoFactorSettings"));
@@ -41,6 +38,10 @@ const UsersSection = lazy(() => import("./features/admin/UsersSection").then(mod
 const EntitlementsSection = lazy(() => import("./features/admin/EntitlementsSection").then(module => ({ default: module.EntitlementsSection })));
 const InvitationsSection = lazy(() => import("./features/admin/InvitationsSection").then(module => ({ default: module.InvitationsSection })));
 const OAuthClientsSection = lazy(() => import("./features/admin/OAuthClientsSection").then(module => ({ default: module.OAuthClientsSection })));
+
+if (typeof window !== "undefined") {
+  void preloadInitialRoute(window.location.pathname)?.catch(() => {}); // React.lazy handles errors on render.
+}
 
 const pageTitles = {
   "/": "连接你的校园服务",
@@ -124,16 +125,18 @@ function PostHogLifecycle() {
   useEffect(() => {
     if (isPending) return;
     const currentUserId = (session?.user as { id?: string } | undefined)?.id ?? null;
-    syncPostHogIdentity(previousUserId.current, currentUserId);
-    if (currentUserId && readyUserId.current !== currentUserId) {
-      capturePostHogSessionReady();
-      readyUserId.current = currentUserId;
-    }
+    const previous = previousUserId.current;
+    const ready = currentUserId && readyUserId.current !== currentUserId ? telemetryContext() : null;
+    if (ready) readyUserId.current = currentUserId;
     previousUserId.current = currentUserId;
+    withTelemetry(sdk => {
+      sdk.syncPostHogIdentity(previous, currentUserId);
+      if (ready) sdk.capturePostHogSessionReady(ready.timestamp, ready.url);
+    });
   }, [isPending, session]);
 
   useEffect(() => {
-    void syncPostHogReplay(location.pathname);
+    withTelemetry(sdk => sdk.syncPostHogReplay(location.pathname));
   }, [location.pathname]);
 
   return null;
@@ -169,7 +172,7 @@ export default function App() {
               path="/settings"
               element={
                 <ProtectedRoute>
-                  <Settings />
+                  <Account />
                 </ProtectedRoute>
               }
             />
@@ -201,38 +204,10 @@ export default function App() {
               }
             >
               <Route index element={<Navigate to="/admin/users" replace />} />
-              <Route
-                path="users"
-                element={
-                  <AdminPage title="用户管理" description="查看用户、调整角色与封禁状态。">
-                    <Suspense fallback={<UsersRouteSkeleton />}><UsersSection /></Suspense>
-                  </AdminPage>
-                }
-              />
-              <Route
-                path="presets"
-                element={
-                  <AdminPage title="权益预设" description="维护能力预设与新用户默认权益。">
-                    <Suspense fallback={<EntitlementsSkeleton />}><EntitlementsSection /></Suspense>
-                  </AdminPage>
-                }
-              />
-              <Route
-                path="invitations"
-                element={
-                  <AdminPage title="注册邀请" description="生成与管理注册邀请码。">
-                    <Suspense fallback={<InvitationsSkeleton />}><InvitationsSection /></Suspense>
-                  </AdminPage>
-                }
-              />
-              <Route
-                path="oauth"
-                element={
-                  <AdminPage title="OAuth 客户端" description="管理第三方应用的 OAuth 接入。">
-                    <Suspense fallback={<OAuthClientsSkeleton />}><OAuthClientsSection /></Suspense>
-                  </AdminPage>
-                }
-              />
+              <Route path="users" element={<UsersSection />} />
+              <Route path="presets" element={<EntitlementsSection />} />
+              <Route path="invitations" element={<InvitationsSection />} />
+              <Route path="oauth" element={<OAuthClientsSection />} />
             </Route>
             <Route
               path="/oauth/authorize"
