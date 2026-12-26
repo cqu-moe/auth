@@ -1,4 +1,4 @@
-import posthog from "posthog-js";
+import { posthog } from "./posthog-client";
 import "posthog-js/dist/exception-autocapture";
 import { sanitizedExceptionProperties } from "../../../shared/posthog-exception";
 import { isTestEvent, telemetryToken as token } from "./telemetry-config";
@@ -120,6 +120,11 @@ export function initPostHog(): boolean {
     persistence: "localStorage",
     cross_subdomain_cookie: false,
     defaults: "2026-05-30",
+    // Replay already batches events. Send each chunk when the recorder flushes
+    // so pagehide cannot merge and synchronously re-compress queued requests.
+    request_batching: false,
+    // Older browsers would otherwise gzip even large chunks synchronously.
+    disable_compression: typeof CompressionStream !== "function",
     capture_pageview: false,
     capture_pageleave: false,
     capture_exceptions: {
