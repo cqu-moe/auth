@@ -4,7 +4,7 @@ import { makeSignature } from "better-auth/crypto";
 import { createAuth } from "../../src/auth";
 import { verifyQuickloginBearer } from "../../src/middleware/quicklogin-device-auth";
 import { QuickloginAccountClient } from "../../src/services/quicklogin/account-client";
-import { unlockDeviceSettings, accessTokenPayload, authorizeOfficialInstall, createOAuthFixture, openPasswordReset } from "./quicklogin-oauth-fixture";
+import { unlockDeviceSettings, accessTokenPayload, authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, type OAuthFixture } from "./quicklogin-oauth-fixture";
 import { createApiFixture, withFakeResend } from "./api-fixture";
 import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { verifyAuthAccessToken } from "../../src/services/auth-access-token";
@@ -148,19 +148,13 @@ it("cannot finish an in-flight refresh after the account grants are revoked", as
   expect(await outcome).toMatchObject({ stage: "refresh" });
 });
 
-it("introspection checks live offline grants and rejects incomplete or foreign authority", async () => {
-  const fixture = await createOAuthFixture(env);
-  const install = await authorizeOfficialInstall(fixture, { websiteSession: fixture.websiteSession });
-  const userId = fixture.websiteSession.userId;
-  await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(userId).run();
-  const offline = await install.refresh();
+async function quickloginIntrospection(fixture: OAuthFixture, token: string) {
   const auth = createAuth(env, new Request(env.BETTER_AUTH_URL));
   const { adapter } = await auth.$context;
   const clientId = env.QUICKLOGIN_CLIENT_ID;
   await adapter.update({ model: "oauthClient", where: [{ field: "clientId", value: clientId }], update: {
     clientSecret: await hashOAuthClientSecret("synthetic-introspection-secret"), tokenEndpointAuthMethod: "client_secret_basic", public: false,
   } });
-  const token = offline.request().headers.get("authorization")!.slice(7);
   const introspect = async () => {
     const result = await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/introspect`, {
       method: "POST", headers: { authorization: `Basic ${btoa(`${clientId}:synthetic-introspection-secret`)}`, "content-type": "application/x-www-form-urlencoded" },
@@ -168,6 +162,29 @@ it("introspection checks live offline grants and rejects incomplete or foreign a
     }));
     expect(result.status).toBe(200); return result.json();
   };
+  return { auth, adapter, clientId, introspect };
+}
+
+it("opaque introspection still resolves and checks the QuickLogin grant", async () => {
+  const fixture = await createOAuthFixture(env);
+  const { userId } = fixture.websiteSession;
+  const install = await authorizeWithOverrides(fixture, { websiteSession: fixture.websiteSession, omitResource: true });
+  const token = install.request().headers.get("authorization")!.slice(7);
+  expect(token).not.toContain(".");
+  const { introspect } = await quickloginIntrospection(fixture, token);
+  expect(await introspect()).toMatchObject({ active: true, sub: userId, ql_grant: expect.any(String) });
+  await new QuickloginAccountClient(env).revokeAllGrants(userId);
+  expect(await introspect()).toEqual({ active: false });
+});
+
+it("introspection checks live offline grants and rejects incomplete or foreign authority", async () => {
+  const fixture = await createOAuthFixture(env);
+  const install = await authorizeOfficialInstall(fixture, { websiteSession: fixture.websiteSession });
+  const userId = fixture.websiteSession.userId;
+  await env.DATABASE.prepare("DELETE FROM session WHERE userId = ?").bind(userId).run();
+  const offline = await install.refresh();
+  const token = offline.request().headers.get("authorization")!.slice(7);
+  const { auth, adapter, clientId, introspect } = await quickloginIntrospection(fixture, token);
   expect(await introspect()).toMatchObject({ active: true, sub: userId });
   const payload = accessTokenPayload(offline);
   for (const change of [{ scope: "openid offline_access" }, { scope: "openid cqu:quicklogin:device" },

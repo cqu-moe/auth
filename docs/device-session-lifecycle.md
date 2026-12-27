@@ -56,6 +56,43 @@ retain strict rotation without response replay.
 DPoP proof validation is handled separately at the resource request;
 introspection is an authenticated server-to-server authority check.
 
+## Introspection reads
+
+Auth creates a fresh adapter and revision snapshot for each HTTP request.
+Better Auth runs its schema check per adapter. The D1 rate-limit write
+still includes the revision guard. By default, the provider also checks
+the configured issuer resource on every adapter. With one D1 binding per
+Worker isolate, `resourceSeedScope: "process"` lets the provider remember
+successful insert-only initialization across adapters. A cold isolate
+checks the row and inserts it if missing. A warm isolate does not recreate
+a deleted row. JWT audience validation still looks up the resource in D1.
+
+Within one endpoint call, only complete client and session rows read by the
+same unique key are reused. The provider verifies the caller's credentials
+and the caller's right to introspect the token. The issuing client's approval
+and subsystem govern disclosure, even when the caller is a different client.
+The provider checks session expiry. Auth also checks strict expiry and that
+the session belongs to the subject. Auth reads the current user for the ban
+and role checks and still asks the Account DO to validate QuickLogin grants.
+No result of these checks carries over to another request.
+
+Opaque introspection skips rebuilding the capabilities that the response
+hook discards. After approval, one D1 batch reads the two binding statuses
+and the issuing subsystem's entitlement rows. Credentials take precedence
+over the address, followed by the unbound default.
+
+The [HTTP regression](../test/do/device-lifecycle.do.test.ts) counts D1
+executions after resource initialization. Each batch counts once. With
+Better Auth 1.7.29, an approved Calendar read takes 12 calls for either
+token format. Six cover revision, schema and rate limiting, five cover
+provider and device checks, and one reads the final claims.
+
+For a production comparison, match Schedule subrequest Ray IDs to Auth
+traces and group by client and token format. Compare successful requests
+against a matching pre-release sample for call count, duration of the union
+of D1 intervals per request, and time to first byte. Measure error rates
+over all attempts. Exclude token exchange and separate JWKS requests.
+
 ## Revocation scope
 
 - App-local logout destroys that app's local session. It does not invoke central

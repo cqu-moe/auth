@@ -5,6 +5,11 @@ import { cquBindAddresses, cquCredentials } from "../db/schema";
 export type CquBindStatus = "pending" | "active" | "revoked" | "deleting" | "unbound";
 export type CquBindKind = "direct" | "forward";
 
+// Older bound accounts can have credentials without an email-binding record.
+export function cquBindingStatus(credentials?: { status: string }, address?: { status: string }) {
+  return (credentials?.status ?? address?.status ?? "unbound") as CquBindStatus;
+}
+
 function parseForwardAddress(kind: string | null | undefined, value: string | null | undefined) {
   if (kind !== "forward" || !value) return undefined;
   try {
@@ -36,14 +41,12 @@ export async function getCquBinding(database: D1Database, userId: string) {
       .get(),
   ]);
 
-  // Older bound accounts can have credentials without an email-binding record.
-  const bindStatus = (credentials?.status ?? address?.status ?? "unbound") as CquBindStatus;
   const kind = address && (address.kind === "direct" || address.kind === "forward")
     ? address.kind as CquBindKind
     : undefined;
   return {
     token: address?.token,
-    bindStatus,
+    bindStatus: cquBindingStatus(credentials, address),
     kind,
     forwardAddress: parseForwardAddress(kind, address?.senderWhitelist),
   };
