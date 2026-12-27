@@ -7,37 +7,9 @@ import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { createApp } from "../../src/app";
 import { createAuth } from "../../src/auth";
 import { cookieHeader, withFakeResend } from "./api-fixture";
+import { measuredDatabase } from "./measured-database";
 import { pauseBatch } from "./pause-batch";
 import { accessTokenPayload, unlockDeviceSettings, authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
-
-// Count calls on the HTTP request only. A batch is one trip, independent of
-// statement count. Never record bound values or credentials.
-function measuredDatabase(source: D1Database) {
-  let calls = 0;
-  const originals = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
-  function wrap(stmt: D1PreparedStatement): D1PreparedStatement {
-    const proxy = new Proxy(stmt, { get(target, key) {
-      if (key === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
-      const method = Reflect.get(target, key);
-      if (typeof method !== "function") return method;
-      return (...args: unknown[]) => {
-        calls++;
-        return method.apply(target, args);
-      };
-    } });
-    originals.set(proxy, stmt);
-    return proxy;
-  }
-  const database = new Proxy(source, { get(target, key) {
-    if (key === "prepare") return (sql: string) => wrap(target.prepare(sql));
-    if (key === "batch") return (statements: D1PreparedStatement[]) => {
-      calls++;
-      return target.batch(statements.map(s => originals.get(s) ?? s));
-    };
-    return Reflect.get(target, key);
-  } });
-  return { database, count: () => calls };
-}
 
 const tokenFormats = ["opaque", "JWT"] as const;
 
