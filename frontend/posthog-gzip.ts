@@ -16,6 +16,13 @@ export function postHogGzip(): Plugin {
     name: "posthog-gzip",
     apply: "build",
     enforce: "pre",
+    // Vite normally emits workers as assets. PostHog only tags chunks and
+    // uploads and removes their maps, so keep this module in the same build.
+    load(id) {
+      if (!id.endsWith("/src/lib/posthog-gzip.worker.ts?url")) return;
+      const worker = this.emitFile({ type: "chunk", id: id.slice(0, -"?url".length) });
+      return `export default import.meta.ROLLUP_FILE_URL_${worker};`;
+    },
     transform(code, id) {
       const bundle = bundles.find(file => id.endsWith(`/${file}`));
       if (!bundle) return;
