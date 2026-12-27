@@ -148,7 +148,7 @@ export async function recordNewBrowserLogin(
  * it untouched. Runs on every authenticated read, including reads that do not
  * reach Better Auth's session-update write threshold.
  */
-export async function renewBrowserNoticeMarker(env: Env, ctx: NoticeContext, userId: string) {
+export async function prepareBrowserNoticeRenewal(env: Env, ctx: NoticeContext, userId: string) {
   const db = env.DATABASE;
   const markers = await readBrowserNoticeMarkers(ctx);
   if (!markers.length) return;
@@ -171,14 +171,15 @@ export async function renewBrowserNoticeMarker(env: Env, ctx: NoticeContext, use
     const expiresAt = live.get(digest);
     if (expiresAt === undefined) continue;
     if (expiresAt >= renewalThreshold) return;
-    const changed = await db
-      .prepare(
-        "UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>? AND expiresAt<?",
-      )
-      .bind(now + noticeLifetime, userId, digest, now, renewalThreshold)
-      .run();
-    if (changed.meta.changes) await writeBrowserNoticeMarkers(ctx, orderedMarkers(markers, markers[index]));
-    return;
+    return async (response: NoticeContext) => {
+      const changed = await db
+        .prepare(
+          "UPDATE browser_notice_marker SET expiresAt=? WHERE userId=? AND markerHash=? AND expiresAt>? AND expiresAt<?",
+        )
+        .bind(now + noticeLifetime, userId, digest, Date.now(), renewalThreshold)
+        .run();
+      if (changed.meta.changes) await writeBrowserNoticeMarkers(response, orderedMarkers(markers, markers[index]));
+    };
   }
 }
 
