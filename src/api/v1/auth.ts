@@ -1,5 +1,5 @@
 import { expireLegacyAuthCookies } from "../../services/auth-cookies";
-import { inheritAuthResetRevision } from "../../services/auth-reset-revision";
+import { inheritAuthResetRevision, prepareIntrospection } from "../../services/auth-reset-revision";
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createAuth } from "../../auth";
@@ -160,7 +160,11 @@ export function createAuthApi() {
       publicUrl.protocol = origin.protocol;
       publicUrl.host = origin.host;
       const request = new Request(publicUrl, c.req.raw);
-      inheritAuthResetRevision(c.env.DATABASE, c.req.raw, request);
+      if (operation.method === "POST" && operation.path === "/oauth2/introspect") {
+        await prepareIntrospection(c.env.DATABASE, c.req.raw, request);
+      } else {
+        inheritAuthResetRevision(c.env.DATABASE, c.req.raw, request);
+      }
       const auth = createAuth(c.env, request, lifecycleFromContext(c));
       const descriptor = authFlowDescriptor(operation.method, operation.path);
       const operationId = descriptor

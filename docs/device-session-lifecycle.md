@@ -59,8 +59,14 @@ introspection is an authenticated server-to-server authority check.
 ## Introspection reads
 
 Auth creates a fresh adapter and revision snapshot for each HTTP request.
-Better Auth runs its schema check per adapter. The D1 rate-limit write
-still includes the revision guard. By default, the provider also checks
+The introspection route reads the ordered table, view and index definitions
+alongside that revision. A binding can reuse a successful Better Auth schema
+check only for identical definitions in the same isolate. During a cold
+check each metadata batch also checks its own snapshot against the initial
+definitions. Failed checks and concurrent migrations cannot certify a new
+layout. The D1 rate-limit write still includes the revision guard.
+
+By default, the provider also checks
 the configured issuer resource on every adapter. With one D1 binding per
 Worker isolate, `resourceSeedScope: "process"` lets the provider remember
 successful insert-only initialization across adapters. A cold isolate
@@ -77,15 +83,20 @@ and role checks and still asks the Account DO to validate QuickLogin grants.
 No result of these checks carries over to another request.
 
 Opaque introspection skips rebuilding the capabilities that the response
-hook discards. After approval, one D1 batch reads the two binding statuses
-and the issuing subsystem's entitlement rows. Credentials take precedence
-over the address, followed by the unbound default.
+hook discards. For approved ordinary clients, one D1 batch reads the user
+again through the adapter, the two binding statuses and the issuing
+subsystem's entitlement rows. This catches a ban committed between the
+provider read and the final batch. QuickLogin checks the grant before
+reading claims separately. Credentials take precedence over the address,
+followed by the unbound default.
 
 The [HTTP regression](../test/do/device-lifecycle.do.test.ts) counts D1
 executions after resource initialization. Each batch counts once. With
-Better Auth 1.7.29, an approved Calendar read takes 12 calls for either
-token format. Six cover revision, schema and rate limiting, five cover
-provider and device checks, and one reads the final claims.
+Better Auth 1.7.29, an approved Calendar read takes eight calls for either
+token format on a warm binding. One reads the revision and schema, two
+enforce rate limiting, four validate the client and token, and one reads
+the final user and claims. A fresh schema check adds three metadata calls
+with the current migrations.
 
 For a production comparison, match Schedule subrequest Ray IDs to Auth
 traces and group by client and token format. Compare successful requests

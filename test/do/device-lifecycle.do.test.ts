@@ -13,7 +13,7 @@ import { accessTokenPayload, unlockDeviceSettings, authorizeOfficialInstall, aut
 
 const tokenFormats = ["opaque", "JWT"] as const;
 
-async function calendarIntrospection(kind: typeof tokenFormats[number]) {
+async function calendarIntrospection(kind: typeof tokenFormats[number], binding = env.DATABASE) {
   const fixture = await createOAuthFixture(env);
   const { userId } = fixture.websiteSession;
   await env.DATABASE.prepare(`INSERT INTO user_entitlement (user_id, subsystem, capability, value)
@@ -36,13 +36,16 @@ async function calendarIntrospection(kind: typeof tokenFormats[number]) {
   });
   const app = createApp();
   const basic = `Basic ${btoa(`${OTHER_CLIENT_ID}:local-client-secret`)}`;
-  const request = async ({ value = token, authorization = basic, source = env.DATABASE } = {}) => {
-    const { count, database } = measuredDatabase(source);
+  // Keep the binding identity stable across requests, just like a warm isolate.
+  const measured = measuredDatabase(binding);
+  const request = async ({ value = token, authorization = basic, source = measured.database } = {}) => {
+    const { count, database } = source === measured.database ? measured : measuredDatabase(source);
+    const start = count();
     const response = await app.fetch(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/introspect`, {
       method: "POST", headers: { authorization, "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: value, token_type_hint: "access_token" }),
     }), { ...env, DATABASE: database });
-    return { status: response.status, calls: count(), headers: response.headers, body: await response.json<Record<string, unknown>>() };
+    return { status: response.status, calls: count() - start, headers: response.headers, body: await response.json<Record<string, unknown>>() };
   };
   const introspect = async (value = token) => {
     const response = await request({ value });
@@ -103,7 +106,7 @@ describe("interactive device lifetime", () => {
 
     const { body: ordinary, calls, status } = await request();
     expect(status).toBe(200);
-    expect(calls).toBe(11);
+    expect(calls).toBe(8);
     expect(ordinary).toMatchObject({ active: true, sub: userId, client_id: OTHER_CLIENT_ID });
     expect(ordinary).not.toHaveProperty("user");
     expect(ordinary).not.toHaveProperty("caps");
@@ -111,17 +114,17 @@ describe("interactive device lifetime", () => {
 
     await updateClient({ skipConsent: true });
     for (let i = 0; i < 3; i++) {
-      // Warm provider. Both formats keep revision, schema and rate-limit
-      // checks (6 calls), native and device checks (5), then one claims batch.
+      // Revision + schema snapshot, two rate-limit calls, four provider
+      // reads and one final user/claims batch.
       const result = await request();
-      expect(result).toMatchObject({ status: 200, calls: 12, body: {
+      expect(result).toMatchObject({ status: 200, calls: 8, body: {
         active: true, caps: { calendar: { sync: true } }, cquBindStatus: "unbound",
       } });
       expect(result.body).not.toHaveProperty("caps.feed");
       expect(result.body).not.toHaveProperty("user");
     }
     await env.DATABASE.prepare("DELETE FROM user_entitlement WHERE user_id = ? AND subsystem = 'calendar'").bind(userId).run();
-    expect(await request()).toMatchObject({ status: 200, calls: 12, body: {
+    expect(await request()).toMatchObject({ status: 200, calls: 8, body: {
       active: true, caps: { calendar: { sync: false } },
     } });
 
@@ -149,10 +152,10 @@ describe("interactive device lifetime", () => {
     await updateClient({ skipConsent: true });
     expect(await introspect()).toMatchObject({ active: true });
     const invalid = await request({ value: "invalid-access-token" });
-    expect(invalid).toMatchObject({ status: 200, calls: 8 });
+    expect(invalid).toMatchObject({ status: 200, calls: 5 });
     expect(invalid.body).toEqual({ active: false });
     await updateClient({ disabled: true });
-    expect(await request()).toMatchObject({ status: 401, calls: 7 });
+    expect(await request()).toMatchObject({ status: 401, calls: 4 });
     await updateClient({ disabled: false });
     expect(await introspect()).toMatchObject({ active: true });
 
@@ -162,7 +165,7 @@ describe("interactive device lifetime", () => {
     const where = [{ field: "id", value: session!.id }];
     await adapter.update({ model: "session", where, update: { expiresAt: new Date(Date.now() - 60000) } });
     const expired = await request();
-    expect(expired).toMatchObject({ status: 200, calls: kind === "opaque" ? 9 : 10 });
+    expect(expired).toMatchObject({ status: 200, calls: kind === "opaque" ? 6 : 7 });
     expect(expired.body).toEqual({ active: false });
     await adapter.update({ model: "session", where, update: { expiresAt: session!.expiresAt } });
     expect(await introspect()).toMatchObject({ active: true });
@@ -212,17 +215,67 @@ describe("interactive device lifetime", () => {
     expect((await asResource()).body).toEqual({ active: false });
   });
 
-  it("introspection still validates the schema after resource initialization", async () => {
-    const { request, introspect } = await calendarIntrospection("opaque");
-    expect(await introspect()).toMatchObject({ active: true });
+  it.each(tokenFormats)("%s introspection rejects a ban committed just before the final claims batch", async kind => {
+    const barrier = pauseBatch(/user_entitlement/i);
+    const { request, updateClient, userId, auth } = await calendarIntrospection(kind, barrier.database);
+    const { adapter } = await auth.$context;
+    expect((await request()).body.active).toBe(true);
+    await updateClient({ skipConsent: true });
+    const pending = request();
+    try {
+      await Promise.race([barrier.arrived, pending.then(() => {
+        throw new Error("Expected the final claims batch");
+      })]);
+      await adapter.update({ model: "user", where: [{ field: "id", value: userId }], update: { banned: true } });
+    } finally {
+      barrier.resume();
+    }
+    expect((await pending).body).toEqual({ active: false });
+    expect((await request()).body).toEqual({ active: false });
+  });
+
+  it.each(tokenFormats)("%s introspection checks each binding and detects schema drift without a revision bump", async kind => {
+    const { request, updateClient } = await calendarIntrospection(kind);
+    await updateClient({ skipConsent: true });
+    expect(await request()).toMatchObject({ status: 200, calls: 11, body: { active: true } });
+    expect(await request()).toMatchObject({ status: 200, calls: 8 });
+    expect(await request({ source: env.DATABASE })).toMatchObject({ status: 200, calls: 11 });
     // A table the endpoint itself never uses must still be checked by Better Auth.
+    await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN publicKey TO missingKey").run();
+    try {
+      expect((await request()).status).toBe(500);
+      expect((await request()).status).toBe(500);
+    } finally {
+      await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN missingKey TO publicKey").run();
+    }
+    expect(await request()).toMatchObject({ status: 200, body: { active: true } });
+    expect(await request()).toMatchObject({ status: 200, calls: 8 });
+  });
+
+  it("never certifies the wrong schema when a migration overlaps the native check", async () => {
+    const barrier = pauseBatch(/pragma_table_info/i);
+    const { request, updateClient } = await calendarIntrospection("opaque", barrier.database);
+    await updateClient({ skipConsent: true });
+    await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN publicKey TO missingKey").run();
+    const pending = request();
+    try {
+      await Promise.race([barrier.arrived, pending.then(() => {
+        throw new Error("Expected the native column check");
+      })]);
+    } finally {
+      await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN missingKey TO publicKey").run();
+      barrier.resume();
+    }
+    // The column check can now see a good schema. It must never mark the
+    // incomplete definition observed at request start as good.
+    await pending;
     await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN publicKey TO missingKey").run();
     try {
       expect((await request()).status).toBe(500);
     } finally {
       await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN missingKey TO publicKey").run();
     }
-    expect(await introspect()).toMatchObject({ active: true });
+    expect(await request()).toMatchObject({ status: 200, body: { active: true } });
   });
 
   it("introspection rejects a stale revision at the rate-limit write", async () => {
@@ -259,7 +312,7 @@ describe("interactive device lifetime", () => {
     expect(await introspect()).toMatchObject({ active: true });
     expect(await env.DATABASE.prepare("SELECT count FROM rateLimit").first("count")).toBe(6000);
     const limited = await request();
-    expect(limited).toMatchObject({ status: 429, calls: 7 });
+    expect(limited).toMatchObject({ status: 429, calls: 4 });
     expect(Number(limited.headers.get("x-retry-after"))).toBeGreaterThan(0);
     expect(limited.body).not.toHaveProperty("active");
   });

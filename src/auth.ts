@@ -17,7 +17,7 @@ import { sessionRateLimit } from "./services/session-rate-limit";
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
 import { administratorRoles, adminFactorRemovalGuard } from "./services/admin-roles";
-import { authDatabase, includeAuthAccount } from "./services/auth-reset-revision";
+import { authDatabase, confirmIntrospectionSchema, hasValidatedIntrospectionSchema, includeAuthAccount } from "./services/auth-reset-revision";
 import {
   bindPasskeyLogin,
   enforcePasskeyRegistration,
@@ -125,8 +125,8 @@ export function createAuth(env: Env, request: Request, lifecycle?: Lifecycle) {
   const database = authDatabase(env.DATABASE, request, adminFactorRemovalGuard);
   const quickloginConsentReference = createQuickloginConsentReference(env);
   const { revoke: revokeDeviceGrants, plugin: deviceRevocation } = deviceGrantRevocation(env);
-  const oauthAuthority = async (adapter: OAuthTokenAdapter, payload: Record<string, unknown>) => {
-    try { return await currentDeviceAuthority(adapter, payload, env); }
+  const oauthAuthority = async (adapter: OAuthTokenAdapter, payload: Record<string, unknown>, purpose?: "introspection") => {
+    try { return await currentDeviceAuthority(adapter, payload, env, purpose); }
     catch (error) {
       if (error instanceof QuickloginAccountClientError && ["FORBIDDEN", "DEVICE_REVOKED"].includes(error.code)) return null;
       throw error;
@@ -279,7 +279,7 @@ export function createAuth(env: Env, request: Request, lifecycle?: Lifecycle) {
             if (ctx.path !== "/oauth2/introspect") return;
             const result = ctx.context.returned as Record<string, unknown> | undefined;
             if (!result || result.active !== true) return;
-            const authority = await oauthAuthority(ctx.context.adapter, result);
+            const authority = await oauthAuthority(ctx.context.adapter, result, "introspection");
             if (!authority) return ctx.json({ active: false });
             const { user, client } = authority;
             const sub = subsystemForAccessToken({ user, metadata: client.metadata });
@@ -290,6 +290,7 @@ export function createAuth(env: Env, request: Request, lifecycle?: Lifecycle) {
             delete response.caps;
             delete response.cquBindStatus;
             if (!client.skipConsent || !sub) return ctx.json(response);
+            if (authority.kind === "oauth" && authority.claims) return ctx.json({ ...response, ...authority.claims });
             return ctx.json({ ...response, ...await introspectionClaims(env.DATABASE, user, sub) });
           }),
           before: createAuthMiddleware(async (ctx) => {
@@ -387,6 +388,7 @@ export function createAuth(env: Env, request: Request, lifecycle?: Lifecycle) {
               }
             }
             if (ctx.path === "/oauth2/introspect") {
+              if (ctx.context.checkSchema) confirmIntrospectionSchema(env.DATABASE, request);
               return { context: { body: ctx.body, query: ctx.query,
                 context: { adapter: { findOne: introspectionFindOne(ctx.context.adapter) } },
               } };
@@ -531,6 +533,7 @@ export function createAuth(env: Env, request: Request, lifecycle?: Lifecycle) {
         trustedOrigins: [],
         advanced: {
           ...isolatedAuthCookies(env.BETTER_AUTH_URL),
+          ...(hasValidatedIntrospectionSchema(request) ? { database: { validateSchema: false } } : {}),
           ...(sessionRead ? { database: { joins: true, validateSchema: !checkedSessionSchemas.has(env.DATABASE) } } : {}),
         },
         rateLimit: {
