@@ -7,43 +7,9 @@ import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
 import { createApp } from "../../src/app";
 import { createAuth } from "../../src/auth";
 import { cookieHeader, withFakeResend } from "./api-fixture";
+import { measuredDatabase } from "./measured-database";
 import { pauseBatch } from "./pause-batch";
 import { accessTokenPayload, unlockDeviceSettings, authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
-
-// Count calls on the HTTP request only. A batch is one trip, independent of
-// statement count. Never record bound values or credentials.
-function measuredDatabase(source: D1Database) {
-  let calls = 0;
-  let afterUserRead: (() => Promise<void>) | undefined;
-  const originals = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
-  function wrap(stmt: D1PreparedStatement, userRead: boolean): D1PreparedStatement {
-    const proxy = new Proxy(stmt, { get(target, key) {
-      if (key === "bind") return (...values: unknown[]) => wrap(target.bind(...values), userRead);
-      const method = Reflect.get(target, key);
-      if (typeof method !== "function") return method;
-      return (...args: unknown[]) => {
-        calls++;
-        if (userRead && key === "all" && afterUserRead) {
-          const hook = afterUserRead;
-          afterUserRead = undefined;
-          return target.all().then(async result => { await hook(); return result; });
-        }
-        return method.apply(target, args);
-      };
-    } });
-    originals.set(proxy, stmt);
-    return proxy;
-  }
-  const database = new Proxy(source, { get(target, key) {
-    if (key === "prepare") return (sql: string) => wrap(target.prepare(sql), /from "user"\s/i.test(sql));
-    if (key === "batch") return (statements: D1PreparedStatement[]) => {
-      calls++;
-      return target.batch(statements.map(s => originals.get(s) ?? s));
-    };
-    return Reflect.get(target, key);
-  } });
-  return { database, count: () => calls, afterNextUserRead(hook: () => Promise<void>) { afterUserRead = hook; } };
-}
 
 const tokenFormats = ["opaque", "JWT"] as const;
 
@@ -86,7 +52,7 @@ async function calendarIntrospection(kind: typeof tokenFormats[number], binding 
     expect(response.status).toBe(200);
     return response.body;
   };
-  return { auth, userId, updateClient, request, introspect, afterNextUserRead: measured.afterNextUserRead };
+  return { auth, userId, updateClient, request, introspect };
 }
 
 beforeAll(async () => applyD1Migrations(env.DATABASE, env.TEST_MIGRATIONS));
@@ -249,15 +215,22 @@ describe("interactive device lifetime", () => {
     expect((await asResource()).body).toEqual({ active: false });
   });
 
-  it("opaque introspection rejects a ban committed after the provider read the user", async () => {
-    const { request, updateClient, userId, auth, afterNextUserRead } = await calendarIntrospection("opaque");
-    await updateClient({ skipConsent: true });
+  it.each(tokenFormats)("%s introspection rejects a ban committed just before the final claims batch", async kind => {
+    const barrier = pauseBatch(/user_entitlement/i);
+    const { request, updateClient, userId, auth } = await calendarIntrospection(kind, barrier.database);
     const { adapter } = await auth.$context;
     expect((await request()).body.active).toBe(true);
-    afterNextUserRead(async () => {
+    await updateClient({ skipConsent: true });
+    const pending = request();
+    try {
+      await Promise.race([barrier.arrived, pending.then(() => {
+        throw new Error("Expected the final claims batch");
+      })]);
       await adapter.update({ model: "user", where: [{ field: "id", value: userId }], update: { banned: true } });
-    });
-    expect((await request()).body).toEqual({ active: false });
+    } finally {
+      barrier.resume();
+    }
+    expect((await pending).body).toEqual({ active: false });
     expect((await request()).body).toEqual({ active: false });
   });
 

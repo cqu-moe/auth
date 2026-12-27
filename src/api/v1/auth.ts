@@ -3,6 +3,7 @@ import { inheritAuthResetRevision, prepareIntrospection } from "../../services/a
 import { Hono, type Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { createAuth } from "../../auth";
+import { lifecycleFromContext } from "../../lib/request-lifecycle";
 import type { HonoEnv } from "../../types";
 import { AUTH_OPERATIONS } from "../auth-operations.generated";
 import {
@@ -164,7 +165,7 @@ export function createAuthApi() {
       } else {
         inheritAuthResetRevision(c.env.DATABASE, c.req.raw, request);
       }
-      const auth = createAuth(c.env, request);
+      const auth = createAuth(c.env, request, lifecycleFromContext(c));
       const descriptor = authFlowDescriptor(operation.method, operation.path);
       const operationId = descriptor
         ? captureAuthFlowStarted(c, descriptor.flow, {

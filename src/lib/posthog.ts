@@ -1,6 +1,7 @@
 import { PostHog, type EventMessage } from "posthog-node";
 import type { Context } from "hono";
 import type { HonoEnv } from "../types";
+import { lifecycleFromContext, type Lifecycle } from "./request-lifecycle";
 import { sanitizedExceptionProperties } from "../../shared/posthog-exception";
 
 type TelemetryEnv = {
@@ -9,10 +10,6 @@ type TelemetryEnv = {
   ENVIRONMENT?: string;
   POSTHOG_ENABLED?: string;
   RELEASE?: string;
-};
-
-type Lifecycle = {
-  waitUntil(promise: Promise<unknown>): void;
 };
 
 const REDACTED = "[redacted]";
@@ -309,14 +306,6 @@ export function captureAuthFlowFinished(
     },
     options.distinctId
   );
-}
-
-function lifecycleFromContext(c: Context<HonoEnv>): Lifecycle | undefined {
-  try {
-    return c.executionCtx;
-  } catch {
-    return undefined;
-  }
 }
 
 export function captureHonoEvent(
