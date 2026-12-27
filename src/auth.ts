@@ -42,7 +42,7 @@ import {
   renderPasswordResetEmail,
   renderVerificationEmail,
 } from "./services/auth-emails";
-import { resolveCaps, subsystemForAccessToken } from "./services/entitlements";
+import { resolveCaps, resolveSessionCaps, subsystemForAccessToken } from "./services/entitlements";
 import { isolatedAuthCookies } from "./services/auth-cookies";
 import { enforceFirstPartyConsent } from "./services/first-party-consent";
 import { currentDeviceAuthority } from "./services/device-authority";
@@ -110,8 +110,13 @@ const supersededEmailProofs = new Set([
   "/send-verification-email",
 ]);
 
+// Each request builds a fresh adapter. Reuse only a successful schema check
+// for the same binding in this isolate, never the adapter or any user data.
+const checkedSessionSchemas = new WeakSet<D1Database>();
+
 export function createAuth(env: Env, request: Request) {
   const urls = authUrls(env.BETTER_AUTH_URL);
+  const sessionRead = request.method === "GET" && new URL(request.url).pathname === `${urls.basePath}/get-session`;
   const quickloginConsentReference = createQuickloginConsentReference(env);
   const { revoke: revokeDeviceGrants, plugin: deviceRevocation } = deviceGrantRevocation(env);
   const oauthAuthority = async (adapter: OAuthTokenAdapter, payload: Record<string, unknown>) => {
@@ -285,6 +290,8 @@ export function createAuth(env: Env, request: Request) {
             });
           }),
           before: createAuthMiddleware(async (ctx) => {
+            // Better Auth awaits schema validation before running endpoint hooks.
+            if (sessionRead && ctx.context.checkSchema) checkedSessionSchemas.add(env.DATABASE);
             if (supersededEmailProofs.has(ctx.path)) {
               throw new APIError("BAD_REQUEST",{code:"EMAIL_PROOF_FLOW_REQUIRED",message:"请在注册或登录页面重新申请邮箱验证"});
             }
@@ -500,15 +507,17 @@ export function createAuth(env: Env, request: Request) {
           // 拿到已组装好的 {user, session}(含 admin 的 role),再追加 caps。
           // 返回值会"完全替换" get-session 响应体,故必须显式回传 user+session。
           customSession(async ({ user, session }) => {
-            const caps = await resolveCaps(env.DATABASE, user.id);
-            delete (caps as any).cqu; // 不向 SPA 会话披露 quicklogin;设置页改用 GET /api/cqu/quicklogin 专门读写
+            const caps = await resolveSessionCaps(env.DATABASE, user);
             return { user, session, caps };
           }),
         ],
         // OAuth redirects do not grant sibling websites account-mutation trust.
         // The configured Auth origin is already included by Better Auth.
         trustedOrigins: [],
-        advanced: isolatedAuthCookies(env.BETTER_AUTH_URL),
+        advanced: {
+          ...isolatedAuthCookies(env.BETTER_AUTH_URL),
+          ...(sessionRead ? { database: { joins: true, validateSchema: !checkedSessionSchemas.has(env.DATABASE) } } : {}),
+        },
         rateLimit: {
           enabled: true,
           window: 60,

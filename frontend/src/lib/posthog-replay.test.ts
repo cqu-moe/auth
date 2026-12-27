@@ -10,6 +10,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.doUnmock("posthog-js/dist/posthog-recorder");
 });
@@ -30,7 +31,10 @@ it("waits for the recorder module before enabling recording", async () => {
   const loading = sync("/login");
   expect(start).not.toHaveBeenCalled();
   await loading;
-  expect(start).toHaveBeenCalledWith(true);
+  expect(start).toHaveBeenNthCalledWith(1, { url_trigger: true, event_trigger: true });
+  // If remote settings haven't arrived yet the linked-flag override must
+  // still be registered, or a pending flag can hold all replay indefinitely.
+  expect(start).toHaveBeenNthCalledWith(2, { linked_flag: true });
 });
 
 it("keeps recording stopped when disabled while the module is loading", async () => {
@@ -39,6 +43,17 @@ it("keeps recording stopped when disabled while the module is loading", async ()
   const loading = sync("/login");
   await sync("");
   await loading;
+  expect(stop).toHaveBeenCalledOnce();
+  expect(start).not.toHaveBeenCalled();
+});
+
+it("rechecks the recording boundary after yielding between import and the first snapshot", async () => {
+  vi.doMock("posthog-js/dist/posthog-recorder", () => ({}));
+  const { sync, start, stop } = await telemetry();
+  const onYield = vi.fn(() => sync(""));
+  vi.stubGlobal("scheduler", { yield: onYield });
+  await sync("/login");
+  expect(onYield).toHaveBeenCalledOnce();
   expect(stop).toHaveBeenCalledOnce();
   expect(start).not.toHaveBeenCalled();
 });

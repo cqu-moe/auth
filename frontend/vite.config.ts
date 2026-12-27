@@ -4,6 +4,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { themeInitScript } from '@cqu-moe/theme'
 import { staticAssetHeaders } from './asset-headers'
+import { postHogGzip } from './posthog-gzip'
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env }
@@ -13,6 +14,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      postHogGzip(),
       {
         name: 'theme-init',
         transformIndexHtml: () => [

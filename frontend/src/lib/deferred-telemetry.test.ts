@@ -51,6 +51,8 @@ it("keeps the entry test flag when navigation happens before the SDK import", as
 });
 
 it("initializes once after idle and preserves the order of early identity and session events", async () => {
+  const onYield = vi.fn(async () => {});
+  vi.stubGlobal("scheduler", { yield: onYield });
   const { idle, startTelemetry, withTelemetry } = await setup();
   startTelemetry();
   withTelemetry(sdk => sdk.syncPostHogIdentity(undefined, "first"));
@@ -67,6 +69,7 @@ it("initializes once after idle and preserves the order of early identity and se
   idle.mock.calls[0][0]();
   await vi.waitFor(() => expect(telemetry.syncPostHogIdentity).toHaveBeenCalledTimes(2));
   expect(telemetry.initPostHog).toHaveBeenCalledOnce();
+  expect(onYield).toHaveBeenCalledBefore(telemetry.initPostHog);
   expect(telemetry.syncPostHogIdentity.mock.calls).toEqual([[undefined, "first"], ["first", null]]);
   const [login, logout] = telemetry.syncPostHogIdentity.mock.invocationCallOrder;
   expect(telemetry.capturePostHogSessionReady.mock.invocationCallOrder[0]).toBeGreaterThan(login);

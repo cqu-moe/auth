@@ -2,6 +2,7 @@ import { posthog } from "./posthog-client";
 import "posthog-js/dist/exception-autocapture";
 import { sanitizedExceptionProperties } from "../../../shared/posthog-exception";
 import { isTestEvent, telemetryToken as token } from "./telemetry-config";
+import { yieldToBrowser } from "./yield-to-browser";
 
 type EventLike = {
   event: string;
@@ -152,7 +153,11 @@ export function initPostHog(): boolean {
       maskTextSelector: "*",
       maskTextFn: () => REDACTED,
       maskAllElementAttributes: true,
-      blockSelector: "img,picture,svg,video,audio,canvas,iframe,[data-sensitive],[data-ph-no-capture]",
+      // Auth styles live in <head>. Injected shadow trees can embed megabytes
+      // of font data in <style>, which rrweb would serialize even with text masking.
+      blockSelector: "img,picture,svg,video,audio,canvas,iframe,[data-sensitive],[data-ph-no-capture],style:not(head > style)",
+      // Let rrweb inline the large linked stylesheet during idle time.
+      inlineStylesheetBudgetRules: 64,
       slimDOMOptions: "all",
       collectFonts: false,
       captureJsonLd: false,
@@ -210,9 +215,19 @@ export async function syncPostHogReplay(pathname: string): Promise<void> {
     posthog.stopSessionRecording();
     return;
   }
+  if (posthog.sessionRecordingStarted()) return;
   try {
     await import("posthog-js/dist/posthog-recorder");
-    if (replayRequested) posthog.startSessionRecording(true);
+    await yieldToBrowser();
+    if (!replayRequested || posthog.sessionRecordingStarted()) return;
+    // The sampling and linked-flag overrides each force a full snapshot.
+    // sampleRate already covers every visit. Only force a flag when the
+    // recorder isn't sending yet (including when config is still in flight).
+    posthog.startSessionRecording({ url_trigger: true, event_trigger: true });
+    const status = posthog.sessionRecording?.status;
+    if (status !== "active" && status !== "sampled") {
+      posthog.startSessionRecording({ linked_flag: true });
+    }
   } catch {
     posthog.captureException(new Error("Session recorder could not be loaded"), { operation: "load_recorder" });
   }

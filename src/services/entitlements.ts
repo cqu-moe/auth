@@ -198,16 +198,31 @@ export function presetToItems(name: string): Item[] | null {
   return items;
 }
 
+function readEntitlements(db: D1Database, userId: string) {
+  return drizzle(db).select().from(userEntitlement)
+    .where(eq(userEntitlement.userId, userId)).all();
+}
+
+export async function resolveSessionCaps(
+  db: D1Database,
+  user: { id: string; role?: string | null }
+): Promise<Caps> {
+  // The admin plugin adds role to the freshly authenticated user.
+  const caps = user.role === undefined
+    ? await resolveCaps(db, user.id)
+    : rowsToCaps(await readEntitlements(db, user.id), undefined, user.role);
+  delete caps.cqu; // QuickLogin capabilities are outside the SPA session.
+  return caps;
+}
+
 export async function resolveCaps(
   db: D1Database,
   userId: string,
   only?: Subsystem
 ): Promise<Caps> {
-  const database = drizzle(db);
   const [rows, user] = await Promise.all([
-    database.select().from(userEntitlement)
-      .where(eq(userEntitlement.userId, userId)).all(),
-    database.select({ role: userTable.role })
+    readEntitlements(db, userId),
+    drizzle(db).select({ role: userTable.role })
       .from(userTable)
       .where(eq(userTable.id, userId))
       .get(),
@@ -223,12 +238,7 @@ export async function resolveCapsForRpc(
   db: D1Database,
   userId: string
 ): Promise<{ calendar: CalendarCaps } | null> {
-  const rows = await drizzle(db)
-    .select()
-    .from(userEntitlement)
-    .where(eq(userEntitlement.userId, userId))
-    .all();
-  return rowsToCapsForRpc(rows);
+  return rowsToCapsForRpc(await readEntitlements(db, userId));
 }
 
 // ── DB 预设与默认权益 ────────────────────────────────────────────────────────
