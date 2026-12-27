@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
+import { createApp } from "../../src/app";
 import { createApiFixture } from "./api-fixture";
 
 async function queriesDuring(run: () => Promise<void>) {
@@ -25,8 +26,17 @@ type SessionBody = {
 it("checks the schema once, then joins the current user without repeating the role query", async () => {
   const fixture = await createApiFixture();
   const headers = await fixture.signIn("user");
+  // Give this test a fresh binding identity even if other tests read a session first.
+  const database = new Proxy(env.DATABASE, {
+    get(db, key) {
+      const value = Reflect.get(db, key);
+      return typeof value === "function" ? value.bind(db) : value;
+    },
+  });
+  const app = createApp();
+  const request = () => app.request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers }, { ...env, DATABASE: database });
   const read = async () => {
-    const response = await fixture.request("/api/v1/auth/get-session", { headers });
+    const response = await request();
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ user: { id: expect.any(String) }, caps: expect.any(Object) });
   };
@@ -39,7 +49,7 @@ it("checks the schema once, then joins the current user without repeating the ro
     return prepare(sql);
   });
   try {
-    const failed = await fixture.request("/api/v1/auth/get-session", { headers });
+    const failed = await request();
     expect(failed.status).toBe(500);
     expect(failed.headers.has("set-auth-jwt")).toBe(false);
   } finally {
