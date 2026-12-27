@@ -11,7 +11,7 @@ function failPending() {
 export function gzipInWorker(input: string): Promise<Blob | null> {
   return new Promise(resolve => {
     const id = nextId++;
-    const timer = window.setTimeout(failPending, 5000);
+    const timer = window.setTimeout(() => pending.get(id)?.(null), 5000);
     pending.set(id, blob => {
       window.clearTimeout(timer);
       pending.delete(id);

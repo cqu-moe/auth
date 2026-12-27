@@ -34,6 +34,23 @@ it("shares the worker across encoders and matches out-of-order results", async (
   expect(worker.terminate).toHaveBeenCalledOnce();
 });
 
+it("does not send newer jobs back to the main thread when one times out", async () => {
+  vi.useFakeTimers();
+  const worker = mockWorker();
+  const slow = gzipInWorker("slow");
+  vi.advanceTimersByTime(4000);
+  const recent = gzipInWorker("recent");
+  vi.advanceTimersByTime(1000);
+  expect(await slow).toBeNull();
+  expect(worker.terminate).not.toHaveBeenCalled();
+  const [[a], [b]] = worker.postMessage.mock.calls;
+  worker.onmessage({ data: { id: a.id, blob: new Blob(["late"]) } });
+  const blob = new Blob(["recent"]);
+  worker.onmessage({ data: { id: b.id, blob } });
+  expect(await recent).toBe(blob);
+  expect(worker.terminate).toHaveBeenCalledOnce();
+});
+
 it("returns control to the SDK if workers are blocked, fail to load or stall", async () => {
   vi.useFakeTimers();
   const worker = mockWorker();
