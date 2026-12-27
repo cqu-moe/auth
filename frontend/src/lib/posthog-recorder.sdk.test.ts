@@ -16,17 +16,23 @@ afterEach(() => {
 });
 
 it.each([
-  { linkedFlag: null, snapshots: 1 },
-  { linkedFlag: "pending", snapshots: 2 },
-])("keeps masked replay across routes without extra snapshots or injected styles (flag $linkedFlag)", async ({ linkedFlag, snapshots }) => {
+  { linkedFlag: null, delayed: false, snapshots: 1 },
+  { linkedFlag: "pending", delayed: false, snapshots: 2 },
+  { linkedFlag: "pending", delayed: true, snapshots: 2 },
+])("keeps masked replay across routes without extra snapshots or injected styles (flag $linkedFlag, delayed $delayed)", async ({ linkedFlag, delayed, snapshots }) => {
   vi.stubEnv("VITE_POSTHOG_PROJECT_TOKEN", "phc-local-test");
   vi.stubEnv("VITE_POSTHOG_ALLOW_NON_PRODUCTION", "true");
   vi.stubEnv("VITE_POSTHOG_HOST", "https://telemetry.invalid");
-  vi.stubGlobal("fetch", fetchConfig.mockImplementation(async () => Response.json({
-    supportedCompression: ["gzip-js"],
-    // The app doesn't load feature flags. A pending flag must not hold replay.
-    sessionRecording: { endpoint: "/s/", sampleRate: 0.1, linkedFlag },
-  })));
+  let releaseConfig!: () => void;
+  const config = new Promise<void>(resolve => { releaseConfig = resolve; });
+  vi.stubGlobal("fetch", fetchConfig.mockImplementation(async () => {
+    if (delayed) await config;
+    return Response.json({
+      supportedCompression: ["gzip-js"],
+      // The app doesn't load feature flags. A pending flag must not hold replay.
+      sessionRecording: { endpoint: "/s/", sampleRate: 0.1, linkedFlag },
+    });
+  }));
 
   const appStyle = document.createElement("style");
   appStyle.textContent = ".auth-layout { display: grid; }";
@@ -49,6 +55,10 @@ it.each([
       }
     });
     await syncPostHogReplay("/login");
+    if (delayed) {
+      expect(posthog.sessionRecordingStarted()).toBe(false);
+      releaseConfig();
+    }
     await vi.waitFor(() => expect(posthog.sessionRecordingStarted()).toBe(true));
     await syncPostHogReplay("/settings");
     window.dispatchEvent(new Event("beforeunload"));

@@ -23,6 +23,9 @@ importers:
       '@cqu-moe/ui':
         specifier: file:.design/cqu-moe-ui-1.2.0.tgz
         version: file:.design/cqu-moe-ui-1.2.0.tgz(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react-is@19.3.0)(react@19.3.0)(redux@5.0.1)(typescript@5.9.3)
+      '@posthog/core':
+        specifier: 1.55.2
+        version: 1.55.2
       '@simplewebauthn/browser':
         specifier: 13.3.0
         version: 13.3.0
@@ -33,7 +36,7 @@ importers:
         specifier: 1.48.0
         version: 1.48.0(react@19.3.0)
       posthog-js:
-        specifier: ^1.433.5
+        specifier: 1.434.15
         version: 1.434.15(@types/react@19.3.0)(react@19.3.0)
       qrcode:
         specifier: ^1.5.4
@@ -81,6 +84,9 @@ importers:
       globals:
         specifier: ^17.12.0
         version: 17.12.0
+      magic-string:
+        specifier: 0.30.21
+        version: 0.30.21
       tailwindcss:
         specifier: ^4.1.7
         version: 4.3.3
