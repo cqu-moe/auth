@@ -1,8 +1,10 @@
-import { env } from "cloudflare:test";
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
 import { expect, it, vi } from "vitest";
 import { createApp } from "../../src/app";
 import { createApiFixture } from "./api-fixture";
+import { measuredDatabase } from "./measured-database";
+import { pauseBatch } from "./pause-batch";
 
 async function queriesDuring(run: () => Promise<void>) {
   const prepare = vi.spyOn(env.DATABASE, "prepare");
@@ -77,71 +79,66 @@ it("checks the schema once, then joins the current user without repeating the ro
   expect(queries.filter(query => query.includes("user_entitlement"))).toHaveLength(1);
 });
 
-it("starts the marker and JWT key reads without waiting for entitlements", async () => {
+it("completes a warm session in six D1 calls with three independent reads in parallel", async () => {
   const fixture = await createApiFixture();
   const headers = await fixture.signIn("user");
-  const request = () => fixture.request("/api/v1/auth/get-session", { headers });
-  await request(); // Complete schema validation and initial key creation.
+  const app = createApp();
   const release = Promise.withResolvers<void>();
-  const prepare = env.DATABASE.prepare.bind(env.DATABASE);
   const started: string[] = [];
-  const spy = vi.spyOn(env.DATABASE, "prepare").mockImplementation(sql => {
-    const statement = prepare(sql);
+  let hold = false;
+  const { database, count } = measuredDatabase(env.DATABASE, sql => {
     const table = sql.match(/from "?(user_entitlement|browser_notice_marker|jwks)\b/i)?.[1];
-    if (!table) return statement;
-    // The auth adapter can prepare both bound and unbound statements. Count executions only.
-    const bind = statement.bind.bind(statement);
-    vi.spyOn(statement, "bind").mockImplementation((...args) => {
-      const bound = bind(...args);
-      if (table === "user_entitlement") {
-        const raw = bound.raw.bind(bound);
-        vi.spyOn(bound, "raw").mockImplementation(async () => {
-          started.push(table);
-          await release.promise;
-          return raw();
-        });
-      } else {
-        const all = bound.all.bind(bound);
-        vi.spyOn(bound, "all").mockImplementation(async () => {
-          started.push(table);
-          return all();
-        });
-      }
-      return bound;
-    });
-    return statement;
+    if (table) started.push(table);
+    if (table === "user_entitlement" && hold) return release.promise;
   });
-  const response = request();
+  const read = () => app.request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers }, { ...env, DATABASE: database });
+  expect((await read()).status).toBe(200); // Complete schema validation and initial key creation.
+  const initial = count();
+  started.length = 0;
+  hold = true;
+  const response = read();
   const tables = ["browser_notice_marker", "jwks", "user_entitlement"];
   try {
-    await vi.waitFor(() => expect([...started].sort()).toEqual(tables));
-    release.resolve();
-    expect((await response).headers.has("set-auth-jwt")).toBe(true);
-    expect(started.sort()).toEqual(tables);
+    await vi.waitFor(() => expect([...started].sort()).toEqual(tables), { timeout: 3000 });
   } finally {
     release.resolve();
-    spy.mockRestore();
-    await response;
   }
+  expect((await response).headers.has("set-auth-jwt")).toBe(true);
+  expect(started.sort()).toEqual(tables);
+  // Revision, guarded rate limit, session + user, then the three reads above.
+  expect(count() - initial).toBe(6);
 });
 
-it("charges the shared session quota in a single guarded D1 batch", async () => {
+it("rolls back the session quota when the authentication revision changes", async () => {
+  const fixture = await createApiFixture();
+  const headers = await fixture.signIn("user");
+  const barrier = pauseBatch(/insert into "?rateLimit\b/i);
+  const pending = createApp().request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers },
+    { ...env, DATABASE: barrier.database });
+  try {
+    await Promise.race([barrier.arrived, Promise.resolve(pending).then(() => {
+      throw new Error("Request completed before charging the quota");
+    })]);
+    await env.DATABASE.prepare("UPDATE auth_model_revision SET revision=revision+1 WHERE id=1").run();
+  } finally {
+    barrier.resume();
+  }
+  const rejected = await pending;
+  expect(rejected.status).toBe(500);
+  expect(rejected.headers.has("set-auth-jwt")).toBe(false);
+  expect(await env.DATABASE.prepare("SELECT count FROM rateLimit WHERE key=?")
+    .bind(`${headers.get("cf-connecting-ip")}|/get-session`).first()).toBeNull();
+});
+
+it("serializes competing requests for the final slot and resets the expired window", async () => {
   const fixture = await createApiFixture();
   const headers = await fixture.signIn("user");
   const read = () => fixture.request("/api/v1/auth/get-session", { headers });
   expect((await read()).status).toBe(200);
-  const batch = vi.spyOn(env.DATABASE, "batch");
-  try {
-    expect((await read()).status).toBe(200);
-    // Revision check, quota snapshot and conditional increment share one transaction.
-    expect(batch.mock.calls.map(([statements]) => statements.length)).toEqual([3]);
-  } finally {
-    batch.mockRestore();
-  }
   const key = `${headers.get("cf-connecting-ip")}|/get-session`;
   const quota = () => fixture.database.prepare('SELECT count, lastRequest FROM rateLimit WHERE key=?')
     .bind(key).first<{ count: number; lastRequest: number }>();
-  expect(await quota()).toMatchObject({ count: 2 });
+  expect(await quota()).toMatchObject({ count: 1 });
   await fixture.database.prepare('UPDATE rateLimit SET count=29 WHERE key=?').bind(key).run();
   const app = createApp();
   const parallel = () => app.request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers }, env);
@@ -155,6 +152,38 @@ it("charges the shared session quota in a single guarded D1 batch", async () => 
     .bind(Date.now() - 60_001, key).run();
   expect((await read()).status).toBe(200);
   expect(await quota()).toMatchObject({ count: 1 });
+});
+
+it("resets the quota before responding without waiting for stale session buckets to be pruned", async () => {
+  const fixture = await createApiFixture();
+  const headers = await fixture.signIn("user");
+  const key = `${headers.get("cf-connecting-ip")}|/get-session`;
+  const expired = Date.now() - 120_000;
+  const seed = fixture.database.prepare("INSERT INTO rateLimit(id, key, count, lastRequest) VALUES (?, ?, 30, ?)");
+  await fixture.database.batch([
+    seed.bind("current", key, expired),
+    seed.bind("stale", "old|/get-session", expired),
+    seed.bind("live", "active|/get-session", Date.now()),
+    seed.bind("other", "old|/sign-in/email", expired),
+  ]);
+  const rows = () => fixture.database.prepare(
+    "SELECT id, count FROM rateLimit WHERE id IN ('current', 'stale', 'live', 'other') ORDER BY id",
+  ).raw();
+  const barrier = pauseBatch(/delete from rateLimit/i);
+  const ctx = createExecutionContext();
+  let response: Response | undefined;
+  const pending = Promise.resolve(createApp().request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers },
+    { ...env, DATABASE: barrier.database }, ctx)).then(r => { response = r; });
+  try {
+    await barrier.arrived;
+    await vi.waitFor(() => expect(response?.status).toBe(200), { timeout: 3000 });
+    expect(await rows()).toEqual([["current", 1], ["live", 30], ["other", 30], ["stale", 30]]);
+  } finally {
+    barrier.resume();
+    await pending;
+    await waitOnExecutionContext(ctx);
+  }
+  expect(await rows()).toEqual([["current", 1], ["live", 30], ["other", 30]]);
 });
 
 it("refreshes an aging session and signs with a live key after key expiry", async () => {

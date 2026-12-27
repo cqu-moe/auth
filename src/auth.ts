@@ -1,6 +1,6 @@
 import { isBanned } from "./services/account-status";
 import type { BetterAuthPlugin } from "better-auth";
-import { defineRequestState, getCurrentAdapter, tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
+import { tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
 import { passkeyRecovery, recoverPasskeyCeremony } from "./services/flow-passkey";
 import { registerPasskeyCeremony, verifiedRegistration } from "./services/verified-registration";
 import { emailChange } from "./services/email-change";
@@ -11,7 +11,8 @@ import { accountPassword } from "./services/account-password";
 import { recoveryCodes, loginRecoveryCodes } from "./services/recovery-code-plugin";
 import { securityActivity } from "./services/security-events";
 import { adminDeviceReferencePrefix, deviceManagement } from "./services/device-management";
-import { prepareBrowserNoticeRenewal, recordNewBrowserLogin } from "./services/browser-notices";
+import { recordNewBrowserLogin } from "./services/browser-notices";
+import { sessionReadHooks } from "./services/session-read";
 import { sessionRateLimit } from "./services/session-rate-limit";
 import { deviceGrantRevocation } from "./services/device-grant-revocation";
 import { administratorRecovery } from "./services/admin-recovery";
@@ -33,18 +34,19 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/a
 import { withCloudflare, type CloudflareGeolocation } from "better-auth-cloudflare";
 import { admin } from "better-auth/plugins/admin";
 import { defaultStatements, adminAc } from "better-auth/plugins/admin/access";
-import { jwt, type Jwk } from "better-auth/plugins/jwt";
+import { jwt } from "better-auth/plugins/jwt";
 import { createAccessControl } from "better-auth/plugins/access";
 import { customSession, emailOTP, twoFactor } from "better-auth/plugins";
 import { oauthProvider } from "@better-auth/oauth-provider";
 import type { Env } from "./types";
+import type { Lifecycle } from "./lib/request-lifecycle";
 import {
   sendAuthEmail,
   renderEmailChangeEmail,
   renderPasswordResetEmail,
   renderVerificationEmail,
 } from "./services/auth-emails";
-import { resolveCaps, resolveSessionCaps, subsystemForAccessToken } from "./services/entitlements";
+import { resolveCaps, subsystemForAccessToken } from "./services/entitlements";
 import { isolatedAuthCookies } from "./services/auth-cookies";
 import { enforceFirstPartyConsent } from "./services/first-party-consent";
 import { currentDeviceAuthority } from "./services/device-authority";
@@ -116,17 +118,10 @@ const supersededEmailProofs = new Set([
 // for the same binding in this isolate, never the adapter or any user data.
 const checkedSessionSchemas = new WeakSet<D1Database>();
 
-// Share only the reads for this authenticated request with its after hooks.
-// Better Auth still selects the live signing key and handles rotation.
-const sessionReads = defineRequestState<{
-  userId: string;
-  keys: Jwk[];
-  renew: Awaited<ReturnType<typeof prepareBrowserNoticeRenewal>>;
-} | null>(() => null);
-
-export function createAuth(env: Env, request: Request) {
+export function createAuth(env: Env, request: Request, lifecycle?: Lifecycle) {
   const urls = authUrls(env.BETTER_AUTH_URL);
   const sessionRead = request.method === "GET" && new URL(request.url).pathname === `${urls.basePath}/get-session`;
+  const sessionHooks = sessionReadHooks(env, sessionRead);
   const database = authDatabase(env.DATABASE, request, adminFactorRemovalGuard);
   const quickloginConsentReference = createQuickloginConsentReference(env);
   const { revoke: revokeDeviceGrants, plugin: deviceRevocation } = deviceGrantRevocation(env);
@@ -248,10 +243,7 @@ export function createAuth(env: Env, request: Request) {
             }
             // Signing out ends the session; do not roll its browser marker forward on the way out.
             if (ctx.context.session && ctx.path !== "/sign-out" && !(ctx.context.returned instanceof APIError)) {
-              const userId = ctx.context.session.user.id;
-              const reads = sessionRead && ctx.path === "/get-session" ? await sessionReads.get() : null;
-              const renew = reads?.userId === userId ? reads.renew : await prepareBrowserNoticeRenewal(env, ctx, userId);
-              await renew?.(ctx);
+              await sessionHooks.renewNotice(ctx, ctx.context.session.user.id);
             }
             if (!(ctx.context.returned instanceof APIError)) {
               const delivery = await loginRecoveryCodes(env, ctx);
@@ -433,13 +425,7 @@ export function createAuth(env: Env, request: Request) {
           authenticationStrength(env, (headers, method, code) => verifyCurrentFactor(env, request, headers, method, code)),
           nativeAdmin,
           jwt({
-            adapter: sessionRead ? {
-              async getJwks(ctx) {
-                const reads = await sessionReads.get();
-                if (reads && ctx.path === "/get-session") return reads.keys;
-                return (await getCurrentAdapter(ctx.context.adapter)).findMany<Jwk>({ model: "jwks" });
-              },
-            } : undefined,
+            adapter: sessionHooks.jwtAdapter,
             jwt: { issuer: urls.issuer, audience: urls.issuer },
             jwks: {
               keyPairConfig: { alg: "EdDSA", crv: "Ed25519" },
@@ -536,17 +522,9 @@ export function createAuth(env: Env, request: Request) {
           // customSession 必须放在 plugins 数组最后:它内部调用 getSession()
           // 拿到已组装好的 {user, session}(含 admin 的 role),再追加 caps。
           // 返回值会"完全替换" get-session 响应体,故必须显式回传 user+session。
-          customSession(async ({ user, session }, ctx) => {
-            if (!sessionRead) return { user, session, caps: await resolveSessionCaps(env.DATABASE, user) };
-            const adapter = await getCurrentAdapter(ctx.context.adapter);
-            const [caps, keys, renew] = await Promise.all([
-              resolveSessionCaps(env.DATABASE, user),
-              adapter.findMany<Jwk>({ model: "jwks" }),
-              prepareBrowserNoticeRenewal(env, ctx, user.id),
-            ]);
-            await sessionReads.set({ userId: user.id, keys, renew });
-            return { user, session, caps };
-          }),
+          customSession(async ({ user, session }, ctx) => ({
+            user, session, caps: await sessionHooks.caps(ctx, user),
+          })),
         ],
         // OAuth redirects do not grant sibling websites account-mutation trust.
         // The configured Auth origin is already included by Better Auth.
@@ -560,7 +538,7 @@ export function createAuth(env: Env, request: Request) {
           window: 60,
           max: 30,
           storage: "database",
-          customStorage: sessionRead ? sessionRateLimit(database) : undefined,
+          customStorage: sessionRead ? sessionRateLimit(database, lifecycle) : undefined,
           customRules: {
             // Gate and dialog reads share this endpoint without attempting a credential.
             "/security/status": { window: 60, max: 120 },

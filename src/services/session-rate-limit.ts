@@ -1,9 +1,10 @@
 import type { BetterAuthRateLimitStorage } from "@better-auth/core";
 import { generateId } from "@better-auth/core/utils/id";
+import type { Lifecycle } from "../lib/request-lifecycle";
 
 // Better Auth owns the IP key, rule and 429 response. Use its existing table
 // through authDatabase so the revision guard and both statements commit together.
-export function sessionRateLimit(db: D1Database): BetterAuthRateLimitStorage {
+export function sessionRateLimit(db: D1Database, lifecycle?: Lifecycle): BetterAuthRateLimitStorage {
   return {
     async consume(key, { window, max }) {
       const now = Date.now();
@@ -22,10 +23,12 @@ export function sessionRateLimit(db: D1Database): BetterAuthRateLimitStorage {
         const remaining = previous.lastRequest + window * 1000 - Date.now();
         return { allowed: false, retryAfter: Math.max(1, Math.ceil(remaining / 1000)) };
       }
-      // As in the native store, prune on rollover, never on the hot path.
+      // Only pruning stale buckets may outlive the response. The charge has committed.
       if (previous && previous.lastRequest <= cutoff) {
-        await db.prepare("DELETE FROM rateLimit WHERE lastRequest < ? AND key LIKE '%|/get-session'")
+        const cleanup = db.prepare("DELETE FROM rateLimit WHERE lastRequest < ? AND key LIKE '%|/get-session'")
           .bind(cutoff).run().catch(() => console.warn("Session rate limit cleanup failed"));
+        if (lifecycle) lifecycle.waitUntil(cleanup);
+        else await cleanup;
       }
       return { allowed: true, retryAfter: null };
     },
