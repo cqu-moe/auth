@@ -1,4 +1,5 @@
 import { telemetryToken } from "./telemetry-config";
+import { yieldToBrowser } from "./yield-to-browser";
 
 type Telemetry = typeof import("./posthog");
 let ready: Promise<Telemetry | undefined> | undefined;
@@ -41,7 +42,10 @@ export function startTelemetry() {
       window.setTimeout(resolve, 0);
     }
   }).then(() => import("./posthog"))
-    .then(sdk => sdk.initPostHog() ? sdk : undefined)
+    .then(async sdk => {
+      await yieldToBrowser();
+      return sdk.initPostHog() ? sdk : undefined;
+    })
     .catch(() => undefined)
     .finally(() => {
       window.removeEventListener("error", onError);
