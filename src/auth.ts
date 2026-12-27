@@ -1,5 +1,6 @@
 import { isBanned } from "./services/account-status";
 import type { BetterAuthPlugin } from "better-auth";
+import { tryGetCurrentAuthEndpointContext } from "@better-auth/core/context";
 import { passkeyRecovery, recoverPasskeyCeremony } from "./services/flow-passkey";
 import { registerPasskeyCeremony, verifiedRegistration } from "./services/verified-registration";
 import { emailChange } from "./services/email-change";
@@ -47,7 +48,7 @@ import { isolatedAuthCookies } from "./services/auth-cookies";
 import { enforceFirstPartyConsent } from "./services/first-party-consent";
 import { currentDeviceAuthority } from "./services/device-authority";
 import { QuickloginAccountClientError } from "./services/quicklogin/account-client";
-import { getCquBinding } from "./services/cqu-binding";
+import { introspectionClaims, introspectionFindOne } from "./services/oauth-introspection";
 import { authUrls } from "./auth-config";
 import { DEVICE_SCOPE } from "./services/quicklogin/contracts";
 import { OAUTH_CLIENT_SCOPES } from "./services/oauth-scopes";
@@ -284,10 +285,7 @@ export function createAuth(env: Env, request: Request) {
             delete response.caps;
             delete response.cquBindStatus;
             if (!client.skipConsent || !sub) return ctx.json(response);
-            const { bindStatus } = await getCquBinding(env.DATABASE, user.id);
-            return ctx.json({ ...response,
-              caps: await resolveCaps(env.DATABASE, user.id, sub), cquBindStatus: bindStatus,
-            });
+            return ctx.json({ ...response, ...await introspectionClaims(env.DATABASE, user, sub) });
           }),
           before: createAuthMiddleware(async (ctx) => {
             // Better Auth awaits schema validation before running endpoint hooks.
@@ -383,6 +381,11 @@ export function createAuth(env: Env, request: Request) {
                 }
               }
             }
+            if (ctx.path === "/oauth2/introspect") {
+              return { context: { body: ctx.body, query: ctx.query,
+                context: { adapter: { findOne: introspectionFindOne(ctx.context.adapter) } },
+              } };
+            }
             return { context: { body: ctx.body, query: ctx.query } };
           }),
         },
@@ -442,6 +445,10 @@ export function createAuth(env: Env, request: Request) {
             consentPage: "/oauth/authorize",
             scopes: OAUTH_SCOPES,
             resources: [urls.issuer],
+            // Each Worker has one D1 binding but a fresh adapter per request.
+            // Remember only successful insert-only initialization. Audience
+            // validation still reads the resource itself from D1.
+            resourceSeedScope: "process",
             // Existing clients share this sole legacy resource. Future API/MCP
             // resources must enable per-client links before adding audiences.
             enforcePerClientResources: false,
@@ -456,7 +463,9 @@ export function createAuth(env: Env, request: Request) {
             customAccessTokenClaims: async (info) => {
               const claims: Record<string, unknown> = {};
               const sub = subsystemForAccessToken(info);
-              if (sub) {
+              // The provider also rebuilds opaque claims during introspection.
+              // Only the after hook can decide whether to disclose live caps.
+              if (sub && tryGetCurrentAuthEndpointContext()?.path !== "/oauth2/introspect") {
                 claims.caps = await resolveCaps(env.DATABASE, info.user!.id, sub);
               }
               try {

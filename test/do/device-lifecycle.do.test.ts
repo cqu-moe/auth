@@ -4,9 +4,81 @@ import { makeSignature, symmetricEncrypt } from "better-auth/crypto";
 import { applyD1Migrations, createExecutionContext, env, SELF } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { hashOAuthClientSecret } from "../../src/utils/oauth-secret";
+import { createApp } from "../../src/app";
 import { createAuth } from "../../src/auth";
 import { cookieHeader, withFakeResend } from "./api-fixture";
-import { unlockDeviceSettings, authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
+import { pauseBatch } from "./pause-batch";
+import { accessTokenPayload, unlockDeviceSettings, authorizeOfficialInstall, authorizeWithOverrides, createOAuthFixture, openPasswordReset, OTHER_CLIENT_ID, OTHER_REDIRECT_URI } from "./quicklogin-oauth-fixture";
+
+// Count calls on the HTTP request only. A batch is one trip, independent of
+// statement count. Never record bound values or credentials.
+function measuredDatabase(source: D1Database) {
+  let calls = 0;
+  const originals = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+  function wrap(stmt: D1PreparedStatement): D1PreparedStatement {
+    const proxy = new Proxy(stmt, { get(target, key) {
+      if (key === "bind") return (...values: unknown[]) => wrap(target.bind(...values));
+      const method = Reflect.get(target, key);
+      if (typeof method !== "function") return method;
+      return (...args: unknown[]) => {
+        calls++;
+        return method.apply(target, args);
+      };
+    } });
+    originals.set(proxy, stmt);
+    return proxy;
+  }
+  const database = new Proxy(source, { get(target, key) {
+    if (key === "prepare") return (sql: string) => wrap(target.prepare(sql));
+    if (key === "batch") return (statements: D1PreparedStatement[]) => {
+      calls++;
+      return target.batch(statements.map(s => originals.get(s) ?? s));
+    };
+    return Reflect.get(target, key);
+  } });
+  return { database, count: () => calls };
+}
+
+const tokenFormats = ["opaque", "JWT"] as const;
+
+async function calendarIntrospection(kind: typeof tokenFormats[number]) {
+  const fixture = await createOAuthFixture(env);
+  const { userId } = fixture.websiteSession;
+  await env.DATABASE.prepare(`INSERT INTO user_entitlement (user_id, subsystem, capability, value)
+    VALUES (?, 'calendar', 'sync', '1'), (?, 'feed', 'admin', '1')`).bind(userId, userId).run();
+  const install = await authorizeWithOverrides(fixture, {
+    websiteSession: fixture.websiteSession, clientId: OTHER_CLIENT_ID, redirectUri: OTHER_REDIRECT_URI,
+    scopes: ["openid", "profile", "email", "offline_access"], omitResource: kind === "opaque",
+  });
+  const token = install.request().headers.get("authorization")!.slice(7);
+  expect(token.split(".").length).toBe(kind === "opaque" ? 1 : 3);
+  if (kind === "JWT") expect(accessTokenPayload(install)).toMatchObject({ caps: { calendar: { sync: true } } });
+
+  const auth = createAuth(env, new Request(env.BETTER_AUTH_URL));
+  const { adapter } = await auth.$context;
+  const updateClient = (update: Record<string, unknown>) => adapter.update({
+    model: "oauthClient", where: [{ field: "clientId", value: OTHER_CLIENT_ID }], update,
+  });
+  await updateClient({
+    clientSecret: await hashOAuthClientSecret("local-client-secret"), tokenEndpointAuthMethod: "client_secret_basic", public: false,
+  });
+  const app = createApp();
+  const basic = `Basic ${btoa(`${OTHER_CLIENT_ID}:local-client-secret`)}`;
+  const request = async ({ value = token, authorization = basic, source = env.DATABASE } = {}) => {
+    const { count, database } = measuredDatabase(source);
+    const response = await app.fetch(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/introspect`, {
+      method: "POST", headers: { authorization, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: value, token_type_hint: "access_token" }),
+    }), { ...env, DATABASE: database });
+    return { status: response.status, calls: count(), headers: response.headers, body: await response.json<Record<string, unknown>>() };
+  };
+  const introspect = async (value = token) => {
+    const response = await request({ value });
+    expect(response.status).toBe(200);
+    return response.body;
+  };
+  return { auth, userId, updateClient, request, introspect };
+}
 
 beforeAll(async () => applyD1Migrations(env.DATABASE, env.TEST_MIGRATIONS));
 beforeEach(async () => {
@@ -53,57 +125,171 @@ describe("interactive device lifetime", () => {
     const live = await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/get-session`, { headers: otherHeaders }));
     expect(await live.json()).toMatchObject({ user: { id: otherUser.id } });
   });
-  it("introspection checks current user and mandatory device authority", async () => {
-    const fixture = await createOAuthFixture(env);
-    const install = await authorizeWithOverrides(fixture, { websiteSession: fixture.websiteSession, clientId: OTHER_CLIENT_ID,
-      redirectUri: OTHER_REDIRECT_URI, scopes: ["openid", "offline_access"] });
-    const auth = createAuth(env, new Request(env.BETTER_AUTH_URL));
-    const { adapter } = await auth.$context;
-    await adapter.update({ model: "oauthClient", where: [{ field: "clientId", value: OTHER_CLIENT_ID }], update: {
-      clientSecret: await hashOAuthClientSecret("local-client-secret"), tokenEndpointAuthMethod: "client_secret_basic", public: false,
-    } });
-    const token = install.request().headers.get("authorization")!.slice(7);
-    const introspect = async (value = token) => {
-      const response = await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/introspect`, {
-        method: "POST", headers: { authorization: `Basic ${btoa(`${OTHER_CLIENT_ID}:local-client-secret`)}`, "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token: value, token_type_hint: "access_token" }),
-      }));
-      expect(response.status).toBe(200);
-      return response.json();
-    };
-    // Backend Service Binding requests may lack a client IP. Ordinary page/API
-    // traffic must not exhaust the native 100/min login-oriented default.
-    await env.DATABASE.prepare("DELETE FROM rateLimit").run();
-    for (let i = 0; i < 101; i++) expect(await introspect()).toMatchObject({ active: true });
-    const unauthorized = await fixture.authHandler(new Request(`${env.BETTER_AUTH_URL}/api/v1/auth/oauth2/introspect`, {
-      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token, token_type_hint: "access_token" }),
-    }));
-    expect(unauthorized.status).toBe(401);
-    const ordinary = await introspect();
-    expect(ordinary).toMatchObject({ active: true, sub: fixture.websiteSession.userId });
+  it.each(tokenFormats)("%s introspection returns only approved, live Calendar claims", async (kind) => {
+    const { request, introspect, updateClient, userId } = await calendarIntrospection(kind);
+    expect(await request({ authorization: "" })).toMatchObject({ status: 401, calls: 6 });
+
+    const { body: ordinary, calls, status } = await request();
+    expect(status).toBe(200);
+    expect(calls).toBe(11);
+    expect(ordinary).toMatchObject({ active: true, sub: userId, client_id: OTHER_CLIENT_ID });
     expect(ordinary).not.toHaveProperty("user");
     expect(ordinary).not.toHaveProperty("caps");
     expect(ordinary).not.toHaveProperty("cquBindStatus");
-    await adapter.update({ model: "oauthClient", where: [{ field: "clientId", value: OTHER_CLIENT_ID }], update: { skipConsent: true, metadata: { subsystem: "calendar" } } });
-    await env.DATABASE.prepare("INSERT INTO user_entitlement (user_id,subsystem,capability,value) VALUES (?, 'calendar','sync','1')").bind(fixture.websiteSession.userId).run();
-    expect(await introspect()).toMatchObject({ active: true, caps: { calendar: { sync: true } } });
-    await env.DATABASE.prepare("DELETE FROM user_entitlement WHERE user_id = ?").bind(fixture.websiteSession.userId).run();
-    expect(await introspect()).toMatchObject({ active: true, caps: { calendar: { sync: false } } });
-    // Native OAuth JWTs deliberately need no persisted access-token row.
-    await adapter.deleteMany({ model: "oauthAccessToken", where: [{ field: "userId", value: fixture.websiteSession.userId }] });
+
+    await updateClient({ skipConsent: true });
+    for (let i = 0; i < 3; i++) {
+      // Warm provider. Both formats keep revision, schema and rate-limit
+      // checks (6 calls), native and device checks (5), then one claims batch.
+      const result = await request();
+      expect(result).toMatchObject({ status: 200, calls: 12, body: {
+        active: true, caps: { calendar: { sync: true } }, cquBindStatus: "unbound",
+      } });
+      expect(result.body).not.toHaveProperty("caps.feed");
+      expect(result.body).not.toHaveProperty("user");
+    }
+    await env.DATABASE.prepare("DELETE FROM user_entitlement WHERE user_id = ? AND subsystem = 'calendar'").bind(userId).run();
+    expect(await request()).toMatchObject({ status: 200, calls: 12, body: {
+      active: true, caps: { calendar: { sync: false } },
+    } });
+
+    await env.DATABASE.prepare(`INSERT INTO cqu_bind_addresses (token, user_id, sender_whitelist, status)
+      VALUES (?, ?, '[]', 'pending')`).bind(crypto.randomUUID(), userId).run();
+    expect(await introspect()).toHaveProperty("cquBindStatus", "pending");
+    await env.DATABASE.prepare(`INSERT INTO cqu_credentials (id, user_id, student_id, encrypted_password, iv, status)
+      VALUES (?, ?, 'student', 'unused', 'unused', 'active')`).bind(crypto.randomUUID(), userId).run();
+    expect(await introspect()).toHaveProperty("cquBindStatus", "active");
+    await env.DATABASE.prepare("DELETE FROM cqu_bind_addresses WHERE user_id = ?").bind(userId).run();
+    expect(await introspect()).toHaveProperty("cquBindStatus", "active");
+    await env.DATABASE.prepare("DELETE FROM cqu_credentials WHERE user_id = ?").bind(userId).run();
+    expect(await introspect()).toHaveProperty("cquBindStatus", "unbound");
+
+    await updateClient({ metadata: {} });
+    const unmapped = await introspect();
+    expect(unmapped.active).toBe(true);
+    expect(unmapped).not.toHaveProperty("caps");
+    expect(unmapped).not.toHaveProperty("cquBindStatus");
+  });
+
+  it.each(tokenFormats)("%s introspection checks current user and mandatory device authority", async (kind) => {
+    const { request, introspect, updateClient, userId, auth } = await calendarIntrospection(kind);
+    const { adapter } = await auth.$context;
+    await updateClient({ skipConsent: true });
     expect(await introspect()).toMatchObject({ active: true });
-    const signedWithoutSession = await auth.api.signJWT({ body: { payload: { sub: fixture.websiteSession.userId, azp: OTHER_CLIENT_ID, scope: "openid" }, overrideOptions: { jwt: { issuer: `${env.BETTER_AUTH_URL}/api/auth`, audience: `${env.BETTER_AUTH_URL}/api/auth`, expirationTime: "15m" } } } });
-    expect(await introspect(signedWithoutSession.token)).toEqual({ active: false });
-    const session = await adapter.findOne<{ id: string; expiresAt: Date }>({ model: "session", where: [{ field: "userId", value: fixture.websiteSession.userId }] });
-    await adapter.update({ model: "session", where: [{ field: "id", value: session!.id }], update: { expiresAt: new Date(Date.now() - 60000) } });
+    const invalid = await request({ value: "invalid-access-token" });
+    expect(invalid).toMatchObject({ status: 200, calls: 8 });
+    expect(invalid.body).toEqual({ active: false });
+    await updateClient({ disabled: true });
+    expect(await request()).toMatchObject({ status: 401, calls: 7 });
+    await updateClient({ disabled: false });
+    expect(await introspect()).toMatchObject({ active: true });
+
+    const user = [{ field: "id", value: userId }];
+    const owned = [{ field: "userId", value: userId }];
+    const session = await adapter.findOne<{ id: string; expiresAt: Date }>({ model: "session", where: owned });
+    const where = [{ field: "id", value: session!.id }];
+    await adapter.update({ model: "session", where, update: { expiresAt: new Date(Date.now() - 60000) } });
+    const expired = await request();
+    expect(expired).toMatchObject({ status: 200, calls: kind === "opaque" ? 9 : 10 });
+    expect(expired.body).toEqual({ active: false });
+    await adapter.update({ model: "session", where, update: { expiresAt: session!.expiresAt } });
+    expect(await introspect()).toMatchObject({ active: true });
+    await adapter.update({ model: "user", where: user, update: { banned: true } });
     expect(await introspect()).toEqual({ active: false });
-    await adapter.update({ model: "session", where: [{ field: "id", value: session!.id }], update: { expiresAt: session!.expiresAt } });
-    await adapter.update({ model: "user", where: [{ field: "id", value: fixture.websiteSession.userId }], update: { banned: true } });
+    await adapter.update({ model: "user", where: user, update: { banned: false } });
+    expect(await introspect()).toMatchObject({ active: true });
+
+    if (kind === "JWT") {
+      // A signed JWT needs no access row, but a missing or foreign sid must fail.
+      await adapter.deleteMany({ model: "oauthAccessToken", where: owned });
+      expect(await introspect()).toMatchObject({ active: true });
+      const other = await adapter.create<{ id: string }>({ model: "user", data: {
+        name: "Other", email: `${crypto.randomUUID()}@example.com`, emailVerified: true, createdAt: new Date(), updatedAt: new Date(),
+      } });
+      for (const subject of [{ sub: userId }, { sub: other.id, sid: session!.id }]) {
+        const signed = await auth.api.signJWT({ body: {
+          payload: { ...subject, azp: OTHER_CLIENT_ID, scope: "openid" },
+          overrideOptions: { jwt: { issuer: `${env.BETTER_AUTH_URL}/api/auth`, audience: `${env.BETTER_AUTH_URL}/api/auth`, expirationTime: "15m" } },
+        } });
+        expect(await introspect(signed.token)).toEqual({ active: false });
+      }
+    }
+    await adapter.deleteMany({ model: "session", where: owned });
     expect(await introspect()).toEqual({ active: false });
-    await adapter.update({ model: "user", where: [{ field: "id", value: fixture.websiteSession.userId }], update: { banned: false } });
-    await adapter.deleteMany({ model: "session", where: [{ field: "userId", value: fixture.websiteSession.userId }] });
-    expect(await introspect()).toEqual({ active: false });
+  });
+
+  it("JWT introspection distinguishes the calling client from the issuing client", async () => {
+    const { auth, request, updateClient } = await calendarIntrospection("JWT");
+    const { adapter } = await auth.$context;
+    const clientId = "resource-server";
+    await adapter.create({ model: "oauthClient", data: {
+      clientId, clientSecret: await hashOAuthClientSecret("resource-secret"), tokenEndpointAuthMethod: "client_secret_basic",
+      redirectUris: [], disabled: false, skipConsent: true, metadata: { subsystem: "feed" },
+    } });
+    const asResource = () => request({ authorization: `Basic ${btoa(`${clientId}:resource-secret`)}` });
+    expect((await asResource()).body).toEqual({ active: false });
+    await adapter.create({ model: "oauthClientResource", data: { clientId, resourceId: `${env.BETTER_AUTH_URL}/api/auth` } });
+    const ordinary = await asResource();
+    expect(ordinary.body).toMatchObject({ active: true, client_id: OTHER_CLIENT_ID });
+    expect(ordinary.body).not.toHaveProperty("caps");
+    await updateClient({ skipConsent: true });
+    const approved = await asResource();
+    expect(approved.body).toMatchObject({ active: true, caps: { calendar: { sync: true } } });
+    expect(approved.body).not.toHaveProperty("caps.feed");
+    await updateClient({ disabled: true });
+    expect((await asResource()).body).toEqual({ active: false });
+  });
+
+  it("introspection still validates the schema after resource initialization", async () => {
+    const { request, introspect } = await calendarIntrospection("opaque");
+    expect(await introspect()).toMatchObject({ active: true });
+    // A table the endpoint itself never uses must still be checked by Better Auth.
+    await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN publicKey TO missingKey").run();
+    try {
+      expect((await request()).status).toBe(500);
+    } finally {
+      await env.DATABASE.prepare("ALTER TABLE passkey RENAME COLUMN missingKey TO publicKey").run();
+    }
+    expect(await introspect()).toMatchObject({ active: true });
+  });
+
+  it("introspection rejects a stale revision at the rate-limit write", async () => {
+    const { request, introspect } = await calendarIntrospection("opaque");
+    await env.DATABASE.prepare("DELETE FROM rateLimit").run();
+    expect(await introspect()).toMatchObject({ active: true });
+    const barrier = pauseBatch(/update "rateLimit" set/i);
+    const pending = request({ source: barrier.database });
+    try {
+      await Promise.race([barrier.arrived, pending.then(({ status }) => {
+        throw new Error(`Introspection completed before the rate-limit write: ${status}`);
+      })]);
+      await env.DATABASE.prepare("UPDATE auth_model_revision SET revision = revision + 1 WHERE id = 1").run();
+    } finally {
+      barrier.resume();
+    }
+    // Rate limiting runs in onRequest, before Better Auth's endpoint error
+    // handler. The existing Hono fallback handles a rejected write.
+    const rejected = await pending;
+    expect(rejected.status).toBe(500);
+    expect(rejected.body).not.toHaveProperty("active");
+    expect(await env.DATABASE.prepare("SELECT count FROM rateLimit").first("count")).toBe(1);
+    expect(await introspect()).toMatchObject({ active: true });
+  });
+
+  it.each(tokenFormats)("%s introspection keeps the shared database rate limit", async (kind) => {
+    const { request, introspect, updateClient } = await calendarIntrospection(kind);
+    await updateClient({ skipConsent: true });
+    // Service Binding requests may lack a client IP. Use the real bucket,
+    // advancing it to its boundary without making 6000 requests.
+    await env.DATABASE.prepare("DELETE FROM rateLimit").run();
+    expect(await introspect()).toMatchObject({ active: true });
+    await env.DATABASE.prepare("UPDATE rateLimit SET count = 5999").run();
+    expect(await introspect()).toMatchObject({ active: true });
+    expect(await env.DATABASE.prepare("SELECT count FROM rateLimit").first("count")).toBe(6000);
+    const limited = await request();
+    expect(limited).toMatchObject({ status: 429, calls: 7 });
+    expect(Number(limited.headers.get("x-retry-after"))).toBeGreaterThan(0);
+    expect(limited.body).not.toHaveProperty("active");
   });
 
   it.each([false, true])("changing a password issues a fresh session and revokes every previous session (revokeOtherSessions=%s)", async (revokeOtherSessions) => {

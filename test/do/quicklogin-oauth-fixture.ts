@@ -50,6 +50,7 @@ interface AuthorizeOptions {
   clientId?: string;
   redirectUri?: string;
   scopes?: string[];
+  omitResource?: boolean;
   verifier?: string | null;
   exchangeVerifier?: string;
 }
@@ -167,7 +168,7 @@ export async function createOAuthFixture(fixtureEnv: Env): Promise<OAuthFixture>
     clientId: OTHER_CLIENT_ID,
     redirectUri: OTHER_REDIRECT_URI,
     metadata: { subsystem: "calendar" },
-    scopes: ["openid", "offline_access", "cqu:quicklogin:device"],
+    scopes: ["openid", "profile", "email", "offline_access", "cqu:quicklogin:device"],
   });
   return { env: fixtureEnv, authHandler, websiteSession: { userId, headers } };
 }
@@ -182,6 +183,7 @@ async function authorizeInstall(
   const verifier = options.verifier === undefined
     ? `verifier-${crypto.randomUUID()}-0123456789`
     : options.verifier;
+  const resourceParams: Record<string, string> = options.omitResource ? {} : { resource: RESOURCE };
   const authorizeUrl = new URL(`${BASE_URL}/api/v1/auth/oauth2/authorize`);
   authorizeUrl.searchParams.set("response_type", "code");
   authorizeUrl.searchParams.set("client_id", clientId);
@@ -189,7 +191,7 @@ async function authorizeInstall(
   authorizeUrl.searchParams.set("scope", scopes.join(" "));
   authorizeUrl.searchParams.set("state", crypto.randomUUID());
   authorizeUrl.searchParams.set("prompt", "consent");
-  authorizeUrl.searchParams.set("resource", RESOURCE);
+  if (!options.omitResource) authorizeUrl.searchParams.set("resource", RESOURCE);
   if (verifier !== null) {
     authorizeUrl.searchParams.set("code_challenge", await codeChallenge(verifier));
     authorizeUrl.searchParams.set("code_challenge_method", "S256");
@@ -233,7 +235,7 @@ async function authorizeInstall(
     code,
     code_verifier: options.exchangeVerifier ?? verifier ?? "",
     redirect_uri: redirectUri,
-    resource: RESOURCE,
+    ...resourceParams,
   })));
   const tokenBody = await tokenResponse.json<{
     access_token?: string; refresh_token?: string; error?: string; error_description?: string;
@@ -253,7 +255,7 @@ async function authorizeInstall(
         grant_type: "refresh_token",
         client_id: clientId,
         refresh_token: refreshToken,
-        resource: RESOURCE,
+        ...resourceParams,
       })));
       const body = await response.json<{
         access_token?: string; refresh_token?: string; error?: string; error_description?: string;
