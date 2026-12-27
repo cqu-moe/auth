@@ -1,3 +1,5 @@
+import workerUrl from "./posthog-gzip.worker.ts?url";
+
 // Share one worker for simultaneous chunks. Return null to run the original
 // SDK path if the browser blocks workers or compression fails.
 let worker: Worker | undefined;
@@ -23,7 +25,7 @@ export function gzipInWorker(input: string): Promise<Blob | null> {
     });
     try {
       if (!worker) {
-        worker = new Worker(new URL("./posthog-gzip.worker.ts", import.meta.url), { type: "module" });
+        worker = new Worker(workerUrl, { type: "module" });
         worker.onmessage = ({ data }: MessageEvent<{ id: number; blob: Blob | null }>) => {
           pending.get(data.id)?.(data.blob);
         };
