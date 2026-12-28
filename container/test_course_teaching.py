@@ -337,6 +337,22 @@ def test_real_chromium_capture_requires_both_responses_and_filters_mixed_classes
     assert "SECRET" not in str(result)
 
 
+@pytest.mark.asyncio
+async def test_teaching_capture_rejects_oversized_table_without_partial_result(monkeypatch, tmp_path):
+    import cqu_external_capture as capture
+
+    table = {"classTimetableVOList": [], "maxSection": 12, "unused": "x" * (9 * 1024 * 1024)}
+    runner, origin, _ = await start_site(course_body=table)
+    monkeypatch.setenv("CQU_CDP_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(capture, "ALL_COURSE_URL", origin + "/")
+    try:
+        with pytest.raises(capture.ExternalCaptureTransientError) as error:
+            await capture.external_capture({}, {**capture_recipe(), "sourceType": "course"})
+        assert error.value.code == "CAPTURE_BODY_TOO_LARGE"
+    finally:
+        await runner.cleanup()
+
+
 def test_real_chromium_missing_experiment_capture_fails(monkeypatch, tmp_path):
     async def action(browser):
         return await cqu_course_teaching.capture_teaching_class(browser, capture_recipe())

@@ -3,6 +3,7 @@ import asyncio
 import json
 import urllib.parse
 
+from chromium_session import CdpMessageTooLarge
 from cqu_data_harvest import StageTrace, run_serial_inpage_gets
 from cqu_timetable_shared import (
     ExternalCaptureRecipeError, ExternalCaptureTransientError,
@@ -132,6 +133,9 @@ async def collect(page, expected, action):
                 captures.setdefault(key, entry)
         except asyncio.CancelledError:
             raise
+        except CdpMessageTooLarge:
+            if active:
+                captures[key] = {'error': 'CAPTURE_BODY_TOO_LARGE'}
         except Exception:
             return
     def request_seen(request):
@@ -152,6 +156,8 @@ async def collect(page, expected, action):
         deadline = asyncio.get_running_loop().time()+15
         while asyncio.get_running_loop().time() < deadline:
             for entry in captures.values():
+                if 'error' in entry:
+                    raise ExternalCaptureTransientError(entry['error'])
                 _json_entry(entry,'CAPTURE_API_REJECTED')
             if all(key in captures for key in expected.keys):
                 return {key:_json_entry(captures[key],'CAPTURE_API_REJECTED') for key in expected.keys}

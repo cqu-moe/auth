@@ -126,6 +126,7 @@ class ExternalCaptureTestCase(AioHTTPTestCase):
             {"url": "https://example.com"},
             {"selector": "#arbitrary"},
             {"httpBody": ["class-1"]},
+            {"cdp_max_msg_size": 0},
             {"method": "POST"},
         ):
             response = await self.client.post("/external-capture", json={
@@ -306,7 +307,10 @@ async def start_capture_site(*, table_body=None, search_items=None, table_status
                 "maxSection": 12,
             })
         await asyncio.sleep(0.9)
-        return web.json_response(default_table if table_body is None else table_body, status=table_status)
+        return web.json_response(
+            default_table if table_body is None else table_body, status=table_status,
+            dumps=lambda data: json.dumps(data, ensure_ascii=False),
+        )
 
     app.router.add_get("/", page)
     app.router.add_get("/candidates.json", candidates)
@@ -352,6 +356,30 @@ def test_real_browser_capture_selects_exact_id_and_sanitizes(monkeypatch, tmp_pa
     assert calls["table"] == ['["class-stale"]', '["class-1"]']
     assert term_touched is False
     assert target_cleared is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chars,too_large", [(800_000, False), (1_500_000, True)])
+async def test_external_capture_bounds_escaped_cdp_reply(monkeypatch, tmp_path, chars, too_large):
+    import cqu_external_capture as capture
+
+    # A timetable can fit in 4 MiB as UTF-8 but exceed it when CDP escapes
+    # Chinese text. Unused upstream fields must never reach the result.
+    table = valid_result()["timetable"]
+    table["classTimetableVOList"][0]["extra"] = "课" * chars
+    runner, origin, calls = await start_capture_site(table_body=table)
+    monkeypatch.setenv("CQU_CDP_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setattr(capture, "ALL_COURSE_URL", origin + "/")
+    try:
+        if too_large:
+            with pytest.raises(capture.ExternalCaptureTransientError) as error:
+                await capture.external_capture({}, fixed_recipe())
+            assert error.value.code == "CAPTURE_BODY_TOO_LARGE"
+        else:
+            assert await capture.external_capture({}, fixed_recipe()) == valid_result()
+        assert calls["table"] == ['["class-stale"]', '["class-1"]']
+    finally:
+        await runner.cleanup()
 
 
 def test_real_browser_accepts_valid_empty_timetable(monkeypatch, tmp_path):

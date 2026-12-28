@@ -50,6 +50,7 @@ const CODE_TO_STATUS: Record<string, number> = {
   CAPTURE_MISSING: 503,
   CAPTURE_API_REJECTED: 502,
   CAPTURE_BODY_TIMEOUT: 504,
+  CAPTURE_BODY_TOO_LARGE: 502,
   SCHEMA_INVALID: 502,
   CAPTURE_TRANSIENT: 503,
   // 浏览器容量/实例替换/截止时间:瞬态基础设施状态,保留旧会话 → 503。
