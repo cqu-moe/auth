@@ -2990,6 +2990,24 @@ describe("external-capture action", () => {
     expect(await readStMintLog(stub)).toHaveLength(0);
   });
 
+  it("keeps an oversized capture distinct from a missing response and leaves the session active", async () => {
+    const stub = freshStub("external-capture-too-large");
+    await seedSession(stub, { status: "active" });
+    spyBrowserFetch({
+      "/external-capture": async () => Response.json(
+        { ok: false, error: "CAPTURE_BODY_TOO_LARGE", diagnostics: { body: "SECRET" } },
+        { status: 502 },
+      ),
+    });
+
+    const res = await postCapture(stub);
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body).toMatchObject({ code: "CAPTURE_BODY_TOO_LARGE" });
+    expect(JSON.stringify(body)).not.toContain("SECRET");
+    expect(await readStatus(stub)).toBe("active");
+  });
+
   it("maps expiry and permission failures without echoing raw diagnostics", async () => {
     const expired = freshStub("external-capture-expired");
     await seedSession(expired, { status: "active" });

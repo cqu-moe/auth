@@ -110,6 +110,10 @@ def find_chromium_executable() -> str:
     raise RuntimeError("raw CDP Chromium executable not found")
 
 
+class CdpMessageTooLarge(ConnectionError):
+    """The local CDP socket rejected a message before JSON decoding."""
+
+
 class CdpSession:
     def __init__(self, websocket: aiohttp.ClientWebSocketResponse):
         self.websocket = websocket
@@ -127,6 +131,10 @@ class CdpSession:
         failure = ConnectionError("Chrome DevTools connection closed")
         try:
             async for message in self.websocket:
+                if message.type == aiohttp.WSMsgType.ERROR:
+                    if getattr(message.data, "code", None) == aiohttp.WSCloseCode.MESSAGE_TOO_BIG:
+                        failure = CdpMessageTooLarge("CDP message exceeds size limit")
+                    break
                 if message.type != aiohttp.WSMsgType.TEXT:
                     continue
                 payload = json.loads(message.data)
@@ -281,7 +289,8 @@ async def wait_for_browser_event(cdp, event):
 class ChromiumSession:
     """One isolated browser process, one page, and ownership of its CDP tasks."""
 
-    def __init__(self, *, seed_state=None, proxy=None):
+    def __init__(self, *, seed_state=None, proxy=None, cdp_max_msg_size=4 * 1024 * 1024):
+        self._cdp_max_msg_size = cdp_max_msg_size
         self.seed_state = seed_state
         self.proxy = proxy
         self.cdp = None
@@ -322,7 +331,9 @@ class ChromiumSession:
                 await _wait_devtools_http(self.http, port, browser_profile.BROWSER_LAUNCH_TIMEOUT_MS / 1000)
                 endpoint = await _first_page_websocket(self.http, port,
                                                        browser_profile.BROWSER_LAUNCH_TIMEOUT_MS / 1000)
-                self.cdp = CdpSession(await self.http.ws_connect(endpoint, origin=None))
+                self.cdp = CdpSession(await self.http.ws_connect(
+                    endpoint, origin=None, max_msg_size=self._cdp_max_msg_size,
+                ))
                 await self.cdp.call("Page.enable")
                 await self.cdp.call("Network.enable")
                 await self.cdp.call("DOMStorage.enable")

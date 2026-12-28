@@ -5,7 +5,7 @@ import json
 import urllib.parse
 
 import browser_profile
-from chromium_session import ChromiumSession
+from chromium_session import CdpMessageTooLarge, ChromiumSession
 from cqu_data_harvest import StageTrace, is_expired_harvest, run_serial_inpage_gets
 from cqu_external_search import (
     ExternalSearchRecipeError, ExternalSearchTransientError,
@@ -24,6 +24,9 @@ ALLOWED_RECIPE_KEYS = frozenset({
     "action", "sourceType", "targetId", "targetName", "expectedSessionId",
 })
 ALLOWED_BODY_KEYS = ALLOWED_RECIPE_KEYS | frozenset({"state", "operationTimeoutMs"})
+# Network.getResponseBody escapes non-ASCII text in the CDP JSON envelope.
+# A 3.5 MiB timetable can exceed 4 MiB on the wire. Keep the larger cap local.
+CAPTURE_CDP_MAX_BYTES = 8 * 1024 * 1024
 ALL_COURSE_URL = "https://my.cqu.edu.cn/tt/AllCourseSchedule"
 ADMIN_TABLE_MARKER = "/api/timetable/class/timetable/adminClass/table-detail"
 INSTRUCTOR_TABLE_MARKER = "/api/timetable/class/timetable/instructor/table-detail"
@@ -116,6 +119,8 @@ async def _read_response(response, captures: list[dict]) -> None:
         })
     except asyncio.CancelledError:
         raise
+    except CdpMessageTooLarge:
+        captures.append({"error": "CAPTURE_BODY_TOO_LARGE"})
     except Exception:
         return
 
@@ -332,6 +337,8 @@ async def capture_timetable(page, recipe: dict) -> dict:
         deadline = asyncio.get_running_loop().time() + 15
         while asyncio.get_running_loop().time() < deadline:
             capture = captures[0] if captures else {}
+            if "error" in capture:
+                raise ExternalCaptureTransientError(capture["error"])
             status = capture.get("status", 0)
             if status == 403:
                 raise ExternalCaptureTransientError("PAGE_PERMISSION_DENIED")
@@ -399,7 +406,7 @@ def sanitize_external_capture_result(value: object) -> dict:
 
 async def external_capture(state: dict, recipe: dict) -> dict:
     """Run the fixed action in the user's hydrated current-term browser session."""
-    browser = ChromiumSession(seed_state=state)
+    browser = ChromiumSession(seed_state=state, cdp_max_msg_size=CAPTURE_CDP_MAX_BYTES)
     async with browser:
         try:
             await browser.navigate(
