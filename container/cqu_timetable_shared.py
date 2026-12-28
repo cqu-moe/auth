@@ -170,6 +170,33 @@ def _optional_text(value: object):
     return _required_text(value, 500)
 
 
+def _timetable_content(row: dict) -> dict:
+    """Keep only display fields. The caller verifies and retains ownership separately."""
+    typed = {}
+    try:
+        day = row.get("weekDay")
+        if day is not None:
+            if (not isinstance(day, (str, int)) or isinstance(day, bool)
+                    or not str(day).isdigit() or not 1 <= int(day) <= 7):
+                return {}
+            typed["weekDay"] = int(day)
+        for key in ("courseName", "instructorName", "roomName", "position", "campusName",
+                    "teachingWeek", "period", "exprProjectName"):
+            text = _optional_text(row.get(key))
+            if text is not None:
+                typed[key] = text
+        # An intentional absence of a time slot is independent of wholeWeekOccupy.
+        if row.get("notArrangeTimeAndRoom") is True and day is None and "period" not in typed:
+            typed["notArrangeTimeAndRoom"] = True
+            for key in ("courseCode", "classNbr"):
+                text = _optional_text(row.get(key))
+                if text is not None:
+                    typed[key] = text
+    except ExternalCaptureTransientError:
+        return {}
+    return typed
+
+
 async def _clear_selected_targets(page) -> None:
     try:
         outcome = await page.evaluate(CLEAR_SELECTED_TARGETS_JS, {})

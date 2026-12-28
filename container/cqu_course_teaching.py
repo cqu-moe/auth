@@ -8,7 +8,7 @@ from cqu_data_harvest import StageTrace, run_serial_inpage_gets
 from cqu_timetable_shared import (
     ExternalCaptureRecipeError, ExternalCaptureTransientError,
     _current_session, _json_entry,
-    _required_text, _optional_text, _clear_selected_targets,
+    _required_text, _optional_text, _clear_selected_targets, _timetable_content,
     SESSION_INFO_PATH, SESSION_LIST_PATH,
 )
 
@@ -291,21 +291,7 @@ def sanitize_course_timetable(value,target_id):
         class_id = _required_text(row.get('classId'),100)
         if class_id != target_id:
             continue
-        typed = {}
-        try:
-            for key in ('courseName','exprProjectName','instructorName','roomName','position','campusName','teachingWeek','period'):
-                text = _optional_text(row.get(key))
-                if text is not None:
-                    typed[key] = text
-            day = row.get('weekDay')
-            if day is not None:
-                if isinstance(day,bool) or not isinstance(day,(str,int)) or not str(day).isdigit() or not 1<=int(day)<=7:
-                    raise ExternalCaptureTransientError('SCHEMA_INVALID')
-                typed['weekDay'] = int(day)
-        except ExternalCaptureTransientError:
-            typed = {}
-        typed['classId'] = class_id
-        result.append(typed)
+        result.append({**_timetable_content(row), 'classId': class_id})
     return {'classTimetableVOList':result,'maxSection':maximum}
 
 

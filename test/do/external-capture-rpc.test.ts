@@ -219,6 +219,32 @@ it("rejects transport controls and unsupported sources before browser dispatch",
   expect(f.fetch).not.toHaveBeenCalled();
 });
 
+it("keeps only verified week-only metadata through the RPC projection", () => {
+  const recipe: ExternalCaptureRecipe = {
+    action: "admin_class_capture", sourceType: "admin_class",
+    targetId: "class-1", targetName: "电气1班", expectedSessionId: "",
+  };
+  const owner = { assignTeachingObject: [{ adminClassId: "class-1" }] };
+  const course = { ...owner, courseName: "社会实践", teachingWeek: "0000000001" };
+  const weekly = { ...course, notArrangeTimeAndRoom: true, courseCode: "000100", classNbr: "000100-001" };
+  const payload = {
+    contractVersion: 1, sourceType: recipe.sourceType,
+    target: { id: recipe.targetId, name: recipe.targetName },
+    session: { id: "current", name: "2026秋", beginDate: "2026-09-07" },
+    timetable: { maxSection: 13, classTimetableVOList: [
+      { ...weekly, wholeWeekOccupy: false, selectedStuIds: ["SECRET"] },
+      { ...weekly, notArrangeTimeAndRoom: "true" },
+      { ...weekly, classNbr: "invalid\nnumber" },
+      { ...weekly, weekDay: 3, period: "11" },
+    ] },
+  };
+  expect(parseExternalCaptureResult(payload, recipe)).toEqual({
+    ...payload, timetable: { maxSection: 13, classTimetableVOList: [
+      weekly, course, owner, { ...course, weekDay: 3, period: "11" },
+    ] },
+  });
+});
+
 it("keeps owned bad content skippable and rejects unknown arrays at the typed boundary", () => {
   const recipe: ExternalCaptureRecipe = {
     action: "admin_class_capture",

@@ -432,3 +432,13 @@ def test_real_chromium_nonempty_unverified_expr_table_fails_closed(monkeypatch, 
             lambda browser: cqu_course_teaching.capture_teaching_class(browser, capture_recipe()),
             expr_body={'classTimetableVOList':[{'classId':'class-1','exprProjectName':'synthetic-unverified'}], 'maxSection':12})
     assert raised.value.code == 'SCHEMA_INVALID'
+
+def test_week_only_course_keeps_only_the_requested_class():
+    from cqu_course_teaching import sanitize_course_timetable
+
+    weekly = {"notArrangeTimeAndRoom": True, "teachingWeek": "01",
+              "courseName": "社会实践", "classNbr": "000100-001", "classId": "class-1"}
+    table = {"maxSection": 13, "classTimetableVOList": [
+        {**weekly, "classId": "class-2"}, {**weekly, "selectedStuIds": ["SECRET"]},
+    ]}
+    assert sanitize_course_timetable(table, "class-1")["classTimetableVOList"] == [weekly]

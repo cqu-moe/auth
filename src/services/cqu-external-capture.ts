@@ -37,6 +37,9 @@ interface ExternalCaptureTimetableContent {
   teachingWeek?: string;
   period?: string;
   exprProjectName?: string;
+  notArrangeTimeAndRoom?: true;
+  courseCode?: string;
+  classNbr?: string;
 }
 
 export interface AdminClassCaptureTimetableRow extends ExternalCaptureTimetableContent {
@@ -248,6 +251,15 @@ function parseRow(
     if (text !== undefined) row[key] = text;
   }
   if (typeof weekDay === "number") row.weekDay = weekDay;
+  if (raw.notArrangeTimeAndRoom === true && row.weekDay === undefined && row.period === undefined) {
+    row.notArrangeTimeAndRoom = true;
+    for (const key of ["courseCode", "classNbr"] as const) {
+      if (raw[key] === undefined || raw[key] === null || raw[key] === "") continue;
+      const text = boundedText(raw[key], 500);
+      if (text === null) return ownership;
+      row[key] = text;
+    }
+  }
   return row;
 }
 

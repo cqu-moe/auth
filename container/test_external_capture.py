@@ -393,6 +393,25 @@ def test_real_browser_accepts_valid_empty_timetable(monkeypatch, tmp_path):
     assert result["timetable"]["classTimetableVOList"] == []
 
 
+def test_real_browser_keeps_explicit_week_only_classes_without_private_fields(monkeypatch, tmp_path):
+    owner = {"assignTeachingObject": [{"adminClassId": "class-1"}]}
+    course = {**owner, "courseName": "社会实践", "teachingWeek": "0000000001"}
+    weekly = {**course, "notArrangeTimeAndRoom": True, "courseCode": "000100", "classNbr": "000100-001"}
+    result, *_ = run_real_browser(monkeypatch, tmp_path, table_body={
+        "maxSection": 13,
+        "classTimetableVOList": [
+            {**weekly, "wholeWeekOccupy": False, "weekDay": None, "period": None,
+             "selectedStuIds": ["SECRET"], "classId": "PRIVATE"},
+            {**weekly, "notArrangeTimeAndRoom": "true"},
+            {**weekly, "classNbr": ["bad"]},
+            {**weekly, "weekDay": 1, "period": "11"},
+        ],
+    })
+    assert result["timetable"]["classTimetableVOList"] == [
+        weekly, course, owner, {**course, "weekDay": 1, "period": "11"},
+    ]
+
+
 def test_real_browser_preserves_owned_bad_content_as_adapter_skip_marker(monkeypatch, tmp_path):
     valid_row = {
         "courseName": "高等数学", "instructorName": "教师", "roomName": "D101",
