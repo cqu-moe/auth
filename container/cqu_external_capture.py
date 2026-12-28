@@ -16,7 +16,7 @@ from cqu_timetable_shared import (
     ERROR_STATUS, SESSION_INFO_PATH, SESSION_LIST_PATH,
     ExternalCaptureRecipeError, ExternalCaptureTransientError,
     _clear_selected_targets, _current_session, _json_entry,
-    _optional_text, _required_text,
+    _required_text, _timetable_content,
 )
 
 
@@ -226,26 +226,7 @@ def _sanitized_timetable(value: object, target_id: str, source_type: str = "admi
             if not any(item["adminClassId"] == target_id for item in typed_assignments):
                 raise ExternalCaptureTransientError("SCHEMA_INVALID")
             ownership = {"assignTeachingObject": typed_assignments}
-        # Keep verified ownership while withholding any unverifiable content.
-        # Schedule then reports the row as skipped instead of a complete success.
-        typed = {}
-        try:
-            week_day = row.get("weekDay")
-            if week_day is not None and (
-                not isinstance(week_day, (str, int)) or isinstance(week_day, bool)
-                or not str(week_day).isdigit() or not 1 <= int(week_day) <= 7
-            ):
-                raise ExternalCaptureTransientError("SCHEMA_INVALID")
-            for key in ("courseName", "instructorName", "roomName", "position", "campusName", "teachingWeek", "period", "exprProjectName"):
-                text = _optional_text(row.get(key))
-                if text is not None:
-                    typed[key] = text
-            if week_day is not None:
-                typed["weekDay"] = int(week_day)
-        except ExternalCaptureTransientError:
-            typed = {}
-        typed.update(ownership)
-        result.append(typed)
+        result.append({**_timetable_content(row), **ownership})
     return {"classTimetableVOList": result, "maxSection": max_section, **({"unverifiedItemCount": count} if room else {})}
 
 
